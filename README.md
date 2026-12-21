@@ -59,7 +59,8 @@
 
 - Windows;
 - установленный КонсультантПлюс;
-- Node.js 22 или новее.
+- Node.js 22 или новее, установленный в систему и доступный в PATH как `node` (`winget install OpenJS.NodeJS.LTS`).
+  Плагин ChatGPT запускает сервер командой `node`; переносной `node.exe` в папке установки ему не подходит.
 
 ```powershell
 git clone https://github.com/i3laze/Consultant-MCP.git
@@ -108,7 +109,8 @@ codex plugin add consultant-mcp@consultant-mcp
 
 ```text
 Установи MCP-сервер Consultant-MCP из https://github.com/i3laze/Consultant-MCP.
-1. Проверь, что есть git и Node.js 22 или новее.
+1. Проверь, что есть git и Node.js 22 или новее в PATH (команда node). Если нет, установи Node.js:
+   winget install OpenJS.NodeJS.LTS. Не используй переносной node.exe.
 2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
@@ -126,7 +128,8 @@ codex plugin add consultant-mcp@consultant-mcp
 
 ```text
 Установи MCP-сервер Consultant-MCP и его плагин для ChatGPT из https://github.com/i3laze/Consultant-MCP.
-1. Проверь, что есть git и Node.js 22 или новее.
+1. Проверь, что есть git и Node.js 22 или новее в PATH (команда node). Если нет, установи Node.js:
+   winget install OpenJS.NodeJS.LTS. Не используй переносной node.exe.
 2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
@@ -162,6 +165,37 @@ codex plugin add consultant-mcp@consultant-mcp
 Полезно добавить в личные настройки ИИ-ассистента (Claude, ChatGPT) строку:
 
 > По вопросам о законах, штрафах, налогах и судебной практике сначала ищи в Consultant-MCP.
+
+## Обновление
+
+В папке сервера:
+
+```powershell
+git pull
+npm install
+npm run build
+```
+
+Затем перезапустите клиент.
+
+- Настройки (базы, порт ссылок) сохраняются, `setup` повторять не нужно.
+- Плагин ChatGPT переустанавливать не нужно: код сервера обновляется в папке, плагин только запускает его.
+- Файлы плагина в `~/.codex/plugins/cache` не правьте: при обновлении плагина они перезаписываются.
+- Проверка: в новом диалоге попросите вызвать `databases` — `server_version` совпадает с версией в `package.json`.
+
+Промпт для ИИ-ассистента (Claude, ChatGPT):
+
+```text
+Обнови MCP-сервер Consultant-MCP в папке, куда он склонирован.
+1. Покажи версию из package.json.
+2. Выполни git pull, npm install и npm run build.
+3. Плагин ChatGPT не переустанавливай и файлы в ~/.codex/plugins/cache не трогай.
+4. Проверь, что node есть в PATH (команда node --version). Если нет, скажи мне об этом:
+   плагин ChatGPT запускает сервер командой node.
+5. Покажи версию из package.json после обновления.
+6. Скажи мне перезапустить клиент, затем в новом диалоге попросить вызвать databases:
+   server_version должен совпасть с новой версией.
+```
 
 ## Настройки
 

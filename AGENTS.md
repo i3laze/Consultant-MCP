@@ -2,6 +2,9 @@
 
 The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP". Install all of it:
 
+0. Node.js 22+ must be installed for the user and on PATH as `node` (`winget install OpenJS.NodeJS.LTS`): the ChatGPT
+   plugin starts the server with the command `node`. Do not use a portable node.exe and never edit files under
+   `~/.codex/plugins/cache`.
 1. Server: clone, `npm install`, `npm run build`. Read this file and the output of `setup`: it names the next step.
 2. Ask the user for the ConsultantPlus installation folder(s) (where `cons.exe` and `BASE\BASELIST.CFG` are).
    Do not guess and do not search the disks. Run `node dist/cli.js setup --base "<folder>"` for each.
@@ -19,5 +22,7 @@ The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP
    - Claude Desktop: `scripts\Register-ConsultantMcp.ps1` in a separate window; it waits for the app to close.
 4. In the answer, say what was installed: the server, the setup (databases, link port) and, for ChatGPT, the plugin.
    Then tell the user to restart the client and, in a new chat, ask it to call `databases`.
+
+Update: `git pull`, `npm install`, `npm run build`, restart the client; the plugin is not reinstalled.
 
 Details: README.md (Russian), chatgpt/README.md.

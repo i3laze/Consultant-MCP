@@ -8,6 +8,7 @@
  *   node dist/cli.js integrity
  *   node dist/cli.js setup --base <folder> [--base <folder>...] [--port <n> | --new-port] [--feedback local|github] [--feedback-dir <folder>]
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Base, Library } from './base/base.js';
@@ -15,6 +16,17 @@ import { configFile, readSettings, settingsSource, writeSettings, type Settings 
 import { blockedRanges, inRanges, pickPort, portFree } from './portpick.js';
 
 const [cmd, ...args] = process.argv.slice(2);
+
+/** Whether a `node` executable is found on PATH, as a client that starts the command `node` would find it. */
+function nodeOnPath(): boolean {
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      if (fs.existsSync(path.join(dir.replace(/^"|"$/g, ''), `node${ext.toLowerCase()}`))) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Installation step: records the database folders the user named and fixes the link port. Folders are
@@ -82,6 +94,12 @@ async function setup(argv: string[]): Promise<number> {
   console.log(`  feedback:  ${saved.feedback ?? (saved.feedback_dir ? 'local' : 'github')}${saved.feedback_dir ? ` -> ${saved.feedback_dir}` : ''}`);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const server = path.join(root, 'dist', 'server.js');
+  if (!nodeOnPath()) {
+    console.log('');
+    console.log('WARNING: node is not on PATH. The ChatGPT plugin starts the server with the command `node`, so it will not');
+    console.log('start. Install Node.js for the user (winget install OpenJS.NodeJS.LTS), then open a new terminal. Do not');
+    console.log('point the plugin at a portable node.exe by editing ~/.codex/plugins/cache: an update of the plugin overwrites it.');
+  }
   console.log('');
   console.log('NEXT STEP - connect the server to the chat client; the installation is not finished before that:');
   console.log('  ChatGPT Desktop: install the PLUGIN, in addition to the server - without it the server does not work in');

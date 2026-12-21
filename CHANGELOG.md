@@ -5,6 +5,10 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.4 (2026-12-21)
+
+- `setup` warns when `node` is not on PATH: the ChatGPT plugin starts the server with the command `node`.
+
 ## 0.13.3 (2026-12-21)
 
 - `search` returns `skipped_banks`: damaged banks of the database that were not searched, so that "not found"
