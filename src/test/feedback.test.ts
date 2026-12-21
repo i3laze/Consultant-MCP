@@ -4,6 +4,20 @@ import { FEEDBACK_REPO, feedbackIssue, provenanceLine, scrubLocal } from '../fee
 
 const provenance = provenanceLine({ public: true, databases: [{ root: 'D:\\Consultant_Bel', country: 'Беларусь', currentAsOf: '2026-11-27' }] });
 
+test('provenance carries the environment and damaged banks, without paths or names', () => {
+  const p = provenanceLine({
+    public: true,
+    databases: [{ root: 'D:\\Consultant', country: 'Россия', currentAsOf: '2026-07-03' }],
+    damagedBanks: ['LAW'],
+    client: { name: 'codex-mcp-client', version: '0.1.0' },
+    launchedBy: 'plugin',
+  });
+  assert.match(p, /Damaged banks, not searched: LAW\./);
+  assert.match(p, new RegExp(`> Environment: Node ${process.version.replace(/\./g, '\\.')}, `));
+  assert.match(p, /client codex-mcp-client 0\.1\.0, started by the ChatGPT plugin\./);
+  assert.doesNotMatch(p, /D:\\\\Consultant|Users\\\\/);
+});
+
 test('public provenance names the country, not the folder', () => {
   assert.match(provenance, /Databases: Беларусь \(current as of 2026-11-27\)/);
   assert.doesNotMatch(provenance, /Consultant_Bel/);

@@ -127,6 +127,21 @@ export interface ProvenanceInput {
   databases: { root: string; country?: string; currentAsOf: string | null }[];
   /** Public report: name databases by country, not by folder. */
   public?: boolean;
+  /** Banks left out of search because their files are damaged, by bank name. */
+  damagedBanks?: string[];
+  /** The MCP client from the initialize handshake. */
+  client?: { name: string; version?: string };
+  /** Started by the ChatGPT plugin's `node -e` launcher, or directly as `node dist/server.js`. */
+  launchedBy?: 'plugin' | 'direct';
+}
+
+/** Node, Windows build, client and launch mode: no paths, user or computer names. */
+export function environmentLine(input: Pick<ProvenanceInput, 'client' | 'launchedBy'>): string {
+  const osName = typeof os.version === 'function' ? os.version() : os.type();
+  const parts = [`Node ${process.version}`, `${osName} ${os.release()} ${process.arch}`];
+  if (input.client) parts.push(`client ${input.client.name}${input.client.version ? ` ${input.client.version}` : ''}`);
+  if (input.launchedBy) parts.push(input.launchedBy === 'plugin' ? 'started by the ChatGPT plugin' : 'started directly (node dist/server.js)');
+  return `Environment: ${parts.join(', ')}.`;
 }
 
 function localStamp(d = new Date()): { date: string; time: string } {
@@ -139,7 +154,8 @@ export function provenanceLine(input: ProvenanceInput): string {
   const bases = input.databases.length
     ? input.databases.map((b) => `${input.public ? (b.country ?? 'ConsultantPlus') : b.root} (current as of ${b.currentAsOf ?? 'unknown'})`).join('; ')
     : 'no database found';
-  return `${PROVENANCE_MARK} of consultant-mcp ${serverVersion()} on ${date} ${time} (local time). Databases: ${bases}.`;
+  const damaged = input.damagedBanks?.length ? ` Damaged banks, not searched: ${input.damagedBanks.join(', ')}.` : '';
+  return `${PROVENANCE_MARK} of consultant-mcp ${serverVersion()} on ${date} ${time} (local time). Databases: ${bases}.${damaged}\n> ${environmentLine(input)}`;
 }
 
 function slug(topic: string): string {

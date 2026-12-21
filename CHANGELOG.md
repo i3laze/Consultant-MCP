@@ -5,6 +5,11 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.6 (2026-12-21)
+
+- `feedback` reports carry an Environment line: Node version, Windows version, the MCP client and its version,
+  and whether the ChatGPT plugin started the server. Damaged banks that search skips are named too.
+
 ## 0.13.5 (2026-12-21)
 
 - NODE.md: checks `node --version`; with no Node it installs the portable one into the user profile and the user PATH,
