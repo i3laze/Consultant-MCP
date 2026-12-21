@@ -76,6 +76,45 @@ node dist/cli.js setup --base "D:\Consultant"
 
 > **Ассистенту, который ставит сервер сам:** спросите у пользователя папки КонсультантПлюс, не угадывайте и не ищите их по дискам. Затем выполните `setup` и сообщите, какие базы и какой порт записаны.
 
+### Установка через ассистента
+
+Ассистент, который умеет выполнять команды (Claude Code, ChatGPT Desktop в локальном режиме), поставит всё сам. Скопируйте ему промпт.
+
+**Claude Code или Claude Desktop:**
+
+```text
+Установи MCP-сервер Consultant-MCP из https://github.com/i3laze/Consultant-MCP.
+1. Проверь, что есть git и Node.js 22 или новее.
+2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
+3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
+   Не угадывай и не ищи их по дискам.
+4. Выполни node dist/cli.js setup --base "<папка>" для каждой папки и покажи, какие базы и какой порт записаны.
+5. Подключи сервер:
+   - Claude Code: claude mcp add --scope user Consultant-MCP -- node "<полный путь>\dist\server.js";
+   - Claude Desktop: запусти scripts\Register-ConsultantMcp.ps1 в отдельном окне
+     (Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','<полный путь>\scripts\Register-ConsultantMcp.ps1').
+     Скрипт ждёт, пока приложение закроется, и только тогда добавляет сервер в конфиг.
+     Скажи мне закрыть Claude Desktop и открыть снова.
+6. Скажи мне, что в новом чате или сессии нужно попросить вызвать инструмент databases.
+```
+
+**ChatGPT Desktop (с плагином):**
+
+```text
+Установи MCP-сервер Consultant-MCP и его плагин для ChatGPT из https://github.com/i3laze/Consultant-MCP.
+1. Проверь, что есть git и Node.js 22 или новее.
+2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
+3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
+   Не угадывай и не ищи их по дискам.
+4. Выполни node dist/cli.js setup --base "<папка>" для каждой папки и покажи, какие базы и какой порт записаны.
+5. Запиши полный путь к dist\server.js в пользовательскую переменную среды CONSULTANT_MCP_SERVER.
+6. Установи плагин из папки chatgpt репозитория:
+   codex plugin marketplace add "<полный путь>\chatgpt"
+   codex plugin add consultant-mcp@consultant-mcp
+7. Если сервер уже подключён записью [mcp_servers] в ~/.codex/config.toml, скажи мне об этом, ничего не удаляя.
+8. Скажи мне перезапустить ChatGPT, затем в новом диалоге выбрать @Консультант-MCP и попросить вызвать databases.
+```
+
 ### ChatGPT Desktop
 
 Подключайте через плагин из папки [`chatgpt`](chatgpt/README.md). Шаги — там же.
