@@ -99,6 +99,8 @@ await call('search', { database: 'Беларусь', title: 'о массовых
 await call('search', { database: 'Беларусь', title: 'о массовых мероприятиях', kind: 'закон', limit: 1 }, (t) => t.includes('"id": 209304'));
 // Title search without kind: the code itself first, not articles or rulings about it.
 await call('search', { database: 'Беларусь', title: 'гражданский кодекс', limit: 1 }, (t) => t.includes('"id": 233435'));
+// Nothing after a date: the words without the requisites, with the newest date (feedback 17f4).
+await call('search', { database: 'Беларусь', title: 'изменени* кодекс* административн*', date_from: '2026-07-01', all_editions: true, limit: 1 }, (t) => t.includes('"total": 0') && t.includes('"without_filters"') && /"newest_date": "2026-\d\d-\d\d"/.test(t));
 // Title and text words together: still the act itself first, not a commentary on it.
 await call('search', { database: 'Беларусь', title: 'кодекс административных правонарушениях', query: 'пикетирование', limit: 1 }, (t) => t.includes('"id": 242304'));
 await call('search', { database: 'Беларусь', title: 'о массовых мероприятиях', limit: 1 }, (t) => t.includes('"id": 209304'));

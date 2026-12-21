@@ -415,8 +415,8 @@ part(
     const closestAll: Hit[] = [];
     // Forms of the title words found in the title index, for ranking the act itself first.
     const titleForms = new Set<string>();
-    const runBank = (bank: Bank): { total: number; hits: Hit[]; groups: BankResult['groups'][] } => {
-      let filter = requisiteFilter(bank, conditions);
+    const runBank = (bank: Bank, conds: typeof conditions = conditions): { total: number; hits: Hit[]; groups: BankResult['groups'][] } => {
+      let filter = requisiteFilter(bank, conds);
       let title: BankResult | undefined;
       if (titleGroups.length) {
         title = searchBank(bank, { groups: titleGroups, mode: a.title_mode === 'phrase' ? 'phrase' : 'document', distance: 0, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, scope: 'title', phrases: titlePhrases, filter });
@@ -534,6 +534,28 @@ part(
         .slice(0, CLOSEST)
         .map((h) => present(h, false));
     }
+    // Words and requisites that found nothing together: what the words find without the requisites, and the
+    // newest date among those documents ("no amending act after July" is then a fact, not a guess).
+    let withoutFilters: Record<string, unknown> | undefined;
+    if (!hits.length && hasConditions(conditions) && (groups.length || titleGroups.length)) {
+      const none = { number: undefined, kind: undefined, authority: undefined, dateFrom: undefined, dateTo: undefined };
+      let documents = 0;
+      let newest = 0;
+      for (const bank of targets) {
+        if (!indexOf(bank).searchable) continue;
+        try {
+          const r = runBank(bank, none);
+          documents += r.total;
+          for (const h of r.hits) if (h.date > newest) newest = h.date;
+        } catch {
+          // a bank that cannot be searched adds nothing to the hint
+        }
+      }
+      const dropped = Object.entries({ number: a.number, kind: a.kind, authority: a.authority, date_from: a.date_from, date_to: a.date_to })
+        .filter(([, v]) => v)
+        .map(([k]) => k);
+      withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
+    }
     // A title and a text query that found nothing together: how many documents the title alone matched.
     const titleMatches = !hits.length && titleGroups.length && groups.length ? titleInTargets : undefined;
     return {
@@ -557,6 +579,7 @@ part(
       other_banks: otherBanks,
       documents_with_all_words: withAllWords,
       title_matches: titleMatches,
+      without_filters: withoutFilters,
       results,
       closest,
     };
@@ -1022,7 +1045,7 @@ server.registerTool(
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +
       'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
-      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches say where the words are. ' +
+      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters (the words without the requisites, with newest_date) say where the words are. ' +
       'A title search puts the act itself first (unless изменени* is asked). ' +
       'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
       'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law. ' +
