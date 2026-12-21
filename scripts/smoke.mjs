@@ -9,11 +9,30 @@ import * as path from 'node:path';
 const show = Number(process.argv[2] ?? 500);
 // Reports written by this test go to a temporary folder, not to the real feedback folder.
 const feedbackTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'consultant-mcp-smoke-'));
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: ['dist/server.js'],
-  env: { ...process.env, CONSULTANT_MCP_FEEDBACK: feedbackTmp, CONSULTANT_MCP_LINK_PORT: '47816' },
-});
+// The databases are named explicitly (the server never searches for them); the settings of this
+// installation are not read: a settings file in the temporary folder stands in for them.
+const bases = process.env.CONSULTANT_BASE || 'D:\\Consultant_Bel;D:\\Consultant';
+const env = {
+  ...process.env,
+  CONSULTANT_BASE: bases,
+  CONSULTANT_MCP_CONFIG: path.join(feedbackTmp, 'settings.json'),
+  CONSULTANT_MCP_FEEDBACK: feedbackTmp,
+  CONSULTANT_MCP_LINK_PORT: '47816',
+};
+
+// Without any database configured the server asks for the folder instead of guessing one.
+{
+  const bare = new Client({ name: 'smoke-bare', version: '0' });
+  await bare.connect(new StdioClientTransport({ command: process.execPath, args: ['dist/server.js'], env: { ...env, CONSULTANT_BASE: '' } }));
+  const r = await bare.callTool({ name: 'list_banks', arguments: {} });
+  const text = r.content?.[0]?.text ?? '';
+  const ok = /Ask the user/.test(text) && /set_base_path/.test(text);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} no database configured -> asks the user`);
+  if (!ok) process.exitCode = 1;
+  await bare.close();
+}
+
+const transport = new StdioClientTransport({ command: process.execPath, args: ['dist/server.js'], env });
 const client = new Client({ name: 'smoke', version: '0' });
 await client.connect(transport);
 

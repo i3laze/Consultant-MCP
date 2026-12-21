@@ -1,0 +1,13 @@
+{
+  "interface": {
+    "category": "Productivity",
+    "displayName": "Консультант-MCP",
+    "shortDescription": "Unofficial access to the ConsultantPlus databases installed on this computer",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "mcpServers": "./.mcp.json",
+  "name": "consultant-mcp",
+  "description": "Unofficial, read-only access to locally installed ConsultantPlus legal databases through Consultant-MCP (https://github.com/i3laze/Consultant-MCP).",
+  "version": "0.11.0"
+}

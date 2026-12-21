@@ -1,0 +1,20 @@
+{
+  "name": "consultant-mcp",
+  "interface": {
+    "displayName": "Консультант-MCP"
+  },
+  "plugins": [
+    {
+      "name": "consultant-mcp",
+      "source": {
+        "source": "local",
+        "path": "./plugins/consultant-mcp"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

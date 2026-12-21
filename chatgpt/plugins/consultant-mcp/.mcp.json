@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "consultant-mcp": {
+      "command": "node",
+      "args": [
+        "-e",
+        "const path = require(\"node:path\");\nconst fs = require(\"node:fs\");\nconst { pathToFileURL } = require(\"node:url\");\nconst entry = process.env.CONSULTANT_MCP_SERVER;\nif (!entry || !path.isAbsolute(entry) || !fs.existsSync(entry)) {\n  console.error(\"Set CONSULTANT_MCP_SERVER to your installed Consultant-MCP dist/server.js.\");\n  process.exitCode = 1;\n} else {\n  import(pathToFileURL(entry).href).catch(error => {\n    console.error(error);\n    process.exitCode = 1;\n  });\n}"
+      ],
+      "env_vars": [
+        "CONSULTANT_MCP_SERVER"
+      ]
+    }
+  }
+}

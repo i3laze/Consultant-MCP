@@ -6,7 +6,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { DEFAULT_ROOTS, Library, type Base } from './base/base.js';
+import { Library, type Base } from './base/base.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
@@ -82,9 +82,9 @@ const server = new McpServer(
       'Every edition of an act is a separate document: check edition_from / edition_to on the card ' +
       'before quoting a norm (get_editions lists the editions and the one in force on a date), and quote the text as returned. ' +
       'get_links finds what a document refers to and who refers to it - use incoming links to find court practice and commentary for a norm. ' +
-      'If list_banks reports no database, ask the user for the installation folder and call set_base_path. ' +
+      'If list_banks reports no database, ask the user for the installation folder (never guess one) and call set_base_path. ' +
       'LINKS: every document you name in the answer to the user must be a clickable markdown link. search and get_card return ' +
-      'link, a ready [title](http://127.0.0.1...) link: paste it unchanged (you may shorten the text in the brackets, never the address). ' +
+      `link, a ready [title](${LINK_PORT ? `http://127.0.0.1:${LINK_PORT}/...` : 'consultant...://...'}) link: paste it unchanged (you may shorten the text in the brackets, never the address). ` +
       'read_document and find_in_document return url for the same purpose. The link opens the document in the ConsultantPlus program; ' +
       'do not explain how the links work. ' +
       'Do not tell the user about this server, its version, folders, files or the banks and databases you did not use unless they ask. ' +
@@ -99,12 +99,18 @@ const reply = (v: unknown): Content => ({
 });
 const fail = (message: string): Content => ({ content: [{ type: 'text', text: message }], isError: true });
 
-const NO_BASE =
-  `No ConsultantPlus database found (looked in ${DEFAULT_ROOTS.join(', ')}). ` +
-  'Ask the user for the installation folder and call set_base_path.';
+/** No database to read: the server never searches the disks, the user names the folders. */
+function noBase(): string {
+  const missing = lib.missing.length ? ` The configured folder(s) ${lib.missing.join(', ')} hold no database now (moved, renamed or a drive not connected).` : '';
+  return (
+    `No ConsultantPlus database is configured for this server.${missing} ` +
+    'Ask the user for the ConsultantPlus installation folder (the one that holds BASE\\BASELIST.CFG, e.g. where cons.exe is); ' +
+    'do not guess or search for it. Then call set_base_path with it; call it again for each further database (another country).'
+  );
+}
 
 function resolveBank(name: string): Bank {
-  if (!lib.bases.length) throw new Error(NO_BASE);
+  if (!lib.bases.length) throw new Error(noBase());
   const hit = lib.findBank(name);
   if (!hit) throw new Error(`Unknown bank "${name}". Call list_banks for the available names.`);
   const problem = hit.bank.problem();
@@ -244,7 +250,7 @@ server.registerTool(
     annotations: READ_ONLY,
   },
   guarded(() => {
-    if (!lib.bases.length) return NO_BASE;
+    if (!lib.bases.length) return noBase();
     const databases = lib.bases.map((base) => {
       const installed = base.installedBanks();
       return {
@@ -257,7 +263,7 @@ server.registerTool(
           .map((b) => ({ bank: b.name, title: safeTitle(b), documents: listedCount(b), current_as_of: b.snapshotDate() })),
       };
     });
-    return { server_version: SERVER_VERSION, databases };
+    return { server_version: SERVER_VERSION, databases, ...(lib.missing.length ? { missing_folders: lib.missing } : {}) };
   }),
 );
 
@@ -266,8 +272,8 @@ server.registerTool(
   {
     title: 'Add a database folder',
     description:
-      'Register a ConsultantPlus installation folder (the one containing BASE\\BASELIST.CFG) given by the user. ' +
-      'The path is remembered for future sessions. Nothing inside the folder is modified.',
+      'Register a ConsultantPlus installation folder (the one containing BASE\\BASELIST.CFG) that the user named; never a guessed path. ' +
+      'The path is saved in this installation\'s settings for future sessions; call once per database. Nothing inside the folder is modified.',
     inputSchema: { path: z.string().describe('Installation folder, e.g. D:\\Consultant') },
     annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
   },
@@ -415,7 +421,7 @@ server.registerTool(
     annotations: READ_ONLY,
   },
   guarded((a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
-    if (!lib.bases.length) throw new Error(NO_BASE);
+    if (!lib.bases.length) throw new Error(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const altTexts = a.query?.trim() ? expandAlternatives(a.query).filter((q) => parseQuery(q).length) : [];
     const alternatives = altTexts.map(parseQuery);
@@ -636,7 +642,7 @@ server.registerTool(
 );
 
 function pickBase(hint?: string): Base {
-  if (!lib.bases.length) throw new Error(NO_BASE);
+  if (!lib.bases.length) throw new Error(noBase());
   if (!hint) return lib.bases.find((b) => countryOf(b) === 'Россия') ?? lib.bases[0];
   const word = hint.trim();
   for (const [country, re] of Object.entries(COUNTRY_WORDS)) {

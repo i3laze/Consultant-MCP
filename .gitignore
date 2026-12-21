@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.log
 .cache/
+# settings of one installation (database folders, link port): written by cli.js setup
+consultant-mcp.config.json
 # never commit database files or extracted document text
 *.DT?
 *.NX?

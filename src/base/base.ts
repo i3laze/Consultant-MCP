@@ -1,13 +1,9 @@
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { Bank } from './bank.js';
+import { readSettings, writeSettings } from '../config.js';
 import { STAMP_TTL_MS } from '../format/file.js';
 
-/** Installation folders probed when nothing is configured. */
-export const DEFAULT_ROOTS = ['D:\\Consultant_Bel', 'D:\\Consultant', 'C:\\Консультант'];
-
-const CONFIG_FILE = path.join(os.homedir(), '.consultant-mcp.json');
 const BANK_NAME = /^[A-Z0-9_]+$/;
 
 /** One ConsultantPlus installation: a folder whose BASE subfolder holds BASELIST.CFG. */
@@ -84,6 +80,8 @@ export class Base {
 /** All installations the server knows about; a bank name is resolved across them. */
 export class Library {
   readonly bases: Base[] = [];
+  /** Folders that were configured but hold no database (moved, renamed, a drive not connected). */
+  readonly missing: string[] = [];
 
   add(root: string): Base {
     const dir = Base.resolveBaseDir(root);
@@ -96,36 +94,31 @@ export class Library {
   }
 
   /**
-   * Discovery order: explicit paths (CLI arguments, then CONSULTANT_BASE, `;`-separated),
-   * then the path saved by set_base_path, then the default install folders.
+   * Only folders the user named are used, nothing is searched for: explicit paths (CLI arguments, then
+   * CONSULTANT_BASE, `;`-separated), else the `bases` of the installation settings (cli.js setup, set_base_path).
    */
   static discover(explicit: string[]): Library {
     const lib = new Library();
     const env = (process.env.CONSULTANT_BASE ?? '').split(';').map((s) => s.trim()).filter(Boolean);
     const given = [...explicit, ...env];
-    const candidates = given.length ? given : [...readSavedRoots(), ...DEFAULT_ROOTS];
-    for (const root of candidates) {
+    for (const root of given.length ? given : (readSettings().bases ?? [])) {
       try {
         lib.add(root);
       } catch {
-        if (given.includes(root)) process.stderr.write(`consultant-mcp: no database at ${root}\n`);
+        lib.missing.push(root);
+        process.stderr.write(`consultant-mcp: no database at ${root}\n`);
       }
     }
     return lib;
   }
 
-  /** Remember a user-supplied path for future runs. */
+  /** Remember a user-supplied path in the installation settings. */
   remember(root: string): void {
-    const roots = [...new Set([...readSavedRoots(), root])];
-    // Keep the other settings of the file (feedback, feedback_dir).
-    let cfg: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cfg = parsed;
-    } catch {
-      // no file yet, or not JSON: start a new one
-    }
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...cfg, roots }, null, 2));
+    const bases = readSettings().bases ?? [];
+    if (!bases.some((b) => path.resolve(b).toLowerCase() === path.resolve(root).toLowerCase())) bases.push(root);
+    writeSettings({ bases });
+    const i = this.missing.findIndex((m) => path.resolve(m).toLowerCase() === path.resolve(root).toLowerCase());
+    if (i >= 0) this.missing.splice(i, 1);
   }
 
   /**
@@ -189,13 +182,4 @@ function newestWrite(baseDir: string): number {
   };
   visit(baseDir, 0);
   return newest;
-}
-
-function readSavedRoots(): string[] {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { roots?: unknown };
-    return Array.isArray(cfg.roots) ? cfg.roots.filter((r): r is string => typeof r === 'string') : [];
-  } catch {
-    return [];
-  }
 }

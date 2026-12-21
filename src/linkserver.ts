@@ -7,16 +7,21 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import * as http from 'node:http';
+import { readSettings } from './config.js';
 import { nativeUrl, programOf } from './doclink.js';
 
 const DEFAULT_PORT = 47815;
 const RETRY_MS = 30_000;
 const PATH = /^\/([A-Z0-9_]{1,32})\/(\d{1,10})(?:\/(\d{1,10}))?$/;
 
-/** Port from CONSULTANT_MCP_LINK_PORT; 0 or "off" turns http links off (answers then carry the program's own protocol). */
+/**
+ * Port from CONSULTANT_MCP_LINK_PORT, else `link_port` of the installation settings (chosen once by
+ * `cli.js setup`), else DEFAULT_PORT for an installation set up before 0.11. 0 or "off" turns http links off
+ * (answers then carry the program's own protocol).
+ */
 export function linkPort(): number {
   const raw = process.env.CONSULTANT_MCP_LINK_PORT;
-  if (raw === undefined || raw === '') return DEFAULT_PORT;
+  if (raw === undefined || raw === '') return readSettings().link_port ?? DEFAULT_PORT;
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : 0;
 }
