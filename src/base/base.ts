@@ -117,7 +117,15 @@ export class Library {
   /** Remember a user-supplied path for future runs. */
   remember(root: string): void {
     const roots = [...new Set([...readSavedRoots(), root])];
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify({ roots }, null, 2));
+    // Keep the other settings of the file (feedback, feedback_dir).
+    let cfg: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cfg = parsed;
+    } catch {
+      // no file yet, or not JSON: start a new one
+    }
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...cfg, roots }, null, 2));
   }
 
   /**

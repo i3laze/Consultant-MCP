@@ -20,7 +20,19 @@ import { editions } from './index/editions.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
 import { outline, unitRange, type Unit } from './outline.js';
-import { changelog, FEEDBACK_HOW, FEEDBACK_TEMPLATE, feedbackDir, provenanceLine, serverVersion, whatsNew, writeFeedback } from './feedback.js';
+import {
+  changelog,
+  FEEDBACK_REPO,
+  FEEDBACK_TEMPLATE,
+  feedbackDir,
+  feedbackHow,
+  feedbackIssue,
+  feedbackMode,
+  provenanceLine,
+  serverVersion,
+  whatsNew,
+  writeFeedback,
+} from './feedback.js';
 
 const lib = Library.discover(process.argv.slice(2));
 /** Version of the code this process runs; answers carry it so that a chat notices a change. */
@@ -690,8 +702,9 @@ server.registerTool(
       'Call it when the user asks for feedback, a report or wishes about the server ("фидбек", "отчёт", "пожелания", "feedback"), ' +
       'also as one item of a longer instruction - the request is this call, not a paragraph in the reply. ' +
       'Step 1: call with no content to get the template, the server version and the list of existing tools. ' +
-      'Step 2: call with topic and content (the filled template, markdown). The server adds the provenance line and saves the file; ' +
-      'the answer names it. Do not paste document text or personal data into a report.',
+      'Step 2: call with topic and content (the filled template, markdown). The server adds the provenance line and, as step 1 says, ' +
+      'either saves the file (the answer names it) or returns a link that opens a prefilled public GitHub issue: give that link to the user, ' +
+      'who checks the report and submits it; nothing is sent before that. Do not paste document text or personal data into a report.',
     inputSchema: {
       topic: z.string().max(120).default('').describe('Two to five words for what the conversation was doing'),
       content: z.string().default('').describe('The report in markdown. Empty = return the template'),
@@ -700,20 +713,27 @@ server.registerTool(
     annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
   },
   guarded((a: { topic: string; content: string; append_to?: string }) => {
+    const mode = feedbackMode();
     const provenance = provenanceLine({
+      public: mode === 'github',
       databases: lib.bases.map((base) => ({
         root: base.root,
+        country: countryOf(base),
         currentAsOf: baseCurrentAsOf(base),
       })),
     });
-    if (a.content.trim()) return writeFeedback(a.topic, a.content, a.append_to, provenance);
+    if (a.content.trim()) {
+      return mode === 'local' ? writeFeedback(a.topic, a.content, a.append_to, provenance) : feedbackIssue(a.topic, a.content, a.append_to, provenance);
+    }
     const newest = changelog()[0];
     return {
       server_version: SERVER_VERSION,
-      how: FEEDBACK_HOW,
+      how: feedbackHow(mode),
       tools_that_already_exist: toolNames(),
       newest_change: newest ? { version: newest.version, date: newest.date, text: newest.text.slice(0, 1500) } : null,
-      reports_are_saved_in: feedbackDir(),
+      ...(mode === 'local'
+        ? { reports_are_saved_in: feedbackDir() }
+        : { reports_go_to: `a public issue in ${FEEDBACK_REPO}, which the user submits from a link` }),
       template: FEEDBACK_TEMPLATE,
     };
   }),

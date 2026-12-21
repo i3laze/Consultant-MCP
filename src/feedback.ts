@@ -21,18 +21,49 @@ export function serverVersion(): string {
   }
 }
 
+/** Public repository whose issues collect the reports of other installations. */
+export const FEEDBACK_REPO = 'https://github.com/i3laze/Consultant-MCP';
+/** Issue form in .github/ISSUE_TEMPLATE; its textarea id is the query parameter that prefills it. */
+const ISSUE_TEMPLATE = 'feedback.yml';
+const ISSUE_FIELD = 'report';
+/** Longest prefilled issue address sent to the browser; GitHub refuses much longer ones. */
+const MAX_ISSUE_URL = 7500;
+
+export type FeedbackMode = 'local' | 'github';
+
+function readConfig(): Record<string, unknown> {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.consultant-mcp.json'), 'utf8'));
+    return cfg && typeof cfg === 'object' ? cfg : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Where a report goes. "github" (the default): the server returns a link that opens a prefilled issue in
+ * FEEDBACK_REPO, and the user submits it. "local": the report is saved as a file in feedbackDir().
+ * Chosen by CONSULTANT_MCP_FEEDBACK_MODE, else `feedback` in ~/.consultant-mcp.json; a configured
+ * folder (CONSULTANT_MCP_FEEDBACK or `feedback_dir`) also means local.
+ */
+export function feedbackMode(): FeedbackMode {
+  const env = process.env.CONSULTANT_MCP_FEEDBACK_MODE;
+  if (env === 'local' || env === 'github') return env;
+  if (process.env.CONSULTANT_MCP_FEEDBACK) return 'local';
+  const cfg = readConfig();
+  if (cfg.feedback === 'local' || cfg.feedback === 'github') return cfg.feedback;
+  if (typeof cfg.feedback_dir === 'string' && cfg.feedback_dir) return 'local';
+  return 'github';
+}
+
 /**
  * Where reports are written: CONSULTANT_MCP_FEEDBACK, else `feedback_dir` in ~/.consultant-mcp.json,
  * else `<project folder>-Feedback` beside a source checkout, else a folder in the user's local app data.
  */
 export function feedbackDir(): string {
   if (process.env.CONSULTANT_MCP_FEEDBACK) return process.env.CONSULTANT_MCP_FEEDBACK;
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.consultant-mcp.json'), 'utf8'));
-    if (typeof cfg?.feedback_dir === 'string' && cfg.feedback_dir) return cfg.feedback_dir;
-  } catch {
-    // no config file, or not JSON: fall through to the defaults
-  }
+  const cfg = readConfig();
+  if (typeof cfg.feedback_dir === 'string' && cfg.feedback_dir) return cfg.feedback_dir;
   if (!PACKAGE_ROOT.split(path.sep).includes('node_modules') && fs.existsSync(path.join(PACKAGE_ROOT, 'src'))) {
     return `${PACKAGE_ROOT}-Feedback`;
   }
@@ -77,16 +108,32 @@ Before writing that something is missing, check the tool list in this answer and
 a date, a fragment cut in the middle. These change tool descriptions more often than bugs do.>
 `;
 
-export const FEEDBACK_HOW = [
+const HOW_COMMON = [
   'Write the report from what THIS conversation actually did; give exact calls and what came back.',
   'Keep observation and guess apart: "Got" is what you saw, an explanation is yours and may be wrong.',
   'Name documents as bank + id. Do not paste long document text or anything personal about the user.',
-  'Then call feedback again with the same topic and the report in `content`. The answer names the file: that is the receipt.',
-  'To add to a report you already saved in this conversation, pass its file name in `append_to`.',
 ];
 
+/** Instructions for step 2, by where the report goes. */
+export function feedbackHow(mode: FeedbackMode): string[] {
+  return mode === 'local'
+    ? [
+        ...HOW_COMMON,
+        'Then call feedback again with the same topic and the report in `content`. The answer names the file: that is the receipt.',
+        'To add to a report you already saved in this conversation, pass its file name in `append_to`.',
+      ]
+    : [
+        ...HOW_COMMON,
+        'The report becomes a PUBLIC GitHub issue: no names, addresses, case details or anything else that identifies the user or their matter.',
+        'Then call feedback again with the same topic and the report in `content`. The answer is a link that opens the issue already filled in: ' +
+          'give it to the user; they read it and press "Create" on GitHub (a GitHub account is needed). Nothing is sent until they do.',
+      ];
+}
+
 export interface ProvenanceInput {
-  databases: { root: string; currentAsOf: string | null }[];
+  databases: { root: string; country?: string; currentAsOf: string | null }[];
+  /** Public report: name databases by country, not by folder. */
+  public?: boolean;
 }
 
 function localStamp(d = new Date()): { date: string; time: string } {
@@ -97,7 +144,7 @@ function localStamp(d = new Date()): { date: string; time: string } {
 export function provenanceLine(input: ProvenanceInput): string {
   const { date, time } = localStamp();
   const bases = input.databases.length
-    ? input.databases.map((b) => `${b.root} (current as of ${b.currentAsOf ?? 'unknown'})`).join('; ')
+    ? input.databases.map((b) => `${input.public ? (b.country ?? 'ConsultantPlus') : b.root} (current as of ${b.currentAsOf ?? 'unknown'})`).join('; ')
     : 'no database found';
   return `${PROVENANCE_MARK} of consultant-mcp ${serverVersion()} on ${date} ${time} (local time). Databases: ${bases}.`;
 }
@@ -150,6 +197,64 @@ export function writeFeedback(topic: string, content: string, appendTo: string |
   const text = `${lines.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
   fs.writeFileSync(target, text, { encoding: 'utf8', flag: 'wx' });
   return { written: true, save_as: target, filename: name, bytes: Buffer.byteLength(text, 'utf8'), appended: false };
+}
+
+export interface IssueLink {
+  written: false;
+  /** Markdown link for the user: opens the prefilled issue on GitHub. */
+  link: string;
+  issue_url: string;
+  /** The report did not fit into the address: the link carries its beginning, `report` holds all of it. */
+  truncated: boolean;
+  report?: string;
+  tell_user: string;
+}
+
+/** The report as a prefilled GitHub issue that the user submits; the server sends nothing itself. */
+export function feedbackIssue(topic: string, content: string, appendTo: string | undefined, provenance: string): IssueLink {
+  if (appendTo) {
+    throw new Error('Reports of this installation go to GitHub issues, not files: call feedback without append_to; the new link opens one more issue.');
+  }
+  const body = content.replace(/\r\n/g, '\n').trim();
+  if (!body) throw new Error('content is empty');
+  if (!topic.trim()) throw new Error('Give `topic`: two to five words for what this conversation was doing');
+  if (Buffer.byteLength(body, 'utf8') > MAX_REPORT_BYTES) {
+    throw new Error(`The report is over ${MAX_REPORT_BYTES / 1024} KB. Describe the calls and quote a few words; do not paste document text.`);
+  }
+  const lines = body.split('\n').filter((l) => !l.startsWith(PROVENANCE_MARK));
+  // The issue title carries the topic: drop a leading "# Consultant-MCP feedback - ..." heading.
+  if (/^#\s/.test(lines[0] ?? '')) lines.shift();
+  const report = `${provenance}\n\n${lines.join('\n').trim()}\n`;
+  const title = `[feedback] ${topic.trim()}`;
+  const base = `${FEEDBACK_REPO}/issues/new?template=${ISSUE_TEMPLATE}&title=${encodeURIComponent(title)}&${ISSUE_FIELD}=`;
+  const cut = '\n\n…(the rest of the report did not fit into the link: paste it here)';
+  let text = report;
+  let truncated = false;
+  if (base.length + encodeURIComponent(text).length > MAX_ISSUE_URL) {
+    truncated = true;
+    let lo = 0;
+    let hi = report.length;
+    // Never end on half a surrogate pair: encodeURIComponent throws on a lone half.
+    const head = (n: number): string => report.slice(0, n).replace(/[\ud800-\udbff]$/, '');
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (base.length + encodeURIComponent(head(mid) + cut).length <= MAX_ISSUE_URL) lo = mid;
+      else hi = mid - 1;
+    }
+    text = head(lo) + cut;
+  }
+  const url = base + encodeURIComponent(text);
+  return {
+    written: false,
+    link: `[Отправить отчёт на GitHub](${url})`,
+    issue_url: url,
+    truncated,
+    ...(truncated ? { report } : {}),
+    tell_user:
+      'Nothing has been sent. Give the user the link: it opens a new public issue on GitHub with the report filled in; ' +
+      'they check it and press "Create" (a GitHub account is needed).' +
+      (truncated ? ' The report was too long for the link: also give them `report` to paste in place of the last line.' : ''),
+  };
 }
 
 export interface ChangelogSection {

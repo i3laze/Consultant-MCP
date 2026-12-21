@@ -5,6 +5,17 @@ write what a chat using the server would notice, not how it was built.
 
 ---
 
+## 0.10.0 (2026-12-21)
+
+- `feedback` now sends reports to GitHub by default: step 2 returns `link`, a ready markdown link that opens
+  a new public issue in https://github.com/i3laze/Consultant-MCP with the report filled in. Give it to the
+  user: they check the text and press "Create". Nothing is sent before that. The report names databases by
+  country, not by folder. A report too long for the link comes back whole in `report`, to paste.
+- Step 1 says where reports go (`reports_go_to` or `reports_are_saved_in`) and gives the matching `how`.
+- An installation can keep reports as local files: `"feedback": "local"` in `~/.consultant-mcp.json`
+  (or a configured feedback folder). `append_to` works only there.
+- `set_base_path` keeps the other settings of `~/.consultant-mcp.json` when it saves a path.
+
 ## 0.9.3 (2026-12-21)
 
 - The descriptions of `search` and `list_banks` now open with when to use this server: the ConsultantPlus
