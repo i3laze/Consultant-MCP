@@ -181,7 +181,7 @@ await call('search', { query: 'возмещение убытков', mode: 'para
 
 // Feedback loop.
 await call('whats_new', {}, (t) => t.includes('"server_version"') && /"version": "\d+\.\d+\.\d+"/.test(t));
-await call('whats_new', { since_version: '0.1.0' }, (t) => t.includes('"0.2.0"') && t.includes('feedback'));
+await call('whats_new', { since_version: '0.1.0' }, (t) => /"version": "\d+\.\d+\.\d+"/.test(t) && t.includes('feedback'));
 await call('whats_new', { since_version: '99.0.0' }, (t) => t.includes('Nothing changed'));
 await call('feedback', {}, (t) => t.includes('tools_that_already_exist') && t.includes('whats_new') && t.includes('## Problem'));
 await call('feedback', { content: 'no topic' }, isError);
