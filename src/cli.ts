@@ -9,6 +9,7 @@
  *   node dist/cli.js setup --base <folder> [--base <folder>...] [--port <n> | --new-port] [--feedback local|github] [--feedback-dir <folder>]
  */
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Base, Library } from './base/base.js';
 import { configFile, readSettings, settingsSource, writeSettings, type Settings } from './config.js';
 import { blockedRanges, inRanges, pickPort, portFree } from './portpick.js';
@@ -79,7 +80,20 @@ async function setup(argv: string[]): Promise<number> {
   console.log(`  databases: ${saved.bases!.join(', ')}`);
   console.log(`  link port: ${linkPort} (${portNote})`);
   console.log(`  feedback:  ${saved.feedback ?? (saved.feedback_dir ? 'local' : 'github')}${saved.feedback_dir ? ` -> ${saved.feedback_dir}` : ''}`);
-  console.log('Restart the chat client so the server reads them.');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const server = path.join(root, 'dist', 'server.js');
+  console.log('');
+  console.log('NEXT STEP - connect the server to the chat client; the installation is not finished before that:');
+  console.log('  ChatGPT Desktop / Codex: the PLUGIN is required, in addition to the server. In this folder run:');
+  console.log(`    [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', '${server}', 'User')`);
+  console.log('    codex plugin marketplace add .\\chatgpt');
+  console.log('    codex plugin add consultant-mcp@consultant-mcp');
+  console.log('    Check: codex plugin list shows consultant-mcp. If ~/.codex/config.toml also has an [mcp_servers]');
+  console.log('    entry that starts this server, ask the user whether to remove it (with the plugin it runs a second');
+  console.log('    copy) and remove it only if they agree.');
+  console.log(`  Claude Code: claude mcp add --scope user Consultant-MCP -- node "${server}"`);
+  console.log('  Claude Desktop: scripts\\Register-ConsultantMcp.ps1 in a separate window (it waits for the app to close).');
+  console.log('Tell the user what was installed (server, databases, link port, plugin) and to restart the chat client.');
   return 0;
 }
 
