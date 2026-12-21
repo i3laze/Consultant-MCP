@@ -1,0 +1,39 @@
+{
+  "name": "consultant-mcp",
+  "version": "0.9.3",
+  "description": "Local read-only MCP server for ConsultantPlus legal databases (direct file access)",
+  "license": "MIT",
+  "author": "i3laze",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/i3laze/Consultant-MCP.git"
+  },
+  "type": "module",
+  "bin": {
+    "consultant-mcp": "dist/server.js"
+  },
+  "main": "dist/server.js",
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/server.js",
+    "cli": "node dist/cli.js",
+    "test": "node --test \"dist/test/*.test.js\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,467 @@
+import type { Bank } from '../base/bank.js';
+import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
+import type { DeltaIndex } from '../index/delta.js';
+import type { PostingIndex } from '../index/postings.js';
+import { indexOf } from './bankindex.js';
+import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
+
+export type Mode = 'document' | 'phrase' | 'near' | 'paragraph';
+
+/**
+ * Service key of the text index whose positions are the starts of a document's paragraphs,
+ * as the native program counts them: a heading or a table cell that takes several stored lines is one paragraph.
+ */
+const PARAGRAPH_STARTS = Buffer.from([0x2f, 0x6e]);
+/** The native program does not match words of one paragraph that are this many words apart or more (a table is one paragraph). */
+const PARAGRAPH_SPAN = 200;
+/**
+ * One posting of PARAGRAPH_STARTS holds at most 8192 starts. A longer document goes on in the keys "/n1", "/n2"…,
+ * each with the next 8192 (BELAW 194599: «/n» ends at word 175516, «/n1» goes on to 227021).
+ */
+const MAX_STARTS_KEYS = 99;
+/** Title words of acts that amend other acts: such titles rank below the act they amend. */
+const AMENDING_FORMS = ['ИЗМЕНЕНИЙ', 'ИЗМЕНЕНИЯ', 'ИЗМЕНЕНИИ', 'ДОПОЛНЕНИЙ', 'ДОПОЛНЕНИЯ', 'ДОПОЛНЕНИИ'];
+/** A query with a word starting like this asks for amending acts, and they are not pushed down. */
+const AMENDING_STEMS = ['ИЗМЕН', 'ДОПОЛН', 'ВНЕСЕН'];
+
+export interface SearchRequest {
+  /** AND of groups; each group is an OR of exact word forms. A form ending in `*` matches every word with that beginning. */
+  groups: string[][];
+  mode: Mode;
+  /** For mode 'near': all groups must occur within a span of fewer than this many words. */
+  distance: number;
+  /** Include superseded and not-yet-effective editions. */
+  allEditions: boolean;
+  /** Leave out acts that are repealed or not yet in force; documents without a status are kept. */
+  inForceOnly?: boolean;
+  /** Also match the other inflected forms of a word written alone in its group (see morph.ts). */
+  morphology?: boolean;
+  /** Where the words are looked up: document text (default) or document title. */
+  scope?: 'text' | 'title';
+  /** Runs of groups ([first, last] indexes) that must be adjacent and in order: the quoted parts of the query. */
+  phrases?: [number, number][];
+  /** When given, only these document ids can be returned (requisite conditions). */
+  filter?: Set<number>;
+}
+
+export interface Hit {
+  bank: string;
+  id: number;
+  score: number;
+  /** Packed document date, 0 when unknown. */
+  date: number;
+  /** Repealed, or not yet in force. */
+  notInForce?: boolean;
+  /** Index of the alternative query (from expandAlternatives) that found the document. */
+  alt?: number;
+}
+
+export interface FormCount {
+  form: string;
+  documents: number;
+}
+
+export interface BankResult {
+  bank: string;
+  total: number;
+  hits: Hit[];
+  /** Per group: the forms actually looked up and how many documents each occurs in (before filters). */
+  groups: FormCount[][];
+  /** Documents added or changed by updates since the main index was built; they are searched through the delta index. */
+  deltaDocuments: number;
+  /** Documents that hold every group anywhere and pass the filters, before word order, distance and paragraph checks. */
+  withAllWords: number;
+  /** When nothing was found: up to CLOSEST of those documents, best first. */
+  closest?: Hit[];
+}
+
+/** Documents shown in `closest` when a search finds nothing. */
+export const CLOSEST = 3;
+
+/** Upper bound of forms a single `prefix*` may expand to. */
+const MAX_WILDCARD_FORMS = 300;
+/** Upper bound of dictionary words scanned for the forms of one word under morphology (most are other words). */
+const MAX_STEM_FORMS = 20000;
+
+/** Double quotes of every kind a user or a chat may type; they mark a phrase. */
+const QUOTES = /["«»“”„]/g;
+
+/** Parse `word word|alt "..."`-style input: spaces separate groups, `|` separates alternatives; quotes are dropped. */
+export function parseQuery(query: string): string[][] {
+  return query
+    .replace(QUOTES, ' ')
+    .split(/\s+/)
+    .map((g) => g.split('|').map((w) => w.trim()).filter(Boolean))
+    .filter((g) => g.length > 0);
+}
+
+/**
+ * Words written in double quotes must stand next to each other, in order, as in the program's own search
+ * («"аренда зданий" ЕНВД»). Returns [first, last] group indexes (as parseQuery numbers them) of every quoted
+ * run of two or more words; an unclosed quote is ignored.
+ */
+export function phraseSpans(query: string): [number, number][] {
+  const spans: [number, number][] = [];
+  let group = 0;
+  let open = -1;
+  for (const token of query.replace(QUOTES, ' " ').split(/\s+/)) {
+    if (token === '"') {
+      if (open < 0) open = group;
+      else {
+        if (group - 1 > open) spans.push([open, group - 1]);
+        open = -1;
+      }
+    } else if (token.split('|').some((w) => w.trim())) group++;
+  }
+  return spans;
+}
+
+/** Most alternative queries one `(…)|(…)` query may expand to. */
+export const MAX_ALTERNATIVES = 16;
+
+/**
+ * Expand alternative phrases: «пикетирование (одним гражданином)|(одним лицом)» becomes
+ * «пикетирование одним гражданином» and «пикетирование одним лицом». Several blocks multiply.
+ * A query without parentheses is returned as it is.
+ */
+export function expandAlternatives(query: string): string[] {
+  const units = query.match(/\([^()]*\)(?:\s*\|\s*\([^()]*\))*|[^\s()]+/g) ?? [];
+  let out: string[] = [''];
+  for (const u of units) {
+    const options = u.startsWith('(') ? [...u.matchAll(/\(([^()]*)\)/g)].map((m) => m[1].trim()).filter(Boolean) : [u];
+    out = out.flatMap((prefix) => options.map((o) => `${prefix} ${o}`.trim()));
+    if (out.length > MAX_ALTERNATIVES) throw new Error(`The query expands to more than ${MAX_ALTERNATIVES} alternatives: use fewer (…)|(…) blocks`);
+  }
+  return out.filter(Boolean);
+}
+
+/**
+ * Groups whose `|` alternatives do not look like forms of one word («гражданином|одним»): `|` binds single
+ * words, so such a query is most likely meant as alternative phrases. Returns the suspicious groups as written.
+ */
+export function suspiciousAlternatives(groups: string[][]): string[] {
+  const stem = (w: string): string => normalize(w).replace(/\*$/, '').slice(0, 3);
+  return groups.filter((g) => g.length > 1 && new Set(g.map(stem)).size > 1).map((g) => g.join('|'));
+}
+
+/** Reject a query that no bank could answer, with a message for the caller. */
+export function validateQuery(groups: string[][]): void {
+  if (!groups.length) throw new Error('Empty query');
+  for (const raw of groups.flat()) {
+    const word = normalize(raw);
+    const wildcard = word.endsWith('*');
+    const key = encodeKey(wildcard ? word.slice(0, -1) : word);
+    if (!key || key.length === 0) {
+      throw new Error(`"${raw}": only letters and digits can be searched; a hyphenated word is indexed as separate words, so write its parts as separate words`);
+    }
+    if (wildcard && key.length < 2) throw new Error(`"${raw}": a wildcard needs at least 2 leading characters`);
+  }
+}
+
+function normalize(word: string): string {
+  return word.toUpperCase().replace(/Ё/g, 'Е');
+}
+
+export function searchBank(bank: Bank, req: SearchRequest): BankResult {
+  const idx = indexOf(bank);
+  const words = req.scope === 'title' ? idx.titleWords() : idx.words();
+  const delta = req.scope === 'title' ? undefined : idx.delta();
+  const groupForms: FormCount[][] = [];
+  const groupKeys: Buffer[][] = [];
+  const groupIds: Set<number>[] = [];
+  const postings: Map<number, number[]>[] = [];
+
+  for (const group of req.groups) {
+    const forms: FormCount[] = [];
+    const keys = new Map<string, Buffer>();
+    for (const raw of group) {
+      const word = normalize(raw);
+      if (word.endsWith('*')) {
+        const prefix = encodeKey(word.slice(0, -1));
+        if (!prefix || prefix.length < 2) throw new Error(`"${raw}": a wildcard needs at least 2 leading characters made of letters or digits`);
+        for (const k of words.keysWithPrefix(prefix, MAX_WILDCARD_FORMS)) {
+          if (isWordKey(k.key)) keys.set(decodeKey(k.key), k.key);
+        }
+        for (const k of delta?.keysWithPrefix(prefix, MAX_WILDCARD_FORMS) ?? []) {
+          if (k.documents > 0 && isWordKey(k.key)) keys.set(decodeKey(k.key), k.key);
+        }
+      } else {
+        const key = encodeKey(word);
+        if (!key) throw new Error(`"${raw}": only letters and digits can be searched (hyphenated words are indexed as separate words)`);
+        keys.set(word, key);
+        // A word written alone (not one of several `|` alternatives) also matches its other inflected forms.
+        const wordStems = req.morphology && group.length === 1 ? stems(word) : [];
+        if (wordStems.length) {
+          const prefix = encodeKey(wordStems[wordStems.length - 1])!;
+          const accept = (k: Buffer): void => {
+            if (!isWordKey(k)) return;
+            const form = decodeKey(k);
+            if (sameLexeme(word, form, wordStems)) keys.set(form, k);
+          };
+          for (const k of words.keysWithPrefix(prefix, MAX_STEM_FORMS)) accept(k.key);
+          for (const k of delta?.keysWithPrefix(prefix, MAX_STEM_FORMS) ?? []) if (k.documents > 0) accept(k.key);
+          // A fleeting vowel: убыток → убытка, убытков → убыток.
+          for (const alt of alternateStems(word, wordStems)) {
+            const altPrefix = encodeKey(alt.stem);
+            if (!altPrefix) continue;
+            const acceptAlt = (k: Buffer): void => {
+              if (!isWordKey(k)) return;
+              const form = decodeKey(k);
+              if (alternateForm(form, [alt])) keys.set(form, k);
+            };
+            for (const k of words.keysWithPrefix(altPrefix, MAX_STEM_FORMS)) acceptAlt(k.key);
+            for (const k of delta?.keysWithPrefix(altPrefix, MAX_STEM_FORMS) ?? []) if (k.documents > 0) acceptAlt(k.key);
+          }
+        }
+      }
+    }
+    // First pass: documents only. Positions are decoded later, for the documents that survive every condition.
+    const ids = new Set<number>();
+    for (const [form, key] of keys) {
+      const main = words.lookup(key);
+      const p = delta ? delta.overlay(main, key) : main;
+      forms.push({ form, documents: p.ids.length });
+      for (const id of p.ids) ids.add(id);
+    }
+    forms.sort((a, b) => b.documents - a.documents);
+    groupForms.push(forms);
+    groupKeys.push([...keys.values()]);
+    groupIds.push(ids);
+  }
+
+  const { hidden, nonCurrent, notInForce, dates } = idx.requisites();
+  // Documents holding every group and passing the requisite and edition filters.
+  const candidates: number[] = [];
+  if (groupIds.length) {
+    const order = groupIds.map((_, i) => i).sort((a, b) => groupIds[a].size - groupIds[b].size);
+    outer: for (const id of groupIds[order[0]]) {
+      if (req.filter && !req.filter.has(id)) continue;
+      if (hidden.has(id) || (!req.allEditions && nonCurrent.has(id))) continue;
+      if (req.inForceOnly && notInForce.has(id)) continue;
+      for (let g = 1; g < order.length; g++) if (!groupIds[order[g]].has(id)) continue outer;
+      candidates.push(id);
+    }
+  } else {
+    for (const id of req.filter ?? []) {
+      if (hidden.has(id) || (!req.allEditions && nonCurrent.has(id))) continue;
+      if (req.inForceOnly && notInForce.has(id)) continue;
+      candidates.push(id);
+    }
+  }
+
+  // Second pass: positions of the candidates only.
+  const wanted = new Set(candidates);
+  const want = (id: number): boolean => wanted.has(id);
+  for (const keys of groupKeys) {
+    const merged = new Map<number, number[]>();
+    if (wanted.size) {
+      for (const key of keys) {
+        const main = words.lookup(key, true, want);
+        const p = delta ? delta.overlay(main, key, want) : main;
+        for (let i = 0; i < p.ids.length; i++) {
+          const known = merged.get(p.ids[i]);
+          merged.set(p.ids[i], known ? union(known, p.positions![i]) : p.positions![i]);
+        }
+      }
+    }
+    postings.push(merged);
+  }
+
+  const listsOf = (id: number): number[][] => postings.map((m) => m.get(id) ?? []);
+  let starts: Map<number, number[]> | undefined;
+  if (req.mode === 'paragraph' && postings.length > 1 && req.scope !== 'title') {
+    // Words further apart than PARAGRAPH_SPAN can never match: only the rest need their paragraph starts.
+    const near = candidates.filter((id) => smallestSpan(listsOf(id)) < PARAGRAPH_SPAN);
+    starts = paragraphStarts(words, delta, near);
+  }
+
+  // A title search for an act should put the act itself above the acts that amend it
+  // («О внесении изменений в Закон "О массовых мероприятиях"»), unless the query asks for amendments.
+  let amending: Set<number> | undefined;
+  if (req.scope === 'title') {
+    const asked = req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))));
+    if (!asked) {
+      amending = new Set();
+      for (const form of AMENDING_FORMS) {
+        const key = encodeKey(form)!;
+        for (const id of words.lookup(key).ids) amending.add(id);
+      }
+    }
+  }
+
+  const hits: Hit[] = [];
+  for (const id of candidates) {
+    if (postings.some((m) => !m.has(id))) continue;
+    const lists = listsOf(id);
+    const span = lists.length > 1 ? smallestSpan(lists) : 0;
+    const adjacent = lists.length > 1 && hasPhrase(lists);
+    if (req.mode === 'phrase' && lists.length > 1 && !adjacent) continue;
+    if (req.phrases?.some(([from, to]) => to < lists.length && !hasPhrase(lists.slice(from, to + 1)))) continue;
+    if (req.mode === 'near' && span >= req.distance) continue;
+    if (starts && !sameParagraph(lists, starts.get(id) ?? [])) continue;
+    let score = 0;
+    // In a title a repeated word («О внесении… "О массовых…"») says nothing about relevance: count each group once.
+    if (req.scope === 'title') score = lists.length;
+    else for (const l of lists) score += Math.log2(1 + Math.min(l.length, 64));
+    if (adjacent) score += 4;
+    else if (lists.length > 1 && span < 20) score += 2;
+    if (amending?.has(id)) score -= 8;
+    hits.push({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+  }
+  hits.sort((a, b) => b.score - a.score || b.date - a.date || b.id - a.id);
+  // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
+  // ranked as in document mode, so that the caller sees where the words are without another search.
+  let closest: Hit[] | undefined;
+  if (!hits.length && candidates.length && postings.length > 1) {
+    closest = candidates
+      .map((id) => {
+        let score = 0;
+        for (const m of postings) score += Math.log2(1 + Math.min(m.get(id)?.length ?? 0, 64));
+        return { bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) };
+      })
+      .sort((a, b) => b.score - a.score || b.date - a.date || b.id - a.id)
+      .slice(0, CLOSEST);
+  }
+  return { bank: bank.name, total: hits.length, hits, groups: groupForms, deltaDocuments: delta?.documents().length ?? 0, withAllWords: candidates.length, closest };
+}
+
+/**
+ * Paragraph starts of the given documents: "/n" and its continuations "/n1", "/n2"… concatenated.
+ * The main index is read through its list directory (a few bytes per document instead of the whole 76 MB
+ * chain); a document the delta index supersedes takes its starts from the delta.
+ */
+function paragraphStarts(words: PostingIndex, delta: DeltaIndex | undefined, ids: number[]): Map<number, number[]> {
+  const starts = new Map<number, number[]>();
+  if (!ids.length) return starts;
+  const fromDelta = delta ? ids.filter((id) => delta.supersedes(id)) : [];
+  const deltaSet = new Set(fromDelta);
+  const fromMain = fromDelta.length ? ids.filter((id) => !deltaSet.has(id)) : ids;
+  const wantDelta = (id: number): boolean => deltaSet.has(id);
+  for (let k = 0; k <= MAX_STARTS_KEYS; k++) {
+    const key = k === 0 ? PARAGRAPH_STARTS : Buffer.concat([PARAGRAPH_STARTS, Buffer.from(String(k), 'latin1')]);
+    const inMain = words.directory(key).ids.length > 0;
+    const d = fromDelta.length && delta ? delta.lookup(key, true, wantDelta) : undefined;
+    if (k > 0 && !inMain && !d?.ids.length && !(delta && delta.lookup(key).ids.length)) break;
+    const add = (id: number, list: number[]): void => {
+      const have = starts.get(id);
+      starts.set(id, have ? have.concat(list) : list);
+    };
+    if (inMain) for (const [id, list] of words.positionsFor(key, fromMain)) add(id, list);
+    if (d) for (let i = 0; i < d.ids.length; i++) add(d.ids[i], d.positions![i]);
+  }
+  return starts;
+}
+
+/** Build (or load from the cache folder) everything the first search of a bank would otherwise wait for. */
+export function warmBank(bank: Bank): void {
+  bank.documentCount();
+  const idx = indexOf(bank);
+  if (!idx.searchable) return;
+  idx.requisites();
+  void idx.titleWords().pageCount;
+  void idx.delta()?.pageCount;
+  const words = idx.words();
+  for (let k = 0; k <= MAX_STARTS_KEYS; k++) {
+    const key = k === 0 ? PARAGRAPH_STARTS : Buffer.concat([PARAGRAPH_STARTS, Buffer.from(String(k), 'latin1')]);
+    if (!words.directory(key).ids.length && k > 0) break;
+  }
+}
+
+/** Word forms in the bank's dictionary that start with `prefix`, most frequent first. */
+export function expandPrefix(bank: Bank, prefix: string, limit: number): FormCount[] {
+  const key = encodeKey(normalize(prefix));
+  if (!key || key.length < 2) throw new Error('Give at least 2 leading letters or digits');
+  return indexOf(bank)
+    .words()
+    .keysWithPrefix(key, MAX_WILDCARD_FORMS)
+    .filter((k) => isWordKey(k.key))
+    .map((k) => ({ form: decodeKey(k.key), documents: k.documents }))
+    .sort((a, b) => b.documents - a.documents)
+    .slice(0, limit);
+}
+
+function union(a: number[], b: number[]): number[] {
+  const out: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] < b[j]) out.push(a[i++]);
+    else if (a[i] > b[j]) out.push(b[j++]);
+    else {
+      out.push(a[i++]);
+      j++;
+    }
+  }
+  while (i < a.length) out.push(a[i++]);
+  while (j < b.length) out.push(b[j++]);
+  return out;
+}
+
+/** True when some position p has group k at p + k for every k (the groups form a phrase in order). */
+function hasPhrase(lists: number[][]): boolean {
+  const rest = lists.slice(1).map((l) => new Set(l));
+  outer: for (const p of lists[0]) {
+    for (let k = 0; k < rest.length; k++) if (!rest[k].has(p + k + 1)) continue outer;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True when one paragraph holds a position from every list, with all of them closer than PARAGRAPH_SPAN words.
+ * `starts` are the ascending first positions of the paragraphs.
+ */
+function sameParagraph(lists: number[][], starts: number[]): boolean {
+  const paragraphOf = (p: number): number => {
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] <= p) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const byParagraph = lists.map((l) => {
+    const m = new Map<number, number[]>();
+    for (const p of l) {
+      const n = paragraphOf(p);
+      const known = m.get(n);
+      if (known) known.push(p);
+      else m.set(n, [p]);
+    }
+    return m;
+  });
+  const smallest = byParagraph.reduce((x, y) => (y.size < x.size ? y : x));
+  for (const n of smallest.keys()) {
+    const inside: number[][] = [];
+    for (const m of byParagraph) {
+      const l = m.get(n);
+      if (!l) break;
+      inside.push(l);
+    }
+    if (inside.length === lists.length && smallestSpan(inside) < PARAGRAPH_SPAN) return true;
+  }
+  return false;
+}
+
+/** Smallest (max - min) over choices of one position from every list. */
+function smallestSpan(lists: number[][]): number {
+  const at = lists.map(() => 0);
+  let best = Infinity;
+  for (;;) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    let loList = 0;
+    for (let k = 0; k < lists.length; k++) {
+      const v = lists[k][at[k]];
+      if (v < lo) {
+        lo = v;
+        loList = k;
+      }
+      if (v > hi) hi = v;
+    }
+    if (hi - lo < best) best = hi - lo;
+    if (++at[loList] >= lists[loList].length) return best;
+  }
+}

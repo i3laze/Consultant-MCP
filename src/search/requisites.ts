@@ -1,0 +1,78 @@
+import type { Bank } from '../base/bank.js';
+import { fold, indexOf, type RequisiteField } from './bankindex.js';
+
+export interface RequisiteQuery {
+  /** Document number, compared as a whole value (case-insensitive). */
+  number?: string;
+  /** Part of the document kind, e.g. "постановление". */
+  kind?: string;
+  /** Part of the issuing authority's name. */
+  authority?: string;
+  /** Inclusive ISO dates bounding the document date. */
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export function hasConditions(q: RequisiteQuery): boolean {
+  return Boolean(q.number || q.kind || q.authority || q.dateFrom || q.dateTo);
+}
+
+/** ISO date -> the database's packed form (see format/dates.ts). */
+export function packDate(iso: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) throw new Error(`"${iso}": dates must be YYYY-MM-DD`);
+  const y = Number(m[1]);
+  if (y < 1910 || y > 2037) throw new Error(`"${iso}": year out of range`);
+  return ((y - 1910) << 9) | (Number(m[2]) << 5) | Number(m[3]);
+}
+
+/**
+ * Ids satisfying every given condition, or undefined when there are none.
+ * Editions are not filtered here.
+ */
+export function requisiteFilter(bank: Bank, q: RequisiteQuery): Set<number> | undefined {
+  if (!hasConditions(q)) return undefined;
+  const idx = indexOf(bank);
+  const sets: Set<number>[] = [];
+
+  const byValue = (field: RequisiteField, wanted: string, whole: boolean): void => {
+    const needle = fold(wanted);
+    const ids = new Set<number>();
+    for (const v of idx.values(field)) {
+      if (whole ? v.folded === needle : v.folded.includes(needle)) for (const id of v.ids) ids.add(id);
+    }
+    sets.push(ids);
+  };
+  if (q.number) byValue('number', q.number, true);
+  if (q.kind) byValue('kind', q.kind, false);
+  if (q.authority) byValue('authority', q.authority, false);
+
+  if (q.dateFrom || q.dateTo) {
+    const from = q.dateFrom ? packDate(q.dateFrom) : 0;
+    const to = q.dateTo ? packDate(q.dateTo) : 0xffff;
+    const ids = new Set<number>();
+    for (const [code, list] of idx.requisites().dateList) {
+      if (code < from) continue;
+      if (code > to) break;
+      for (const id of list) ids.add(id);
+    }
+    sets.push(ids);
+  }
+
+  sets.sort((a, b) => a.size - b.size);
+  const [first, ...rest] = sets;
+  const out = new Set<number>();
+  for (const id of first) if (rest.every((s) => s.has(id))) out.add(id);
+  return out;
+}
+
+/** Values of a requisite containing `part`, most used first: lets a caller discover exact names. */
+export function listValues(bank: Bank, field: RequisiteField, part: string, limit: number): { value: string; documents: number }[] {
+  const needle = fold(part);
+  return indexOf(bank)
+    .values(field)
+    .filter((v) => v.folded.includes(needle))
+    .map((v) => ({ value: v.value, documents: v.ids.length }))
+    .sort((a, b) => b.documents - a.documents)
+    .slice(0, limit);
+}
