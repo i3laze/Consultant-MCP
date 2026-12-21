@@ -43,9 +43,8 @@ console.log('tools:', tools.tools.map((t) => t.name).join(', '));
 const EXPECTED_TOOLS = ['law_card', 'law_databases', 'law_editions', 'law_feedback', 'law_links', 'law_read', 'law_search', 'law_vocabulary'];
 {
   const names = tools.tools.map((t) => t.name).sort();
-  const always = tools.tools.filter((t) => t._meta?.['anthropic/alwaysLoad'] === true).map((t) => t.name);
-  const ok = JSON.stringify(names) === JSON.stringify(EXPECTED_TOOLS) && JSON.stringify(always) === '["law_search"]';
-  console.log(`${ok ? 'ok  ' : 'FAIL'} tools are the eight law_* tools, law_search always loaded (${always.join(', ')})`);
+  const ok = JSON.stringify(names) === JSON.stringify(EXPECTED_TOOLS);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} tools are the eight law_* tools`);
   if (!ok) process.exitCode = 1;
 }
 function translate(name, args) {
@@ -100,6 +99,8 @@ await call('search', { database: 'Беларусь', title: 'о массовых
 await call('search', { database: 'Беларусь', title: 'о массовых мероприятиях', kind: 'закон', limit: 1 }, (t) => t.includes('"id": 209304'));
 // Title search without kind: the code itself first, not articles or rulings about it.
 await call('search', { database: 'Беларусь', title: 'гражданский кодекс', limit: 1 }, (t) => t.includes('"id": 233435'));
+// Title and text words together: still the act itself first, not a commentary on it.
+await call('search', { database: 'Беларусь', title: 'кодекс административных правонарушениях', query: 'пикетирование', limit: 1 }, (t) => t.includes('"id": 242304'));
 await call('search', { database: 'Беларусь', title: 'о массовых мероприятиях', limit: 1 }, (t) => t.includes('"id": 209304'));
 // Alternative phrases in parentheses, and a note when | joins different words (feedback d5b5).
 await call('search', { database: 'Беларусь', title: 'о массовых мероприятиях', query: 'пикетирование (одним гражданином)|(группой граждан)', mode: 'paragraph', limit: 1 }, (t) => t.includes('"id": 209304') && t.includes('"alternatives"'));

@@ -168,11 +168,15 @@ const MAIN_KINDS = /^(Кодекс|Закон|Декрет|Указ|Федера
  * - an act with a number and a plain kind (not «· Статья ·», «· Вопрос-ответ ·», «· Форма ·…») is raised,
  *   unless the caller already filters by kind;
  * - documents of courts (Пленум ВС, Конституционный Суд…) are lowered: they interpret an act, they are not it.
+ * With text words as well (`withText`), the hit scores measure the text, not the title: then these card bonuses
+ * decide the order and the text score only breaks ties, so that the act itself still comes first.
  * `hits` must be sorted by score; it is re-sorted in place.
  */
-function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean): void {
+function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, withText: boolean): void {
   const top = hits.slice(0, TITLE_RERANK);
+  const bonusOf = new Map<Hit, number>();
   for (const h of top) {
+    let bonus = 0;
     try {
       const card = lib.findBank(h.bank)!.bank.card(h.id);
       const title = card.title ?? '';
@@ -182,17 +186,20 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean): v
         .map((t) => t.toUpperCase().replace(/Ё/g, 'Е'))
         .filter((t) => !NAME_NOISE.has(t) && !/^\d+$/.test(t));
       const matched = tokens.filter((t) => forms.has(t)).length;
-      if (tokens.length) h.score += 6 * (matched / tokens.length);
+      if (tokens.length) bonus += 6 * (matched / tokens.length);
       const kind = card.kind[0]?.trim() ?? '';
       const isAct = card.number.length > 0 && !!kind && !kind.startsWith('·');
-      if (isAct && !kindGiven) h.score += MAIN_KINDS.test(kind) ? 5 : 3;
-      if (card.authority.some((s) => /суд/i.test(s))) h.score -= 4;
-      if (h.notInForce) h.score -= 2;
+      if (isAct && !kindGiven) bonus += MAIN_KINDS.test(kind) ? 5 : 3;
+      if (card.authority.some((s) => /суд/i.test(s))) bonus -= 4;
+      if (h.notInForce) bonus -= 2;
     } catch {
       // a card that cannot be read keeps its index score
     }
+    if (withText) bonusOf.set(h, Math.round(bonus * 2) / 2);
+    else h.score += bonus;
   }
-  top.sort((x, y) => y.score - x.score || y.date - x.date);
+  const b = (h: Hit): number => bonusOf.get(h) ?? 0;
+  top.sort((x, y) => b(y) - b(x) || y.score - x.score || y.date - x.date);
   // Element by element: spreading a list of 100 000 hits into splice overflows the stack.
   for (let i = 0; i < top.length; i++) hits[i] = top[i];
 }
@@ -406,12 +413,15 @@ part(
     let allWordsTotal = 0;
     let titleTotal = 0;
     const closestAll: Hit[] = [];
+    // Forms of the title words found in the title index, for ranking the act itself first.
+    const titleForms = new Set<string>();
     const runBank = (bank: Bank): { total: number; hits: Hit[]; groups: BankResult['groups'][] } => {
       let filter = requisiteFilter(bank, conditions);
       let title: BankResult | undefined;
       if (titleGroups.length) {
         title = searchBank(bank, { groups: titleGroups, mode: a.title_mode === 'phrase' ? 'phrase' : 'document', distance: 0, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, scope: 'title', phrases: titlePhrases, filter });
         filter = new Set(title.hits.map((h) => h.id));
+        for (const g of title.groups) for (const fm of g) if (fm.documents) titleForms.add(fm.form);
         titleTotal += title.total;
       }
       if (!alternatives.length) {
@@ -485,7 +495,7 @@ part(
     const formSets = forms.map((alt) => alt.map((g) => g.filter(([, n]) => n > 0).map(([f]) => f)));
 
     hits.sort((x, y) => y.score - x.score || y.date - x.date);
-    if (titleGroups.length && !groups.length) rerankTitleHits(hits, new Set(formSets[0].flat()), !!a.kind);
+    if (titleGroups.length) rerankTitleHits(hits, titleForms, !!a.kind, groups.length > 0);
     if (a.sort === 'date') hits.sort((x, y) => y.date - x.date || y.score - x.score);
     const present = (h: Hit, wordOrder: boolean): Record<string, unknown> => {
       const bank = lib.findBank(h.bank)!.bank;
@@ -1020,8 +1030,6 @@ server.registerTool(
       'Then: law_read (text, article, outline), law_card, law_editions, law_links.',
     inputSchema: parts.get('search')!.schema.shape,
     annotations: READ_ONLY,
-    // Loaded with the conversation, not on demand: the one tool a chat must see to know this server exists.
-    _meta: { 'anthropic/alwaysLoad': true },
   },
   (a: Record<string, unknown>) => runPart('search', a),
 );

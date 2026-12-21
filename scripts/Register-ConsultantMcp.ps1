@@ -54,9 +54,7 @@ const fs = require('fs');
 const [path, node, server, remove] = process.argv.slice(1);
 const c = JSON.parse(fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 c.mcpServers ??= {};
-// alwaysLoad: the client loads the tools with the conversation instead of on demand, so that a chat sees
-// law_search before it decides to search the web (Claude Code documents it; other clients ignore it).
-const entry = { command: node, args: [server], alwaysLoad: true };
+const entry = { command: node, args: [server] };
 const same = JSON.stringify(c.mcpServers['Consultant-MCP']) === JSON.stringify(entry);
 if (remove === '1') {
   if (!('Consultant-MCP' in c.mcpServers)) { console.log('not present'); process.exit(0); }
