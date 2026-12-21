@@ -18,6 +18,8 @@
    [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', (Resolve-Path '.\dist\server.js').Path, 'User')
    ```
 
+   Зачем: ChatGPT запускает не папку `chatgpt`, а свою копию плагина (в `~/.codex/plugins/cache`). Копия не знает, куда склонирован сервер, и берёт путь к нему из этой переменной. Перенесли папку сервера — обновите переменную.
+
 3. Установите плагин из папки `chatgpt`:
 
    ```powershell
