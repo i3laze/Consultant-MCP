@@ -12,17 +12,21 @@
 ## Установка на Windows
 
 1. Установите сервер по [основной инструкции](../README.md#установка), включая `setup`.
-2. Установите плагин, в дополнение к серверу (в папке сервера):
+2. В папке сервера запишите путь к `dist\server.js` в переменную среды `CONSULTANT_MCP_SERVER` (по ней плагин находит сервер):
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-ChatGptPlugin.ps1
+   [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', (Resolve-Path '.\dist\server.js').Path, 'User')
    ```
-   - записывает путь к `dist\server.js` в переменную `CONSULTANT_MCP_SERVER` (по ней плагин находит сервер);
-   - ставит плагин из папки `chatgpt`: `codex plugin marketplace add` и `codex plugin add consultant-mcp@consultant-mcp`;
-   - сообщает, если сервер уже подключён записью `[mcp_servers]` в `~/.codex/config.toml`, и ничего там не меняет.
 
-3. Перезапустите ChatGPT, чтобы он увидел переменную среды и плагин.
-4. В новом локальном диалоге выберите `@Консультант-MCP` и попросите вызвать `databases`.
+3. Установите плагин из папки `chatgpt`, в дополнение к серверу:
+
+   ```powershell
+   codex plugin marketplace add .\chatgpt
+   codex plugin add consultant-mcp@consultant-mcp
+   ```
+
+4. Перезапустите ChatGPT, чтобы он увидел переменную среды и плагин.
+5. В новом локальном диалоге выберите `@Консультант-MCP` и попросите вызвать `databases`.
 
 Запись `[mcp_servers...]` для этого сервера в `~/.codex/config.toml` не нужна: вместе с плагином она запустит вторую копию.
 

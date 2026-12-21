@@ -6,10 +6,13 @@ The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP
 2. Ask the user for the ConsultantPlus installation folder(s) (where `cons.exe` and `BASE\BASELIST.CFG` are).
    Do not guess and do not search the disks. Run `node dist/cli.js setup --base "<folder>"` for each.
 3. Connect it to the client you run in:
-   - **ChatGPT Desktop / Codex: the plugin is required, in addition to the server.** Run
-     `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Install-ChatGptPlugin.ps1`.
-     It sets `CONSULTANT_MCP_SERVER` and installs the plugin from the `chatgpt` folder of this repository.
-     If it reports an `[mcp_servers]` entry for this server in `~/.codex/config.toml`, tell the user; do not edit it.
+   - **ChatGPT Desktop / Codex: the plugin is required, in addition to the server.** In the repository folder:
+     - `[Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', (Resolve-Path '.\dist\server.js').Path, 'User')`
+       (ChatGPT runs its own copy of the plugin, which finds the server by this variable);
+     - `codex plugin marketplace add .\chatgpt`
+     - `codex plugin add consultant-mcp@consultant-mcp`
+     - If `~/.codex/config.toml` has an `[mcp_servers]` entry for this server, tell the user (with the plugin it
+       starts a second copy); do not edit it.
    - Claude Code: `claude mcp add --scope user Consultant-MCP -- node "<repo>\dist\server.js"`.
    - Claude Desktop: `scripts\Register-ConsultantMcp.ps1` in a separate window; it waits for the app to close.
 4. In the answer, say what was installed: the server, the setup (databases, link port) and, for ChatGPT, the plugin.
