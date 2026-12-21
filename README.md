@@ -107,8 +107,7 @@ node dist/cli.js setup --base "D:\Consultant"
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
 4. Выполни node dist/cli.js setup --base "<папка>" для каждой папки и покажи, какие базы и какой порт записаны.
-5. Запиши полный путь к dist\server.js в пользовательскую переменную среды CONSULTANT_MCP_SERVER.
-   Она нужна плагину: ChatGPT запускает свою копию плагина, и путь к серверу эта копия берёт из переменной.
+5. Запиши полный путь к dist\server.js в пользовательскую переменную среды CONSULTANT_MCP_SERVER (по ней плагин ChatGPT находит сервер).
 6. Установи плагин Консультант-MCP для ChatGPT из папки chatgpt склонированного на шаге 2 репозитория:
    codex plugin marketplace add "%USERPROFILE%\Consultant-MCP\chatgpt"
    codex plugin add consultant-mcp@consultant-mcp
