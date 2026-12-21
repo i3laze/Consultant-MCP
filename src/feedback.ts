@@ -102,7 +102,8 @@ const HOW_COMMON = [
   'Keep observation and guess apart: "Got" is what you saw, an explanation is yours and may be wrong.',
   'Name documents as bank + id. Do not paste long document text or anything personal about the user.',
   'Depersonalise the task AND the call arguments: replace names, companies, case numbers, addresses and sums with ' +
-    '<фамилия>, <организация>, <номер дела>, <адрес>, <сумма>. Keep legal words, act numbers, articles and bank + id as they are. ' +
+    '<фамилия>, <организация>, <номер дела>, <адрес>, <сумма>; a path in the user profile becomes %USERPROFILE%\\..., ' +
+    'the user and computer names <пользователь>, <компьютер>. Keep legal words, act numbers, articles and bank + id as they are. ' +
     'Reread the report for such details before sending it.',
 ];
 
@@ -202,6 +203,36 @@ export interface IssueLink {
   tell_user: string;
 }
 
+export interface LocalIdentity {
+  home: string;
+  user: string;
+  host: string;
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Removes this computer's own identity from a public report: the profile folder (as written, with
+ * forward slashes or with JSON-doubled backslashes) becomes %USERPROFILE%, the account name
+ * <пользователь> and the computer name <компьютер>. Names shorter than three letters are left alone.
+ */
+export function scrubLocal(text: string, id: LocalIdentity = { home: os.homedir(), user: os.userInfo().username, host: os.hostname() }): string {
+  let out = text;
+  const home = id.home.replace(/[\\/]+$/, '');
+  if (home.length > 3) {
+    const variants = new Set([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')]);
+    for (const v of variants) out = out.replace(new RegExp(escapeRe(v), 'gi'), '%USERPROFILE%');
+  }
+  const word = (name: string, to: string): void => {
+    // Generic account names are ordinary words of a report ("the user asked"), not an identity.
+    if (name.length < 3 || /^(user|users|admin|administrator|owner|guest|default|public|localhost)$/i.test(name)) return;
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(name)}(?![\\p{L}\\p{N}_])`, 'giu'), to);
+  };
+  word(id.user, '<пользователь>');
+  word(id.host, '<компьютер>');
+  return out;
+}
+
 /** The report as a prefilled GitHub issue that the user submits; the server sends nothing itself. */
 export function feedbackIssue(topic: string, content: string, appendTo: string | undefined, provenance: string): IssueLink {
   if (appendTo) {
@@ -216,7 +247,7 @@ export function feedbackIssue(topic: string, content: string, appendTo: string |
   const lines = body.split('\n').filter((l) => !l.startsWith(PROVENANCE_MARK));
   // The issue title carries the topic: drop a leading "# Consultant-MCP feedback - ..." heading.
   if (/^#\s/.test(lines[0] ?? '')) lines.shift();
-  const report = `${provenance}\n\n${lines.join('\n').trim()}\n`;
+  const report = scrubLocal(`${provenance}\n\n${lines.join('\n').trim()}\n`);
   const title = `[feedback] ${topic.trim()}`;
   const base = `${FEEDBACK_REPO}/issues/new?template=${ISSUE_TEMPLATE}&title=${encodeURIComponent(title)}&${ISSUE_FIELD}=`;
   const cut = '\n\n…(the rest of the report did not fit into the link: paste it here)';

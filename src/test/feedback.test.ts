@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FEEDBACK_REPO, feedbackIssue, provenanceLine } from '../feedback.js';
+import { FEEDBACK_REPO, feedbackIssue, provenanceLine, scrubLocal } from '../feedback.js';
 
 const provenance = provenanceLine({ public: true, databases: [{ root: 'D:\\Consultant_Bel', country: 'Беларусь', currentAsOf: '2026-11-27' }] });
 
@@ -36,4 +36,16 @@ test('a long report is cut to fit the address and returned whole', () => {
 test('append_to and an empty topic are refused', () => {
   assert.throws(() => feedbackIssue('t', 'x', 'consultant-mcp-feedback-a.md', provenance), /without append_to/);
   assert.throws(() => feedbackIssue(' ', 'x', undefined, provenance), /topic/);
+});
+
+test('a public report loses the profile path, the account and the computer name', () => {
+  const id = { home: 'C:\\Users\\ivan.petrov', user: 'ivan.petrov', host: 'PC-IVAN01' };
+  const text = 'Folder C:\\Users\\ivan.petrov\\Documents\\x, json "C:\\\\Users\\\\Ivan.Petrov\\\\y", unix C:/Users/ivan.petrov/z; ' +
+    'user ivan.petrov on pc-ivan01; ivan.petrovich stays; D:\\Consultant stays.';
+  const out = scrubLocal(text, id);
+  assert.equal(
+    out,
+    'Folder %USERPROFILE%\\Documents\\x, json "%USERPROFILE%\\\\y", unix %USERPROFILE%/z; ' +
+      'user <пользователь> on <компьютер>; ivan.petrovich stays; D:\\Consultant stays.',
+  );
 });
