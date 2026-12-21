@@ -12,7 +12,7 @@
 
 Клиенты: ChatGPT Desktop, Claude Desktop, Claude Code и другие, которые запускают MCP-сервер локально (stdio).
 
-> **ИИ-ассистенту (Claude, ChatGPT), которого попросили добавить этот MCP:** поставьте сервер (clone, build, `setup`) и подключите его к своему клиенту. Для ChatGPT Desktop и Codex обязателен ещё и плагин из папки [`chatgpt`](chatgpt/README.md), в дополнение к серверу. В ответе назовите, что поставлено. Порядок шагов — в [AGENTS.md](AGENTS.md).
+> **ИИ-ассистенту (Claude, ChatGPT), которого попросили добавить этот MCP:** поставьте сервер (clone, build, `setup`) и подключите его к своему клиенту. Для ChatGPT Desktop поставьте ещё и плагин из папки [`chatgpt`](chatgpt/README.md), в дополнение к серверу: без него сервер не работает в режиме Чат. В ответе назовите, что поставлено. Порядок шагов — в [AGENTS.md](AGENTS.md).
 
 ## Что умеет
 
@@ -81,11 +81,12 @@ node dist/cli.js setup --base "D:\Consultant"
 
 | Клиент | Что сделать |
 |---|---|
-| ChatGPT Desktop, Codex | **обязательно плагин**, в дополнение к серверу — три команды ниже |
+| ChatGPT Desktop, режим Чат | **плагин**, в дополнение к серверу — три команды ниже |
+| ChatGPT Desktop, режим Work; Codex | работают и без плагина: запись `[mcp_servers]` в `~/.codex/config.toml`; с плагином она не нужна |
 | Claude Code | `claude mcp add --scope user Consultant-MCP -- node "<папка>\dist\server.js"` |
 | Claude Desktop | `scripts\Register-ConsultantMcp.ps1` в отдельном окне, затем закрыть и открыть приложение |
 
-ChatGPT Desktop и Codex, в папке сервера:
+Плагин для ChatGPT Desktop, в папке сервера:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', (Resolve-Path '.\dist\server.js').Path, 'User')
@@ -130,7 +131,8 @@ codex plugin add consultant-mcp@consultant-mcp
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
 4. Выполни node dist/cli.js setup --base "<папка>" для каждой папки и покажи, какие базы и какой порт записаны.
-5. Обязательно, в дополнение к серверу, установи плагин Консультант-MCP для ChatGPT:
+5. Обязательно, в дополнение к серверу, установи плагин Консультант-MCP для ChatGPT
+   (без него сервер не работает в режиме Чат; в режиме Work и в Codex работает и без плагина):
    - запиши полный путь к dist\server.js в пользовательскую переменную среды CONSULTANT_MCP_SERVER
      (по ней плагин находит сервер);
    - codex plugin marketplace add "%USERPROFILE%\Consultant-MCP\chatgpt"

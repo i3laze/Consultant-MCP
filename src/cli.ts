@@ -84,7 +84,8 @@ async function setup(argv: string[]): Promise<number> {
   const server = path.join(root, 'dist', 'server.js');
   console.log('');
   console.log('NEXT STEP - connect the server to the chat client; the installation is not finished before that:');
-  console.log('  ChatGPT Desktop / Codex: the PLUGIN is required, in addition to the server. In this folder run:');
+  console.log('  ChatGPT Desktop: install the PLUGIN, in addition to the server - without it the server does not work in');
+  console.log('  Chat mode (Work mode and Codex also work with an [mcp_servers] entry alone). In this folder run:');
   console.log(`    [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', '${server}', 'User')`);
   console.log('    codex plugin marketplace add .\\chatgpt');
   console.log('    codex plugin add consultant-mcp@consultant-mcp');

@@ -1,26 +1,22 @@
 # Consultant-MCP: what changed, newest first
 
 The `feedback` tool (`action=whats_new`) reads this file from disk. A section starts with `## <version> (<YYYY-MM-DD>)`;
-write what a chat using the server would notice, not how it was built.
+write only significant changes, as a chat using the server would notice them, not how they were built.
 
 ---
 
 ## 0.13.2 (2026-12-21)
 
-- `setup` ends with the next step for each client: for ChatGPT Desktop / Codex the plugin commands, marked as
-  required in addition to the server; for Claude Code and Claude Desktop how to connect the server.
-- README "Установка" has the plugin commands and a client table in place; check with `codex plugin list`.
-- A `[mcp_servers]` entry for this server in `~/.codex/config.toml` next to the plugin starts a second copy: the
-  installing AI asks the user whether to remove it and removes it only with their consent.
+- `setup` ends with the next step for each client, including the ChatGPT plugin commands.
+
 ## 0.13.1 (2026-12-21)
 
 - `feedback` asks to depersonalise the task and the call arguments: names, companies, case numbers, addresses
   and sums become `<фамилия>`, `<организация>`, `<номер дела>`, `<адрес>`, `<сумма>`.
 - A GitHub report loses this computer's profile path, account and computer name before the link is built
   (`%USERPROFILE%`, `<пользователь>`, `<компьютер>`).
-- zod 4.6.7: fixes GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized arrays). Tool schemas are unchanged.
-- Installation: AGENTS.md and the top of README tell an AI that ChatGPT Desktop / Codex needs the plugin in
-  addition to the server; README has ready install prompts for Claude and ChatGPT.
+- zod 4.6.7: fixes GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized arrays).
+
 ## 0.13.0 (2026-12-21)
 
 - Tools: `search`, `read`, `card`, `editions`, `links`, `databases`, `vocabulary`, `feedback`.

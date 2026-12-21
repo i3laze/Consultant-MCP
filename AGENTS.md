@@ -6,7 +6,8 @@ The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP
 2. Ask the user for the ConsultantPlus installation folder(s) (where `cons.exe` and `BASE\BASELIST.CFG` are).
    Do not guess and do not search the disks. Run `node dist/cli.js setup --base "<folder>"` for each.
 3. Connect it to the client you run in:
-   - **ChatGPT Desktop / Codex: the plugin is required, in addition to the server.** In the repository folder:
+   - **ChatGPT Desktop: install the plugin, in addition to the server** - without it the server does not work in
+     Chat mode (Work mode and Codex also work with an `[mcp_servers]` entry alone). In the repository folder:
      - `[Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', (Resolve-Path '.\dist\server.js').Path, 'User')`
        (ChatGPT runs its own copy of the plugin, which finds the server by this variable);
      - `codex plugin marketplace add .\chatgpt`
