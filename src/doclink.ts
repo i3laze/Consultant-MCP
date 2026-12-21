@@ -5,6 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
 import { paragraphLabels } from './index/links.js';
@@ -22,33 +23,45 @@ export interface Program {
 
 let protocols: Map<string, Program> | undefined;
 
-function queryRaw(args: string[]): Buffer {
-  try {
-    return execFileSync('reg', ['query', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-  } catch {
-    return Buffer.alloc(0);
-  }
-}
-
+/** Key names only (ASCII): `reg query` is enough for them. */
 function query(args: string[]): string {
-  return queryRaw(args).toString('utf8');
+  try {
+    return execFileSync('reg', ['query', ...args], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+  } catch {
+    return '';
+  }
 }
 
 /**
- * reg.exe writes in the console's OEM code page (866 on a Russian Windows, 437 or 850 elsewhere), not UTF-8, so
- * a cons.exe in a Cyrillic folder ("C:\Консультант") comes out garbled when read as UTF-8. The output is read in
- * each likely encoding and the first one that names an existing cons.exe wins (`exists` is a parameter for tests).
+ * A key as `reg export` writes it: UTF-16 whatever the system language. `reg query` writes values in the OEM code
+ * page, where a Cyrillic folder ("C:\Консультант") is garbled or, on a non-Russian Windows, turned into "?".
  */
-export function consExeOf(output: Buffer, exists: (p: string) => boolean = fs.existsSync): string | undefined {
-  let fallback: string | undefined;
-  for (const encoding of ['utf-8', 'ibm866', 'windows-1251']) {
-    const text = new TextDecoder(encoding).decode(output);
-    const m = /"([^"]+\\cons\.exe)"\s+\/url/i.exec(text);
-    if (!m) continue;
-    if (exists(m[1])) return m[1];
-    fallback ??= m[1];
+function exportKey(key: string): string {
+  const file = path.join(os.tmpdir(), `consultant-mcp-${process.pid}-${Date.now()}.reg`);
+  try {
+    execFileSync('reg', ['export', key, file, '/y'], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
+    return fs.readFileSync(file).toString('utf16le');
+  } catch {
+    return '';
+  } finally {
+    fs.rmSync(file, { force: true });
   }
-  return fallback;
+}
+
+/** The cons.exe of a protocol's `shell\open\command` default value in `reg export` text, unescaped. */
+export function consExeOf(exported: string): string | undefined {
+  let inCommand = false;
+  for (const raw of exported.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      inCommand = /\\shell\\open\\command\]$/i.test(line);
+      continue;
+    }
+    if (!inCommand || !line.startsWith('@="')) continue;
+    const value = line.slice(3, -1).replace(/\\(["\\])/g, '$1');
+    return /"([^"]+\\cons\.exe)"\s+\/url/i.exec(value)?.[1];
+  }
+  return undefined;
 }
 
 /** Installation folder (lower case) -> registered program, read from the registry once per process. */
@@ -66,7 +79,7 @@ function registeredProtocols(): Map<string, Program> {
     for (const name of names) {
       const key = `${root}\\${name}`;
       if (!/URL Protocol/i.test(query([key, '/v', 'URL Protocol']))) continue;
-      const exe = consExeOf(queryRaw([`${key}\\shell\\open\\command`, '/ve']));
+      const exe = consExeOf(exportKey(`${key}\\shell\\open\\command`));
       if (!exe) continue;
       const folder = path.dirname(exe).toLowerCase();
       if (!protocols.has(folder)) protocols.set(folder, { protocol: name.toLowerCase(), exe });
