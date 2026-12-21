@@ -5,6 +5,15 @@ write what a chat using the server would notice, not how it was built.
 
 ---
 
+## 0.13.1 (2026-12-21)
+
+- `feedback` asks to depersonalise the task and the call arguments: names, companies, case numbers, addresses
+  and sums become `<фамилия>`, `<организация>`, `<номер дела>`, `<адрес>`, `<сумма>`.
+- A GitHub report loses this computer's profile path, account and computer name before the link is built
+  (`%USERPROFILE%`, `<пользователь>`, `<компьютер>`).
+- zod 4.6.7: fixes GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized arrays). Tool schemas are unchanged.
+- Installation: AGENTS.md and the top of README tell an AI that ChatGPT Desktop / Codex needs the plugin in
+  addition to the server; README has ready install prompts for Claude and ChatGPT.
 ## 0.13.0 (2026-12-21)
 
 - Tools: `search`, `read`, `card`, `editions`, `links`, `databases`, `vocabulary`, `feedback`.
