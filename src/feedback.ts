@@ -101,6 +101,9 @@ const HOW_COMMON = [
   'Write the report from what THIS conversation actually did; give exact calls and what came back.',
   'Keep observation and guess apart: "Got" is what you saw, an explanation is yours and may be wrong.',
   'Name documents as bank + id. Do not paste long document text or anything personal about the user.',
+  'Depersonalise the task AND the call arguments: replace names, companies, case numbers, addresses and sums with ' +
+    '<фамилия>, <организация>, <номер дела>, <адрес>, <сумма>. Keep legal words, act numbers, articles and bank + id as they are. ' +
+    'Reread the report for such details before sending it.',
 ];
 
 /** Instructions for step 2, by where the report goes. */
