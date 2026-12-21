@@ -84,7 +84,7 @@ export const FEEDBACK_TEMPLATE = `# Consultant-MCP feedback - <topic in a few wo
 ## Missing
 
 <What you had to do without: a tool, a filter, a way to read part of a document, a field on the card.
-Before writing that something is missing, check the tool list in this answer and call law_feedback action=whats_new.>
+Before writing that something is missing, check the tool list in this answer and call feedback action=whats_new.>
 
 ## Search notes
 
