@@ -24,9 +24,9 @@ const env = {
 {
   const bare = new Client({ name: 'smoke-bare', version: '0' });
   await bare.connect(new StdioClientTransport({ command: process.execPath, args: ['dist/server.js'], env: { ...env, CONSULTANT_BASE: '' } }));
-  const r = await bare.callTool({ name: 'list_banks', arguments: {} });
+  const r = await bare.callTool({ name: 'law_databases', arguments: {} });
   const text = r.content?.[0]?.text ?? '';
-  const ok = /Ask the user/.test(text) && /set_base_path/.test(text);
+  const ok = /Ask the user/.test(text) && /add_folder/.test(text);
   console.log(`${ok ? 'ok  ' : 'FAIL'} no database configured -> asks the user`);
   if (!ok) process.exitCode = 1;
   await bare.close();
@@ -39,9 +39,40 @@ await client.connect(transport);
 const tools = await client.listTools();
 console.log('tools:', tools.tools.map((t) => t.name).join(', '));
 
+// The checks below were written for the tools before 0.12; each old call maps onto a law_* tool.
+const EXPECTED_TOOLS = ['law_card', 'law_databases', 'law_editions', 'law_feedback', 'law_links', 'law_read', 'law_search', 'law_vocabulary'];
+{
+  const names = tools.tools.map((t) => t.name).sort();
+  const always = tools.tools.filter((t) => t._meta?.['anthropic/alwaysLoad'] === true).map((t) => t.name);
+  const ok = JSON.stringify(names) === JSON.stringify(EXPECTED_TOOLS) && JSON.stringify(always) === '["law_search"]';
+  console.log(`${ok ? 'ok  ' : 'FAIL'} tools are the eight law_* tools, law_search always loaded (${always.join(', ')})`);
+  if (!ok) process.exitCode = 1;
+}
+function translate(name, args) {
+  switch (name) {
+    case 'search': return ['law_search', args];
+    case 'list_banks': return ['law_databases', {}];
+    case 'set_base_path': return ['law_databases', { add_folder: args.path }];
+    case 'get_card': return ['law_card', args];
+    case 'get_links': return ['law_links', args];
+    case 'get_editions': return ['law_editions', args];
+    case 'read_document': return ['law_read', { what: 'text', ...args }];
+    case 'read_article': return ['law_read', { what: 'article', ...args }];
+    case 'get_outline': return ['law_read', { what: 'outline', ...args }];
+    case 'find_in_document': return ['law_read', { what: 'find', ...args }];
+    case 'read_fragments': return ['law_read', { what: 'fragments', ...args }];
+    case 'expand_word': { const { prefix, ...rest } = args; return ['law_vocabulary', { field: 'word', text: prefix, ...rest }]; }
+    case 'list_values': { const { contains, ...rest } = args; return ['law_vocabulary', { text: contains ?? '', ...rest }]; }
+    case 'feedback': return ['law_feedback', { action: 'report', ...args }];
+    case 'whats_new': return ['law_feedback', { action: 'whats_new', ...args }];
+    default: return [name, args];
+  }
+}
+
 let failures = 0;
-async function call(name, args, expect) {
+async function call(oldName, oldArgs, expect) {
   const t0 = performance.now();
+  const [name, args] = translate(oldName, oldArgs);
   const r = await client.callTool({ name, arguments: args });
   const text = r.content.map((c) => c.text).join('\n');
   const ok = expect ? expect(text, r) : !r.isError;

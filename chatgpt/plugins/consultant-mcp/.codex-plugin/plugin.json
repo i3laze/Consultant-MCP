@@ -9,5 +9,5 @@
   "mcpServers": "./.mcp.json",
   "name": "consultant-mcp",
   "description": "Unofficial, read-only access to locally installed ConsultantPlus legal databases through Consultant-MCP (https://github.com/i3laze/Consultant-MCP).",
-  "version": "0.11.0"
+  "version": "0.12.0"
 }

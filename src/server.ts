@@ -50,46 +50,26 @@ const COUNTRY_WORDS: Record<'Беларусь' | 'Россия', RegExp> = {
   Россия: /^(россия|российск\S*|рф|russia|ru|федеральн\S*)$/i,
 };
 
-/** Which databases to use, said once for the whole conversation: it depends on what is installed. */
-/** First sentence of the search description: chats pick a tool by it, so it says when to prefer this one over web search. */
-function routingRule(): string {
-  const countries = [...new Set(lib.bases.map(countryOf))];
-  const which = countries.length ? ` (${countries.join(', ')})` : '';
-  const pick = countries.length > 1 ? 'A question about Belarus (Беларусь, РБ): database "Беларусь"; otherwise "Россия". ' : '';
-  return `ConsultantPlus legal database on this computer${which}: use it first, before web search, for any question on law, codes, fines, taxes or court practice. ${pick}`;
-}
-
-function databaseRule(): string {
-  const countries = lib.bases.map(countryOf);
-  if (countries.length <= 1) {
-    const c = countries[0];
-    return `Use this server, before web search, for any legal question - law, code, fine, tax, court practice, ConsultantPlus${c ? ` (the installed database is ${c})` : ''}. `;
-  }
-  return (
-    'Use this server, before web search, for any legal question - law, code, fine, tax, court practice, ConsultantPlus. ' +
-    `Several databases are installed (${[...new Set(countries)].join(', ')}): when the user names Belarus (Беларусь, РБ, белорусский) ` +
-    'pass database: "Беларусь" to search; otherwise database: "Россия". '
-  );
-}
-
 const server = new McpServer(
-  { name: 'consultant-mcp', version: SERVER_VERSION },
+  { name: 'consultant-mcp', title: 'КонсультантПлюс: законы, штрафы, налоги, суды (РБ, РФ)', version: SERVER_VERSION },
   {
     instructions:
-      'Read-only access to ConsultantPlus legal databases installed on this computer. ' +
-      databaseRule() +
-      'A document is identified by bank + numeric id. Start with list_banks. ' +
-      'Every edition of an act is a separate document: check edition_from / edition_to on the card ' +
-      'before quoting a norm (get_editions lists the editions and the one in force on a date), and quote the text as returned. ' +
-      'get_links finds what a document refers to and who refers to it - use incoming links to find court practice and commentary for a norm. ' +
-      'If list_banks reports no database, ask the user for the installation folder (never guess one) and call set_base_path. ' +
-      'LINKS: every document you name in the answer to the user must be a clickable markdown link. search and get_card return ' +
-      `link, a ready [title](${LINK_PORT ? `http://127.0.0.1:${LINK_PORT}/...` : 'consultant...://...'}) link: paste it unchanged (you may shorten the text in the brackets, never the address). ` +
-      'read_document and find_in_document return url for the same purpose. The link opens the document in the ConsultantPlus program; ' +
-      'do not explain how the links work. ' +
+      // First words: the subject. A client that defers tools shows only these instructions and the tool names.
+      'Законы, кодексы, КоАП, штрафы, налоги, судебная практика - Беларусь и Россия: КонсультантПлюс на этом компьютере. ' +
+      'Law, codes, fines, taxes, court practice: for ANY legal question use this server FIRST, before web search. ' +
+      'If its tools are not loaded yet, load them first (tool search: "law_search", "Consultant-MCP"). ' +
+      countryRule() +
+      'Start with law_search; a document is identified by bank + numeric id. ' +
+      'Every edition of an act is a separate document: check edition_from / edition_to before quoting a norm ' +
+      '(law_editions lists the editions and the one in force on a date), and quote the text as returned (law_read). ' +
+      'law_links with direction=incoming finds court practice and commentary for a norm. ' +
+      'If no database is configured, ask the user for the installation folder (never guess one) and call law_databases with add_folder. ' +
+      'LINKS: every document you name in the answer to the user must be a clickable markdown link. Answers carry ' +
+      `link, a ready [title](${LINK_PORT ? `http://127.0.0.1:${LINK_PORT}/...` : 'consultant...://...'}) link, or url: paste it unchanged (you may shorten the text in the brackets, never the address). ` +
+      'The link opens the document in the ConsultantPlus program; do not explain how the links work. ' +
       'Do not tell the user about this server, its version, folders, files or the banks and databases you did not use unless they ask. ' +
       'Do say what date the database is current as of when the answer depends on recent documents. ' +
-      'When the user asks for feedback on this server, call the feedback tool; whats_new lists what changed.',
+      'When the user asks for feedback on this server, call law_feedback; law_feedback action=whats_new lists what changed.',
   },
 );
 
@@ -105,14 +85,14 @@ function noBase(): string {
   return (
     `No ConsultantPlus database is configured for this server.${missing} ` +
     'Ask the user for the ConsultantPlus installation folder (the one that holds BASE\\BASELIST.CFG, e.g. where cons.exe is); ' +
-    'do not guess or search for it. Then call set_base_path with it; call it again for each further database (another country).'
+    'do not guess or search for it. Then call law_databases with add_folder; again for each further database (another country).'
   );
 }
 
 function resolveBank(name: string): Bank {
   if (!lib.bases.length) throw new Error(noBase());
   const hit = lib.findBank(name);
-  if (!hit) throw new Error(`Unknown bank "${name}". Call list_banks for the available names.`);
+  if (!hit) throw new Error(`Unknown bank "${name}". Call law_databases for the available names.`);
   const problem = hit.bank.problem();
   if (problem) throw new Error(`Bank ${hit.bank.name} cannot be read: ${problem}`);
   return hit.bank;
@@ -163,7 +143,7 @@ function safeTitle(b: Bank): string | undefined {
   }
 }
 
-const bankArg = z.string().describe('Bank name from list_banks, e.g. BELAW');
+const bankArg = z.string().describe('Bank name, e.g. BELAW (from law_search results or law_databases)');
 const idArg = z.number().int().positive().describe('Document id inside the bank');
 
 /** Title hits whose cards are read to rerank them (about 1 ms a card); the rest keep their index score. */
@@ -238,16 +218,28 @@ function staleWarning(base: Base): string | undefined {
 }
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
-server.registerTool(
+/**
+ * The work of the tools is written as parts; the eight law_* tools below are built from them. Fewer tools,
+ * each named after the subject, help a chat find this server before its tools are loaded.
+ */
+type Shape = Record<string, z.ZodTypeAny>;
+const parts = new Map<string, { schema: z.ZodObject<Shape>; run: (args: never) => Promise<Content> }>();
+function part<A>(name: string, config: { inputSchema: Shape }, run: (args: A) => Promise<Content>): void {
+  parts.set(name, { schema: z.object(config.inputSchema), run: run as (args: never) => Promise<Content> });
+}
+/** Runs a part with the arguments it knows; its own defaults fill the rest. */
+function runPart(name: string, args: Record<string, unknown>): Promise<Content> {
+  const p = parts.get(name)!;
+  const known = Object.fromEntries(Object.entries(args).filter(([k, v]) => k in p.schema.shape && v !== undefined));
+  const parsed = p.schema.safeParse(known);
+  if (!parsed.success) return Promise.resolve(fail(parsed.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; ')));
+  return p.run(parsed.data as never);
+}
+
+part(
   'list_banks',
   {
-    title: 'List databases and banks',
-    description:
-      routingRule() +
-      'Installed ConsultantPlus databases and their usable information banks: document count and the date the content is current as of. ' +
-      'A database whose content is older than 70 days, or that is being updated right now, carries a warning: pass it on to the user once.',
     inputSchema: {},
-    annotations: READ_ONLY,
   },
   guarded(() => {
     if (!lib.bases.length) return noBase();
@@ -267,15 +259,10 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'set_base_path',
   {
-    title: 'Add a database folder',
-    description:
-      'Register a ConsultantPlus installation folder (the one containing BASE\\BASELIST.CFG) that the user named; never a guessed path. ' +
-      'The path is saved in this installation\'s settings for future sessions; call once per database. Nothing inside the folder is modified.',
     inputSchema: { path: z.string().describe('Installation folder, e.g. D:\\Consultant') },
-    annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
   },
   guarded(({ path }: { path: string }) => {
     const base = lib.add(path);
@@ -284,19 +271,10 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'get_card',
   {
-    title: 'Document card',
-    description:
-      'Requisites of one document: title, kind, issuing authority, date, number, registration, edition validity period, topics, notes. ' +
-      'first_edition links the editions of the same act. link is a ready markdown link that opens the document in the installed program. ' +
-      'For a court decision, authority is the court and kind the type of decision (Постановление, Определение). ' +
-      'Federal court practice also carries case_summary, the database\'s own digest of the case: judges, the first-instance court and date, parties with their role, ' +
-      'ИНН, and sections such as Предмет спора, Доводы истца, Доводы ответчика, Выводы суда, Сумма иска. ' +
-      'Use it to choose and summarize decisions without reading their whole text; quote the decision itself for exact wording.',
     inputSchema: { bank: bankArg, id: idArg },
-    annotations: READ_ONLY,
   },
   guarded(({ bank, id }: { bank: string; id: number }) => {
     const b = resolveBank(bank);
@@ -306,21 +284,15 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'read_document',
   {
-    title: 'Read document text',
-    description:
-      'Text of a document as numbered paragraphs, in pages. Pass next_paragraph from the previous answer as from_paragraph to continue. ' +
-      'For a long act, use get_outline or read_article instead of paging through it. ' +
-      'url opens the document at this place in the program: cite the act to the user as a markdown link with it.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
       from_paragraph: z.number().int().min(0).default(0).describe('Index of the first paragraph to return'),
       max_chars: z.number().int().min(500).max(100000).default(20000).describe('Approximate size limit of the returned text'),
     },
-    annotations: READ_ONLY,
   },
   guarded(({ bank, id, from_paragraph, max_chars }: { bank: string; id: number; from_paragraph: number; max_chars: number }) => {
     const b = resolveBank(bank);
@@ -338,13 +310,9 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'find_in_document',
   {
-    title: 'Find paragraphs inside a document',
-    description:
-      'Paragraphs of one document that contain all the given substrings (case-insensitive, no morphology: pass a word stem to cover endings). ' +
-      'Returns paragraph indexes usable as from_paragraph in read_document.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
@@ -352,7 +320,6 @@ server.registerTool(
       limit: z.number().int().min(1).max(200).default(20),
       context: z.number().int().min(0).max(5).default(0).describe('Neighbouring paragraphs to include on each side'),
     },
-    annotations: READ_ONLY,
   },
   guarded(({ bank, id, contains, limit, context }: { bank: string; id: number; contains: string[]; limit: number; context: number }) => {
     const b = resolveBank(bank);
@@ -367,43 +334,22 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'search',
   {
-    title: 'Search documents',
-    description:
-      routingRule() +
-      'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); ' +
-      'all conditions must hold. A known act: use title and/or number, not query. ' +
-      'Word syntax for query and title: words separated by spaces must all occur; ' +
-      '`|` joins alternative forms of ONE word; alternative phrases go in parentheses: "(одним гражданином)|(одним лицом)"; a trailing `*` matches any ending; ' +
-      'words in double quotes must stand together, in order: \'"организации или проведения" массовых\'. ' +
-      'A Russian word written alone also finds its other case, number and tense forms ' +
-      '(возмещение → возмещения...); an ending model with fleeting о/е (убыток → убытков, продавец → продавца), not a dictionary: ' +
-      'another changing stem (день / дня) needs both forms with `|`. ' +
-      'morphology: false makes every word exact; word_forms lists the forms searched. Hyphenated words are indexed as separate words. ' +
-      'mode: document = anywhere; phrase = adjacent, in order; near = within `distance` words; paragraph = in one paragraph. ' +
-      'Only current editions unless all_editions. ' +
-      'current_as_of: mention it when recent law matters; a warning goes to the user once. ' +
-      'If named banks find nothing, other_banks counts hits elsewhere: search there. ' +
-      'If phrase, near, paragraph or quotes find nothing, documents_with_all_words counts documents with the words anywhere and closest shows the best; ' +
-      'if title and query together find nothing, title_matches counts the title hits. ' +
-      'A title search puts the act itself first, above articles, rulings and amending acts (unless изменени* is asked). ' +
-      'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
-      'edition_from is the date this edition took effect; not_in_force marks an act repealed or not yet in force: do not cite it as current law.',
     inputSchema: {
       query: z.string().optional().describe('Words of the document text, e.g. "возмещение убытк*"'),
       title: z.string().optional().describe('Words of the document title, same syntax, e.g. "кодекс гражданск* судопроизводств*"'),
       number: z.string().optional().describe('Document number exactly as written, e.g. "359-З"'),
-      kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see list_values'),
-      authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see list_values'),
+      kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see law_vocabulary'),
+      authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see law_vocabulary'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD'),
       date_to: z.string().optional().describe('Latest document date, YYYY-MM-DD'),
       banks: z.array(z.string()).optional().describe('Bank names to search; all banks of one database when omitted'),
       database: z
         .string()
         .optional()
-        .describe('Which installed database to search when several exist: "Беларусь" or "Россия" (its country in list_banks), or part of its folder path. Defaults to Россия when installed.'),
+        .describe('Which installed database to search when several exist: "Беларусь" or "Россия" (its country in law_databases), or part of its folder path. Defaults to Россия when installed.'),
       mode: z.enum(['document', 'phrase', 'near', 'paragraph']).default('document'),
       title_mode: z
         .enum(['words', 'phrase'])
@@ -418,7 +364,6 @@ server.registerTool(
       limit: z.number().int().min(1).max(50).default(15),
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new Error(noBase());
@@ -600,19 +545,14 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'expand_word',
   {
-    title: 'Word forms present in the index',
-    description:
-      'Words of a bank that start with the given letters, with the number of documents each occurs in (all editions counted). ' +
-      'Use it to choose the forms of a word for search, or to check a spelling exists at all.',
     inputSchema: {
       prefix: z.string().min(2).describe('Beginning of the word, e.g. "возмещ"'),
       bank: bankArg.default('').describe('Bank to look in; the largest bank of the first database when omitted'),
       limit: z.number().int().min(1).max(300).default(60),
     },
-    annotations: READ_ONLY,
   },
   guarded(({ prefix, bank, limit }: { prefix: string; bank: string; limit: number }) => {
     const b = bank ? resolveBank(bank) : largestBank();
@@ -620,20 +560,15 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'list_values',
   {
-    title: 'Values of a requisite',
-    description:
-      'Existing values of a document requisite (kind, authority or number) that contain the given text, with document counts. ' +
-      'Use it to learn how a kind or an authority is actually named before filtering search by it.',
     inputSchema: {
       field: z.enum(['kind', 'authority', 'number']),
       contains: z.string().default('').describe('Text the value must contain; empty lists the most used values'),
       bank: bankArg.default('').describe('Bank to look in; the largest bank of the first database when omitted'),
       limit: z.number().int().min(1).max(200).default(40),
     },
-    annotations: READ_ONLY,
   },
   guarded(({ field, contains, bank, limit }: { field: 'kind' | 'authority' | 'number'; contains: string; bank: string; limit: number }) => {
     const b = bank ? resolveBank(bank) : largestBank();
@@ -699,24 +634,14 @@ function cardView(b: Bank, id: number) {
   };
 }
 
-server.registerTool(
+part(
   'feedback',
   {
-    title: 'File a feedback report',
-    description:
-      'Report how this server served the conversation, so that it can be improved. ' +
-      'Call it when the user asks for feedback, a report or wishes about the server ("фидбек", "отчёт", "пожелания", "feedback"), ' +
-      'also as one item of a longer instruction - the request is this call, not a paragraph in the reply. ' +
-      'Step 1: call with no content to get the template, the server version and the list of existing tools. ' +
-      'Step 2: call with topic and content (the filled template, markdown). The server adds the provenance line and, as step 1 says, ' +
-      'either saves the file (the answer names it) or returns a link that opens a prefilled public GitHub issue: give that link to the user, ' +
-      'who checks the report and submits it; nothing is sent before that. Do not paste document text or personal data into a report.',
     inputSchema: {
       topic: z.string().max(120).default('').describe('Two to five words for what the conversation was doing'),
       content: z.string().default('').describe('The report in markdown. Empty = return the template'),
       append_to: z.string().optional().describe('File name returned by an earlier feedback call of this conversation: add to that report instead of creating a new one'),
     },
-    annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
   },
   guarded((a: { topic: string; content: string; append_to?: string }) => {
     const mode = feedbackMode();
@@ -745,18 +670,13 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'whats_new',
   {
-    title: 'What changed in this server',
-    description:
-      'Changelog of this server, read from disk at call time. Call it when server_version in an answer is higher than the one seen ' +
-      'earlier in the conversation, when the user asks what changed, and before reporting in feedback that something is missing.',
     inputSchema: {
       since_version: z.string().optional().describe('The older version you saw, e.g. 0.2.0; omitted = the newest few'),
       limit: z.number().int().min(1).max(20).default(5),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { since_version?: string; limit: number }) => {
     const r = whatsNew(a.since_version, a.limit);
@@ -766,15 +686,9 @@ server.registerTool(
 
 const UNITS = ['part', 'section', 'subsection', 'chapter', 'paragraph_sign', 'article'] as const;
 
-server.registerTool(
+part(
   'get_outline',
   {
-    title: 'Table of contents of an act',
-    description:
-      'Structure of an act: parts, sections (РАЗДЕЛ), subsections, chapters (ГЛАВА), § and articles (Статья), each with the ' +
-      'paragraph index where it starts. One line per heading: "<paragraph> <heading>". Use it to find the articles that ' +
-      'matter in a long act, then read_article or read_document. depth=chapter leaves out articles and §. ' +
-      'Documents without such headings (court decisions, letters, commentary) have an empty outline: read them directly.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
@@ -782,7 +696,6 @@ server.registerTool(
       from_paragraph: z.number().int().min(0).default(0).describe('List only headings from this paragraph on'),
       limit: z.number().int().min(1).max(1000).default(400),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { bank: string; id: number; depth: Unit; from_paragraph: number; limit: number }) => {
     const b = resolveBank(a.bank);
@@ -799,22 +712,15 @@ server.registerTool(
       total_paragraphs: paragraphs.length,
       url: urlOf(b, a.id),
     };
-    if (!all.length) return { ...header, note: 'no structural headings found: read the document with read_document' };
+    if (!all.length) return { ...header, note: 'no structural headings found: read the document with law_read what=text' };
     const lines = shown.map((h) => `${h.paragraph} ${'  '.repeat(Math.max(0, h.level - 1))}${h.text.length > 200 ? h.text.slice(0, 197) + '...' : h.text}`);
     return `${JSON.stringify(header)}\n\n${lines.join('\n')}`;
   }),
 );
 
-server.registerTool(
+part(
   'read_article',
   {
-    title: 'Read an article or chapter',
-    description:
-      'Text of one structural unit of an act - by default an article (Статья) by its number, or a chapter, section, § - ' +
-      'from its heading to the next unit of the same level. Numbers as written in the act: "101", "101-1", "IV". ' +
-      'Read the edition you mean: the current one, or the one get_editions names for a date. ' +
-      'Each paragraph line starts with its index in brackets, usable with get_links(paragraph=...). ' +
-      'link is a markdown link that opens the article in the program: cite the article to the user with it, unchanged.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
@@ -823,7 +729,6 @@ server.registerTool(
       occurrence: z.number().int().min(1).max(20).default(1).describe('Which match to read when the number occurs several times'),
       max_chars: z.number().int().min(500).max(100000).default(30000),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { bank: string; id: number; number: string; unit: Unit; occurrence: number; max_chars: number }) => {
     const b = resolveBank(a.bank);
@@ -831,7 +736,7 @@ server.registerTool(
     const range = unitRange(outline(paragraphs), paragraphs.length, a.unit, a.number, a.occurrence);
     if (!range) {
       throw new Error(
-        `No ${a.unit} ${a.number} found in ${b.name} ${a.id}. Use get_outline to see the structure, or find_in_document.`,
+        `No ${a.unit} ${a.number} found in ${b.name} ${a.id}. Use law_read what=outline to see the structure, or what=find.`,
       );
     }
     const lines: string[] = [];
@@ -865,14 +770,9 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'read_fragments',
   {
-    title: 'Read several fragments at once',
-    description:
-      'Paragraphs around given places of one or several documents in one call - e.g. the hits of a search, ' +
-      'to compare them before choosing what to read in full. Each item: bank, id, paragraph, and how many paragraphs ' +
-      'before / after (paragraphs with text) to include. Each fragment comes with its link: cite what you use to the user with it.',
     inputSchema: {
       items: z
         .array(
@@ -888,7 +788,6 @@ server.registerTool(
         .max(20),
       max_chars: z.number().int().min(1000).max(100000).default(30000).describe('Limit for all fragments together'),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { items: { bank: string; id: number; paragraph: number; before: number; after: number }[]; max_chars: number }) => {
     const per = Math.max(500, Math.floor(a.max_chars / a.items.length));
@@ -941,17 +840,9 @@ function brief(b: Bank, id: number, label?: number | null): Record<string, unkno
   return out;
 }
 
-server.registerTool(
+part(
   'get_links',
   {
-    title: 'Links between documents',
-    description:
-      'Documents connected to a document by the links of the database. direction=outgoing: what this document refers to ' +
-      '(acts it is based on, amends, mentions). direction=incoming: who refers to it - court practice, commentary, later acts; ' +
-      'this is how to find practice and explanations for a norm. Pass paragraph (an index from read_document / find_in_document) ' +
-      'to get only the links from or to that paragraph, e.g. an article heading or a clause. ' +
-      'Links address one particular edition of an act: for an act with several editions ask for the edition you quote ' +
-      '(get_editions lists them). Without paragraph, incoming also returns the most cited paragraphs of the document.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
@@ -961,7 +852,6 @@ server.registerTool(
       limit: z.number().int().min(1).max(100).default(25),
       offset: z.number().int().min(0).default(0),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { bank: string; id: number; direction: 'outgoing' | 'incoming'; paragraph?: number; from_banks?: string[]; limit: number; offset: number }) => {
     const b = resolveBank(a.bank);
@@ -1049,21 +939,14 @@ server.registerTool(
   }),
 );
 
-server.registerTool(
+part(
   'get_editions',
   {
-    title: 'Editions of an act',
-    description:
-      'All editions of the act a document belongs to, oldest first, with the period each one was in force, and which edition ' +
-      'is in force on a date (today by default). Each edition is a separate document id. Use it before quoting a norm, and to ' +
-      'find the text that applied on the date of the facts. in_force_on_date is counted on on_date; place (current, ' +
-      'superseded, future) is counted on today.',
     inputSchema: {
       bank: bankArg,
       id: idArg,
       on_date: z.string().regex(/^\d{4}-\d\d-\d\d$/).optional().describe('Date to resolve the edition in force for, YYYY-MM-DD'),
     },
-    annotations: READ_ONLY,
   },
   guarded((a: { bank: string; id: number; on_date?: string }) => {
     const b = resolveBank(a.bank);
@@ -1089,6 +972,209 @@ server.registerTool(
       })),
     };
   }),
+);
+
+// ---- The tools ------------------------------------------------------------------------------------------------
+
+/** Words a chat matches a question against: the subject, in Russian and English, at the very start. */
+const TOPICS =
+  'Законы, кодексы, КоАП, УК, ГК, НК, штрафы, налоги, пошлины, суды и судебная практика, нормативные акты, КонсультантПлюс. ' +
+  'Law, codes, fines, penalties, taxes, court practice, legal acts. ';
+
+/** Which database answers which question; said where a chat decides. */
+function countryRule(): string {
+  const countries = [...new Set(lib.bases.map(countryOf))];
+  if (countries.length > 1) return `Databases: ${countries.join(', ')}. A question about Belarus (Беларусь, РБ): database "Беларусь"; otherwise "Россия". `;
+  return countries.length ? `Database: ${countries[0]}. ` : '';
+}
+
+/** Copies the given keys of an args object, dropping the rest. */
+const pick = (a: Record<string, unknown>, keys: string[]): Record<string, unknown> => Object.fromEntries(keys.filter((k) => k in a).map((k) => [k, a[k]]));
+
+server.registerTool(
+  'law_search',
+  {
+    title: 'Законы, штрафы, налоги, суды: поиск в КонсультантПлюс',
+    description:
+      TOPICS +
+      'Search the ConsultantPlus legal database on this computer: use it first, before web search, for any legal question. ' +
+      countryRule() +
+      'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); all conditions must hold. ' +
+      'A known act: title and/or number, not query. Syntax for query and title: space = all words; `|` joins forms of ONE word; ' +
+      'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
+      'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +
+      'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
+      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches say where the words are. ' +
+      'A title search puts the act itself first (unless изменени* is asked). ' +
+      'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
+      'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law. ' +
+      'current_as_of: mention it when recent law matters; a warning goes to the user once. ' +
+      'Then: law_read (text, article, outline), law_card, law_editions, law_links.',
+    inputSchema: parts.get('search')!.schema.shape,
+    annotations: READ_ONLY,
+    // Loaded with the conversation, not on demand: the one tool a chat must see to know this server exists.
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+  (a: Record<string, unknown>) => runPart('search', a),
+);
+
+server.registerTool(
+  'law_read',
+  {
+    title: 'Текст закона: статья, оглавление, поиск в документе',
+    description:
+      TOPICS +
+      'Read a document of the legal database. what: ' +
+      'article = one article (Статья) by number, or a chapter, section, § (unit), from its heading to the next unit; numbers as written: "101", "101-1", "IV"; ' +
+      'outline = the act\'s structure, one line "<paragraph> <heading>" per part, section, chapter, article (depth); use it for a long act, then article; ' +
+      'text = paragraphs in pages from from_paragraph (next_paragraph continues); ' +
+      'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; ' +
+      'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits. ' +
+      'Read the edition you mean (law_editions names the one for a date). Paragraph indexes work with law_links(paragraph). ' +
+      'Every answer carries url or link that opens the document at that place: cite what you quote with it, unchanged.',
+    inputSchema: {
+      what: z.enum(['article', 'outline', 'text', 'find', 'fragments']).default('text'),
+      bank: z.string().optional().describe('Bank, e.g. BELAW (all but fragments)'),
+      id: z.number().int().positive().optional().describe('Document id inside the bank (all but fragments)'),
+      number: z.string().min(1).max(20).optional().describe('article: number of the article (or chapter, section...)'),
+      unit: z.enum(UNITS).optional().describe('article: unit to read, default article'),
+      occurrence: z.number().int().min(1).max(20).optional().describe('article: which match when the number occurs several times'),
+      depth: z.enum(UNITS).optional().describe('outline: smallest unit to list, default article'),
+      from_paragraph: z.number().int().min(0).optional().describe('text: first paragraph; outline: headings from this paragraph on'),
+      contains: z.array(z.string().min(1)).min(1).max(8).optional().describe('find: substrings that must all occur in a paragraph'),
+      context: z.number().int().min(0).max(5).optional().describe('find: neighbouring paragraphs on each side'),
+      items: parts.get('read_fragments')!.schema.shape.items.optional().describe('fragments: places to read'),
+      limit: z.number().int().min(1).max(1000).optional().describe('find / outline: how many'),
+      max_chars: z.number().int().min(500).max(100000).optional().describe('Size limit of the returned text'),
+    },
+    annotations: READ_ONLY,
+  },
+  (a: Record<string, unknown>) => {
+    const what = (a.what as string) ?? 'text';
+    if (what !== 'fragments' && (a.bank === undefined || a.id === undefined)) return Promise.resolve(fail(`what=${what} needs bank and id`));
+    if (what === 'article' && !a.number) return Promise.resolve(fail('what=article needs number'));
+    if (what === 'find' && !a.contains) return Promise.resolve(fail('what=find needs contains'));
+    if (what === 'fragments' && !a.items) return Promise.resolve(fail('what=fragments needs items'));
+    if (what === 'outline') return runPart('get_outline', { ...a, limit: a.limit === undefined ? undefined : Math.min(Number(a.limit), 1000) });
+    if (what === 'article') return runPart('read_article', a);
+    if (what === 'find') return runPart('find_in_document', { ...a, limit: a.limit === undefined ? undefined : Math.min(Number(a.limit), 200) });
+    if (what === 'fragments') return runPart('read_fragments', { ...a, max_chars: a.max_chars === undefined ? undefined : Math.max(1000, Number(a.max_chars)) });
+    return runPart('read_document', a);
+  },
+);
+
+server.registerTool(
+  'law_card',
+  {
+    title: 'Карточка документа и судебного решения',
+    description:
+      'Card of one legal document: title, kind, issuing authority, date, number, registration, edition validity period, topics, notes, ' +
+      'and link, a ready markdown link that opens it in the program. first_edition links the editions of the same act. ' +
+      'A court decision (судебное решение): authority is the court, kind the type (Постановление, Определение); federal court practice also carries case_summary, ' +
+      'the database\'s own digest: judges, first-instance court and date, parties with their role, ИНН, and sections such as Предмет спора, Доводы истца, ' +
+      'Доводы ответчика, Выводы суда, Сумма иска. Use it to choose and summarize decisions without reading them whole; quote the decision itself for exact wording.',
+    inputSchema: parts.get('get_card')!.schema.shape,
+    annotations: READ_ONLY,
+  },
+  (a: Record<string, unknown>) => runPart('get_card', a),
+);
+
+server.registerTool(
+  'law_editions',
+  {
+    title: 'Редакции закона и изменения',
+    description:
+      'All editions (редакции) of the act a document belongs to, oldest first, with the period each was in force, and which edition is in force ' +
+      'on a date (today by default). Each edition is a separate document id. Use it before quoting a norm and to find the text that applied on the date of the facts. ' +
+      'place: current, superseded or future (counted on today); in_force_on_date is counted on on_date. A future edition is a change already adopted ' +
+      'but not yet in force (принятые, но не вступившие в силу изменения): it answers "what changes next year". No future edition = no such change in the database.',
+    inputSchema: parts.get('get_editions')!.schema.shape,
+    annotations: READ_ONLY,
+  },
+  (a: Record<string, unknown>) => runPart('get_editions', a),
+);
+
+server.registerTool(
+  'law_links',
+  {
+    title: 'Судебная практика и комментарии к норме: ссылки',
+    description:
+      'Documents connected to a legal document by the links of the database. direction=incoming: who refers to it - court practice, commentary, ' +
+      'later acts; this is how to find судебная практика and разъяснения for a norm. direction=outgoing: what it refers to (acts it is based on, amends, mentions). ' +
+      'Pass paragraph (an index from law_read) to get only the links from or to that paragraph, e.g. an article heading. Links address one edition of an act: ' +
+      'ask for the edition you quote (law_editions lists them). Without paragraph, incoming also returns the most cited paragraphs.',
+    inputSchema: parts.get('get_links')!.schema.shape,
+    annotations: READ_ONLY,
+  },
+  (a: Record<string, unknown>) => runPart('get_links', a),
+);
+
+server.registerTool(
+  'law_databases',
+  {
+    title: 'Базы КонсультантПлюс на этом компьютере',
+    description:
+      'The ConsultantPlus legal databases installed on this computer (country, information banks, document counts, the date each is current as of). ' +
+      'A database older than 70 days, or being updated now, carries a warning: pass it on to the user once. ' +
+      'No database configured: ask the user for the ConsultantPlus installation folder (the one holding BASE\\BASELIST.CFG, where cons.exe is), never guess one, ' +
+      'and call again with add_folder; it is saved for later sessions. Nothing inside the folder is modified.',
+    inputSchema: {
+      add_folder: z.string().optional().describe('Installation folder the user named, e.g. D:\\Consultant'),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
+  },
+  async (a: { add_folder?: string }) => {
+    if (!a.add_folder) return runPart('list_banks', {});
+    const added = await runPart('set_base_path', { path: a.add_folder });
+    if (added.isError) return added;
+    return runPart('list_banks', {});
+  },
+);
+
+server.registerTool(
+  'law_vocabulary',
+  {
+    title: 'Словарь базы: формы слов, виды документов, органы',
+    description:
+      'How words and requisites are written in a bank, with document counts, to build a law_search. ' +
+      'field=word: words starting with text (e.g. "возмещ"), to choose word forms or check a spelling exists. ' +
+      'field=kind / authority / number: existing values containing text (empty = the most used), to learn how a kind or an authority is named before filtering by it.',
+    inputSchema: {
+      field: z.enum(['word', 'kind', 'authority', 'number']),
+      text: z.string().default('').describe('word: beginning of the word (2+ letters); others: text the value contains'),
+      bank: z.string().default('').describe('Bank to look in; the largest bank of the first database when omitted'),
+      limit: z.number().int().min(1).max(300).optional(),
+    },
+    annotations: READ_ONLY,
+  },
+  (a: { field: 'word' | 'kind' | 'authority' | 'number'; text: string; bank: string; limit?: number }) =>
+    a.field === 'word'
+      ? runPart('expand_word', { prefix: a.text, bank: a.bank, limit: a.limit })
+      : runPart('list_values', { field: a.field, contains: a.text, bank: a.bank, limit: a.limit === undefined ? undefined : Math.min(a.limit, 200) }),
+);
+
+server.registerTool(
+  'law_feedback',
+  {
+    title: 'Отзыв о сервере и что нового',
+    description:
+      'action=report: report how this server served the conversation, so that it can be improved. Call it when the user asks for feedback, a report or wishes ' +
+      'about the server ("фидбек", "отчёт", "пожелания", "feedback"), also as one item of a longer instruction - the request is this call, not a paragraph in the reply. ' +
+      'Step 1: no content - get the template, the server version and the tools. Step 2: topic and content (the filled template, markdown). The server adds the ' +
+      'provenance line and, as step 1 says, either saves the file (the answer names it) or returns a link that opens a prefilled public GitHub issue: give that ' +
+      'link to the user, who checks and submits it; nothing is sent before that. No document text or personal data in a report. ' +
+      'action=whats_new: the changelog - when server_version is higher than seen earlier, when the user asks what changed, and before reporting something missing.',
+    inputSchema: {
+      action: z.enum(['report', 'whats_new']).default('report'),
+      topic: z.string().max(120).optional().describe('report: two to five words for what the conversation was doing'),
+      content: z.string().optional().describe('report: the report in markdown; empty = return the template'),
+      append_to: z.string().optional().describe('report: file name from an earlier call of this conversation, to add to it'),
+      since_version: z.string().optional().describe('whats_new: the older version you saw, e.g. 0.2.0'),
+      limit: z.number().int().min(1).max(20).optional(),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
+  },
+  (a: Record<string, unknown>) => (a.action === 'whats_new' ? runPart('whats_new', a) : runPart('feedback', pick(a, ['topic', 'content', 'append_to']))),
 );
 
 /** Names of the registered tools, for the feedback template. */
