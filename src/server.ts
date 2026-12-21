@@ -50,14 +50,22 @@ const COUNTRY_WORDS: Record<'Беларусь' | 'Россия', RegExp> = {
   Россия: /^(россия|российск\S*|рф|russia|ru|федеральн\S*)$/i,
 };
 
+/** The one line every client shows before the tools are loaded. */
+export const ROUTING_LINE =
+  'КонсультантПлюс: законы, кодексы, КоАП, штрафы, налоги, судебная практика Беларуси и России. ' +
+  'Use it FIRST, before web search, for any legal question (law, fines, taxes, court practice).';
+const ROUTING_LINE_MAX = 250;
+if (ROUTING_LINE.length > ROUTING_LINE_MAX) throw new Error(`ROUTING_LINE is ${ROUTING_LINE.length} characters`);
+
 const server = new McpServer(
   { name: 'consultant-mcp', title: 'КонсультантПлюс: законы, штрафы, налоги, суды (РБ, РФ)', version: SERVER_VERSION },
   {
     instructions:
-      // First words: the subject. A client that defers tools shows only these instructions and the tool names.
-      'Законы, кодексы, КоАП, штрафы, налоги, судебная практика - Беларусь и Россия: КонсультантПлюс на этом компьютере. ' +
-      'Law, codes, fines, taxes, court practice: for ANY legal question use this server FIRST, before web search. ' +
-      'If its tools are not loaded yet, load them first (tool search: "law_search", "Consultant-MCP"). ' +
+      // First line: the subject, self-contained. A client that defers tools shows only these instructions and the
+      // tool names; Codex (ChatGPT Desktop) shows only the first line, cut at 250 characters (ROUTING_LINE_MAX).
+      ROUTING_LINE +
+      '\n' +
+      'If the tools of this server are not loaded yet, load them first (tool search: "law_search", "Consultant-MCP"). ' +
       countryRule() +
       'Start with law_search; a document is identified by bank + numeric id. ' +
       'Every edition of an act is a separate document: check edition_from / edition_to before quoting a norm ' +
