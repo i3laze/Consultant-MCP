@@ -97,8 +97,9 @@ async function setup(argv: string[]): Promise<number> {
   if (!nodeOnPath()) {
     console.log('');
     console.log('WARNING: node is not on PATH. The ChatGPT plugin starts the server with the command `node`, so it will not');
-    console.log('start. Install Node.js for the user (winget install OpenJS.NodeJS.LTS), then open a new terminal. Do not');
-    console.log('point the plugin at a portable node.exe by editing ~/.codex/plugins/cache: an update of the plugin overwrites it.');
+    console.log('start. Follow NODE.md in this folder: it installs Node into the user profile and the user PATH, without');
+    console.log('admin rights; then restart the client. Do not point the plugin at node.exe by editing ~/.codex/plugins/cache:');
+    console.log('an update of the plugin overwrites it.');
   }
   console.log('');
   console.log('NEXT STEP - connect the server to the chat client; the installation is not finished before that:');

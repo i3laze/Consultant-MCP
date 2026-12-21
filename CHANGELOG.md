@@ -5,6 +5,12 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.5 (2026-12-21)
+
+- NODE.md: checks `node --version`; with no Node it installs the portable one into the user profile and the user PATH,
+  without admin rights; with an older Node it leaves the choice (update, or remove and install the portable one) to
+  the user. `setup` and the install prompts point to it.
+
 ## 0.13.4 (2026-12-21)
 
 - `setup` warns when `node` is not on PATH: the ChatGPT plugin starts the server with the command `node`.

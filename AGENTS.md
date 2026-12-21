@@ -2,9 +2,15 @@
 
 The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP". Install all of it:
 
-0. Node.js 22+ must be installed for the user and on PATH as `node` (`winget install OpenJS.NodeJS.LTS`): the ChatGPT
-   plugin starts the server with the command `node`. Do not use a portable node.exe and never edit files under
-   `~/.codex/plugins/cache`.
+0. Node.js 22+ must be on PATH as `node`: the ChatGPT plugin and the clients start the server with the command `node`.
+   Follow NODE.md (Russian; the PowerShell block is the same in any language):
+   - `node --version` gives 22 or newer: nothing to do;
+   - Node is there but older: install nothing; ask the user whether to update it or to remove it and install the
+     portable one;
+   - no Node: install the portable one into the user profile, no admin rights needed (`%LOCALAPPDATA%\Programs\nodejs`,
+     appended to the user PATH).
+   Never put a path to node.exe into the plugin files or edit `~/.codex/plugins/cache`. The clients read PATH when they
+   start: tell the user to restart ChatGPT or Claude.
 1. Server: clone, `npm install`, `npm run build`. Read this file and the output of `setup`: it names the next step.
 2. Ask the user for the ConsultantPlus installation folder(s) (where `cons.exe` and `BASE\BASELIST.CFG` are).
    Do not guess and do not search the disks. Run `node dist/cli.js setup --base "<folder>"` for each.

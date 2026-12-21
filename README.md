@@ -59,8 +59,7 @@
 
 - Windows;
 - установленный КонсультантПлюс;
-- Node.js 22 или новее, установленный в систему и доступный в PATH как `node` (`winget install OpenJS.NodeJS.LTS`).
-  Плагин ChatGPT запускает сервер командой `node`; переносной `node.exe` в папке установки ему не подходит.
+- Node.js 22 или новее в PATH как `node`. Проверка и установка без прав администратора — в [NODE.md](NODE.md).
 
 ```powershell
 git clone https://github.com/i3laze/Consultant-MCP.git
@@ -109,8 +108,10 @@ codex plugin add consultant-mcp@consultant-mcp
 
 ```text
 Установи MCP-сервер Consultant-MCP из https://github.com/i3laze/Consultant-MCP.
-1. Проверь, что есть git и Node.js 22 или новее в PATH (команда node). Если нет, установи Node.js:
-   winget install OpenJS.NodeJS.LTS. Не используй переносной node.exe.
+1. Проверь, что есть git и Node.js 22 или новее в PATH (node --version). Если нет, действуй
+   по https://github.com/i3laze/Consultant-MCP/blob/main/NODE.md: Node нет — поставь переносной
+   в профиль пользователя; Node старше 22 — ничего не ставь, спроси меня, обновить его или поставить переносной.
+   Путь к node.exe в файлы плагина не прописывай.
 2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
@@ -128,8 +129,10 @@ codex plugin add consultant-mcp@consultant-mcp
 
 ```text
 Установи MCP-сервер Consultant-MCP и его плагин для ChatGPT из https://github.com/i3laze/Consultant-MCP.
-1. Проверь, что есть git и Node.js 22 или новее в PATH (команда node). Если нет, установи Node.js:
-   winget install OpenJS.NodeJS.LTS. Не используй переносной node.exe.
+1. Проверь, что есть git и Node.js 22 или новее в PATH (node --version). Если нет, действуй
+   по https://github.com/i3laze/Consultant-MCP/blob/main/NODE.md: Node нет — поставь переносной
+   в профиль пользователя; Node старше 22 — ничего не ставь, спроси меня, обновить его или поставить переносной.
+   Путь к node.exe в файлы плагина не прописывай.
 2. Клонируй репозиторий в папку %USERPROFILE%\Consultant-MCP, выполни npm install и npm run build.
 3. Спроси у меня папки установки КонсультантПлюс (где лежат cons.exe и BASE\BASELIST.CFG).
    Не угадывай и не ищи их по дискам.
@@ -190,7 +193,7 @@ npm run build
 1. Покажи версию из package.json.
 2. Выполни git pull, npm install и npm run build.
 3. Плагин ChatGPT не переустанавливай и файлы в ~/.codex/plugins/cache не трогай.
-4. Проверь, что node есть в PATH (команда node --version). Если нет, скажи мне об этом:
+4. Проверь, что node есть в PATH (node --version). Если нет, поставь его по NODE.md:
    плагин ChatGPT запускает сервер командой node.
 5. Покажи версию из package.json после обновления.
 6. Скажи мне перезапустить клиент, затем в новом диалоге попросить вызвать databases:
