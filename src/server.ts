@@ -406,6 +406,8 @@ part(
 
     const perBank: Record<string, number> = {};
     const skipped: Record<string, string> = {};
+    // Damaged banks of the database are left out of the search: say so, or the chat reads "not found" as "does not exist".
+    if (!a.banks?.length) for (const b of base.installedBanks()) { const p = b.problem(); if (p) skipped[b.name] = p; }
     // One list of word groups per alternative query; a title-only search has the title as its one "alternative".
     const shown = alternatives.length ? alternatives : [titleGroups];
     const formTotals: Map<string, number>[][] = shown.map((gs) => gs.map(() => new Map()));
@@ -577,6 +579,9 @@ part(
       current_as_of: [...searchedBases].map(baseCurrentAsOf).filter(Boolean).join(', ') || undefined,
       warning: [...searchedBases].map(staleWarning).filter(Boolean).join(' ') || undefined,
       other_banks: otherBanks,
+      skipped_banks: Object.keys(skipped).length
+        ? { ...skipped, note: 'These banks were not searched: the answer may miss documents that are only there. Tell the user.' }
+        : undefined,
       documents_with_all_words: withAllWords,
       title_matches: titleMatches,
       without_filters: withoutFilters,
@@ -1045,7 +1050,7 @@ server.registerTool(
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +
       'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
-      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters (the words without the requisites, with newest_date) say where the words are. ' +
+      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters (the words without the requisites, with newest_date) say where the words are. skipped_banks: damaged banks that were not searched - tell the user. ' +
       'A title search puts the act itself first (unless изменени* is asked). ' +
       'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
       'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law. ' +

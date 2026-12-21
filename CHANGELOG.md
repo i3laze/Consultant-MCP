@@ -5,6 +5,11 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.3 (2026-12-21)
+
+- `search` returns `skipped_banks`: damaged banks of the database that were not searched, so that "not found"
+  is not taken for "does not exist".
+
 ## 0.13.2 (2026-12-21)
 
 - `setup` ends with the next step for each client, including the ChatGPT plugin commands.
