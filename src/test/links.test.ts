@@ -14,7 +14,7 @@ import {
 } from '../index/links.js';
 
 // Behaviour on the live Belarus base; skipped on machines without it.
-const ROOT = process.env.CONSULTANT_TEST_BASE ?? 'D:\\Консультант Бел';
+const ROOT = process.env.CONSULTANT_TEST_BASE ?? 'D:\\Consultant_Bel';
 const available = Base.resolveBaseDir(ROOT) !== undefined;
 const base = available ? new Base(ROOT) : undefined;
 const bank = (name: string) => {

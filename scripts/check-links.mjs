@@ -1,6 +1,6 @@
 // Checks of links and editions against a live base. Prints numbers only, no document text.
 //   node scripts/check-links.mjs [root] [--deep]
-// Default root: D:\Консультант Бел. --deep adds the slower sampled consistency checks.
+// Default root: D:\Consultant_Bel. --deep adds the slower sampled consistency checks.
 import { Base } from '../dist/base/base.js';
 import {
   bankNumbers,
@@ -17,7 +17,7 @@ import { editions, familyMembers } from '../dist/index/editions.js';
 
 const args = process.argv.slice(2);
 const deep = args.includes('--deep');
-const root = args.find((a) => !a.startsWith('--')) ?? 'D:\\Консультант Бел';
+const root = args.find((a) => !a.startsWith('--')) ?? 'D:\\Consultant_Bel';
 const base = new Base(root);
 const hex = (n) => n.toString(16).padStart(4, '0');
 const ms = (t0) => `${(performance.now() - t0).toFixed(1)} ms`;

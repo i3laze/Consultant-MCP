@@ -11,7 +11,7 @@ const show = Number(process.argv[2] ?? 500);
 const feedbackTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'consultant-mcp-smoke-'));
 // The databases are named explicitly (the server never searches for them); the settings of this
 // installation are not read: a settings file in the temporary folder stands in for them.
-const bases = process.env.CONSULTANT_BASE || 'D:\\Консультант Бел;D:\\Consultant';
+const bases = process.env.CONSULTANT_BASE || 'D:\\Consultant_Bel;D:\\Consultant';
 const env = {
   ...process.env,
   CONSULTANT_BASE: bases,
@@ -134,7 +134,7 @@ await call('search', { title: 'кодекс гражданск* судопрои
 await call('search', { query: 'возмещение убытков', mode: 'phrase', kind: 'закон', date_from: '2020-01-01', banks: ['BELAW'], limit: 1 }, (t) => /"total": [1-9]/.test(t));
 await call('list_values', { field: 'kind', bank: 'BELAW', limit: 3 }, (t) => t.includes('Постановление'));
 await call('search', {}, isError);
-await call('search', { query: 'убытков', database: 'Беларусь', limit: 1 }, (t) => t.includes('Консультант Бел') && !t.includes('"ACN"'));
+await call('search', { query: 'убытков', database: 'Беларусь', limit: 1 }, (t) => t.includes('Consultant_Bel') && !t.includes('"ACN"'));
 // A country picks the database; without one the federal database is searched.
 await call('search', { query: 'штраф', database: 'РБ', limit: 1 }, (t) => t.includes('"BELAW"') && !t.includes('"ACN"'));
 await call('search', { query: 'штраф', limit: 1 }, (t) => t.includes('"ACN"') && !t.includes('"BELAW"'));
