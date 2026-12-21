@@ -16,7 +16,7 @@ Open items, newest decisions first. Feedback reports that are declined get a lin
 - GitHub: CI is in `.github/workflows/ci.yml` (build + unit tests; database tests skip, 5 of 17 run without one);
   the reverse-engineering probes moved to `..\Consultant-MCP-probes` (only `scripts/dev/tool.mjs` stays).
   Licence: MIT (2026-12-21). Published 2026-12-21: https://github.com/i3laze/Consultant-MCP (one initial commit;
-  the earlier local history is kept only in the local branch old-history).
+  the earlier local history was not published and has been deleted).
 
 ## Done
 
