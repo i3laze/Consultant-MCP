@@ -700,8 +700,6 @@ part(
       })),
       damagedBanks: lib.bases.flatMap((base) => base.installedBanks().filter((b) => b.problem()).map((b) => b.name)),
       client: server.server.getClientVersion(),
-      // The plugin's launcher is `node -e <code>`: no script path in argv.
-      launchedBy: process.argv[1] ? 'direct' : 'plugin',
     });
     if (a.content.trim()) {
       return mode === 'local' ? writeFeedback(a.topic, a.content, a.append_to, provenance) : feedbackIssue(a.topic, a.content, a.append_to, provenance);

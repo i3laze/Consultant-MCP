@@ -131,16 +131,13 @@ export interface ProvenanceInput {
   damagedBanks?: string[];
   /** The MCP client from the initialize handshake. */
   client?: { name: string; version?: string };
-  /** Started by the ChatGPT plugin's `node -e` launcher, or directly as `node dist/server.js`. */
-  launchedBy?: 'plugin' | 'direct';
 }
 
-/** Node, Windows build, client and launch mode: no paths, user or computer names. */
-export function environmentLine(input: Pick<ProvenanceInput, 'client' | 'launchedBy'>): string {
+/** Node, Windows build and client: no paths, user or computer names. */
+export function environmentLine(input: Pick<ProvenanceInput, 'client'>): string {
   const osName = typeof os.version === 'function' ? os.version() : os.type();
   const parts = [`Node ${process.version}`, `${osName} ${os.release()} ${process.arch}`];
   if (input.client) parts.push(`client ${input.client.name}${input.client.version ? ` ${input.client.version}` : ''}`);
-  if (input.launchedBy) parts.push(input.launchedBy === 'plugin' ? 'started by the ChatGPT plugin' : 'started directly (node dist/server.js)');
   return `Environment: ${parts.join(', ')}.`;
 }
 

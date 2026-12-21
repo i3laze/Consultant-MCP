@@ -7,8 +7,13 @@ write only significant changes, as a chat using the server would notice them, no
 
 ## 0.13.6 (2026-12-21)
 
-- `feedback` reports carry an Environment line: Node version, Windows version, the MCP client and its version,
-  and whether the ChatGPT plugin started the server. Damaged banks that search skips are named too.
+- No ChatGPT plugin: ChatGPT Desktop (Work mode) and Codex start the server directly, registered with
+  `codex mcp add`. Chat mode of ChatGPT Desktop does not get local MCP tools (openai/codex#38162).
+- `setup` prints the commands for each client with the full path to node.exe, so the client does not need node on
+  PATH; for Claude Desktop it prints the config entry to add while the app is closed.
+- No PowerShell scripts in the installation: README and AGENTS.md give the steps.
+- `feedback` reports carry an Environment line (Node, Windows, the MCP client and its version) and name the damaged
+  banks that search skips.
 
 ## 0.13.5 (2026-12-21)
 

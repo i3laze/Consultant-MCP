@@ -10,11 +10,10 @@ test('provenance carries the environment and damaged banks, without paths or nam
     databases: [{ root: 'D:\\Consultant', country: 'Россия', currentAsOf: '2026-07-03' }],
     damagedBanks: ['LAW'],
     client: { name: 'codex-mcp-client', version: '0.1.0' },
-    launchedBy: 'plugin',
   });
   assert.match(p, /Damaged banks, not searched: LAW\./);
   assert.match(p, new RegExp(`> Environment: Node ${process.version.replace(/\./g, '\\.')}, `));
-  assert.match(p, /client codex-mcp-client 0\.1\.0, started by the ChatGPT plugin\./);
+  assert.match(p, /client codex-mcp-client 0\.1\.0\.$/);
   assert.doesNotMatch(p, /D:\\\\Consultant|Users\\\\/);
 });
 

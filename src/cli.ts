@@ -17,17 +17,6 @@ import { blockedRanges, inRanges, pickPort, portFree } from './portpick.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 
-/** Whether a `node` executable is found on PATH, as a client that starts the command `node` would find it. */
-function nodeOnPath(): boolean {
-  const exts = process.platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
-    for (const ext of exts) {
-      if (fs.existsSync(path.join(dir.replace(/^"|"$/g, ''), `node${ext.toLowerCase()}`))) return true;
-    }
-  }
-  return false;
-}
-
 /**
  * Installation step: records the database folders the user named and fixes the link port. Folders are
  * checked first and nothing is written when one holds no database. Run again to add a folder; the port
@@ -94,26 +83,18 @@ async function setup(argv: string[]): Promise<number> {
   console.log(`  feedback:  ${saved.feedback ?? (saved.feedback_dir ? 'local' : 'github')}${saved.feedback_dir ? ` -> ${saved.feedback_dir}` : ''}`);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const server = path.join(root, 'dist', 'server.js');
-  if (!nodeOnPath()) {
-    console.log('');
-    console.log('WARNING: node is not on PATH. The ChatGPT plugin starts the server with the command `node`, so it will not');
-    console.log('start. Follow NODE.md in this folder: it installs Node into the user profile and the user PATH, without');
-    console.log('admin rights; then restart the client. Do not point the plugin at node.exe by editing ~/.codex/plugins/cache:');
-    console.log('an update of the plugin overwrites it.');
-  }
+  // The node that runs setup, by full path: the client then starts the server without node on PATH.
+  const node = process.execPath;
   console.log('');
   console.log('NEXT STEP - connect the server to the chat client; the installation is not finished before that:');
-  console.log('  ChatGPT Desktop: install the PLUGIN, in addition to the server - without it the server does not work in');
-  console.log('  Chat mode (Work mode and Codex also work with an [mcp_servers] entry alone). In this folder run:');
-  console.log(`    [Environment]::SetEnvironmentVariable('CONSULTANT_MCP_SERVER', '${server}', 'User')`);
-  console.log('    codex plugin marketplace add .\\chatgpt');
-  console.log('    codex plugin add consultant-mcp@consultant-mcp');
-  console.log('    Check: codex plugin list shows consultant-mcp. If ~/.codex/config.toml also has an [mcp_servers]');
-  console.log('    entry that starts this server, ask the user whether to remove it (with the plugin it runs a second');
-  console.log('    copy) and remove it only if they agree.');
-  console.log(`  Claude Code: claude mcp add --scope user Consultant-MCP -- node "${server}"`);
-  console.log('  Claude Desktop: scripts\\Register-ConsultantMcp.ps1 in a separate window (it waits for the app to close).');
-  console.log('Tell the user what was installed (server, databases, link port, plugin) and to restart the chat client.');
+  console.log(`  ChatGPT Desktop (Work mode) and Codex: codex mcp add Consultant-MCP -- "${node}" "${server}"`);
+  console.log('    Chat mode of ChatGPT Desktop does not get local MCP tools (openai/codex#38162): use Work mode.');
+  console.log(`  Claude Code: claude mcp add --scope user Consultant-MCP -- "${node}" "${server}"`);
+  console.log('  Claude Desktop - steps for the user (the app rewrites its config on exit; an agent inside it stops with it):');
+  console.log('    quit the app (tray icon > Quit), add this entry under "mcpServers" in claude_desktop_config.json');
+  console.log('    (Settings > Developer > Edit Config shows the file), start the app:');
+  console.log(`    "Consultant-MCP": ${JSON.stringify({ command: node, args: [server] })}`);
+  console.log('Tell the user what was installed (server, databases, link port) and to restart the chat client.');
   return 0;
 }
 

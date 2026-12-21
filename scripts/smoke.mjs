@@ -148,7 +148,7 @@ await call('get_card', { bank: 'EXP', id: 896276 }, (t) => /"authority": \[\s*"�
 await call('get_card', { bank: 'BELAW', id: 209304 }, (t) => !t.includes('case_summary'));
 await call('read_document', { bank: 'BELAW', id: 999999999 }, isError);
 await call('get_card', { bank: 'NOPE', id: 1 }, isError);
-await call('get_card', { bank: 'LAW', id: 1 }, isError);
+await call('get_card', { bank: 'LAW', id: 1 }, (t) => t.includes('Письмо Минфина СССР от 29.12.1990 N 142'));
 // Links that open a document in the installed program (need the program registered in Windows).
 await call('get_card', { bank: 'BELAW', id: 242278 }, (t) => t.includes('](http://127.0.0.1:47816/BELAW/242278)'));
 await call('find_in_document', { bank: 'BELAW', id: 242278, contains: ['Статья 101. Копии'], limit: 1 }, (t) => t.includes('http://127.0.0.1:47816/BELAW/242278/101500'));
