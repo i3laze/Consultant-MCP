@@ -5,6 +5,11 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.8 (2026-12-21)
+
+- Links work for a database in a folder with Russian letters (`C:\Консультант`): answers carried no link there,
+  because the registered program path was read in the wrong encoding.
+
 ## 0.13.7 (2026-12-21)
 
 - `read what=find` finds table rows: a table cell is a paragraph of its own, so when no single paragraph holds
