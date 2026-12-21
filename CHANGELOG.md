@@ -5,6 +5,13 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.7 (2026-12-21)
+
+- `read what=find` finds table rows: a table cell is a paragraph of its own, so when no single paragraph holds
+  all substrings, two neighbouring paragraphs that hold them together are a hit, marked with `through`
+  (e.g. "индивидуального предпринимателя" + "базов" finds the row "1.7. индивидуального предпринимателя |
+  0,5 базовой величины" of the state duty table).
+
 ## 0.13.6 (2026-12-21)
 
 - No ChatGPT plugin: ChatGPT Desktop (Work mode) and Codex start the server directly, registered with

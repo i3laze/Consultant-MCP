@@ -409,17 +409,33 @@ export class Bank {
     };
   }
 
-  /** Paragraphs of one document that contain every given substring (case-insensitive). */
-  grep(id: number, needles: string[], limit = 20, context = 0): { index: number; text: string }[] {
+  /**
+   * Paragraphs of one document holding every needle (case-insensitive). A table cell is a paragraph of its own (the row "1.7. индивидуального
+   * предпринимателя" and its rate "0,5 базовой величины" are two), so two neighbouring paragraphs that hold
+   * the needles only together are a hit as well, marked with `through` = the second paragraph.
+   */
+  grep(id: number, needles: string[], limit = 20, context = 0): { index: number; through?: number; text: string }[] {
     const all = this.paragraphs(id);
     const lows = needles.map((n) => n.toLowerCase());
-    const hits: { index: number; text: string }[] = [];
-    for (let i = 0; i < all.length && hits.length < limit; i++) {
+    const has = (i: number) => {
       const low = all[i].toLowerCase();
-      if (!lows.every((n) => low.includes(n))) continue;
+      return lows.map((n) => low.includes(n));
+    };
+    const hits: { index: number; through?: number; text: string }[] = [];
+    let next = all.length ? has(0) : [];
+    for (let i = 0; i < all.length && hits.length < limit; i++) {
+      const here = next;
+      next = i + 1 < all.length ? has(i + 1) : [];
+      let last = i;
+      if (!here.every(Boolean)) {
+        // Only a pair that needs both paragraphs; a paragraph matching alone is reported on its own.
+        if (needles.length < 2 || !next.length || next.every(Boolean) || !here.some(Boolean)) continue;
+        if (!here.every((h, k) => h || next[k])) continue;
+        last = i + 1;
+      }
       const a = Math.max(0, i - context);
-      const b = Math.min(all.length, i + context + 1);
-      hits.push({ index: i, text: all.slice(a, b).join('\n') });
+      const b = Math.min(all.length, last + context + 1);
+      hits.push(last === i ? { index: i, text: all.slice(a, b).join('\n') } : { index: i, through: last, text: all.slice(a, b).join('\n') });
     }
     return hits;
   }

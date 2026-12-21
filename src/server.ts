@@ -1075,6 +1075,7 @@ server.registerTool(
       'outline = the act\'s structure, one line "<paragraph> <heading>" per part, section, chapter, article (depth); use it for a long act, then article; ' +
       'text = paragraphs in pages from from_paragraph (next_paragraph continues); ' +
       'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; ' +
+      'a table cell is a paragraph of its own, so two neighbouring paragraphs holding the substrings only together (a table row: item and rate) are a hit too, with `through` = the second index; ' +
       'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits. ' +
       'Read the edition you mean (editions names the one for a date). Paragraph indexes work with links(paragraph). ' +
       'Every answer carries url or link that opens the document at that place: cite what you quote with it, unchanged.',
