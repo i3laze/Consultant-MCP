@@ -37,7 +37,9 @@ if ($node -and [int]((& node --version).TrimStart('v').Split('.')[0]) -ge 22) {
   $v    = ((Invoke-RestMethod https://nodejs.org/dist/index.json) | Where-Object { $_.lts } | Select-Object -First 1).version
   $zip  = "$env:TEMP\node-$v-win-$arch.zip"
   Invoke-WebRequest "https://nodejs.org/dist/$v/node-$v-win-$arch.zip" -OutFile $zip -UseBasicParsing
-  Expand-Archive $zip "$env:TEMP\node-$v" -Force
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  Remove-Item "$env:TEMP\node-$v" -Recurse -Force -ErrorAction SilentlyContinue
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$env:TEMP\node-$v")
   New-Item -ItemType Directory -Force $dir | Out-Null
   Copy-Item "$env:TEMP\node-$v\node-$v-win-$arch\*" $dir -Recurse -Force
   $path = [Environment]::GetEnvironmentVariable('Path', 'User')
