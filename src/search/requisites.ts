@@ -57,7 +57,7 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
 
   sets.sort((a, b) => a.size - b.size);
   const [first, ...rest] = sets;
-  const out = new Set<number>();
+  const out = new IdSet();
   for (const id of first) if (rest.every((s) => s.has(id))) out.add(id);
   return out;
 }

@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { DataFile } from '../format/file.js';
 import { PackedKeys } from './packedkeys.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -75,6 +76,34 @@ export function loadBlob(indexPath: string, tag: string, stamp: string): Buffer 
     p += 2;
     if (buf.toString('utf8', p, p + stampLen) !== stamp) return undefined;
     return buf.subarray(p + stampLen);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A cached blob read piece by piece: positions count from the start of its data. */
+export interface BlobFile {
+  readonly length: number;
+  read(pos: number, len: number): Buffer;
+  /** Closes the file; the next read opens it again. */
+  close(): void;
+}
+
+/** Like loadBlob, but the data stays on disk. */
+export function openBlob(indexPath: string, tag: string, stamp: string): BlobFile | undefined {
+  try {
+    const file = new DataFile(blobFile(indexPath, tag));
+    const stampBytes = Buffer.from(stamp, 'utf8');
+    const start = BLOB_MAGIC.length + 2 + stampBytes.length;
+    const head = file.readUpTo(0, start);
+    const valid =
+      head.length === start &&
+      head.toString('latin1', 0, BLOB_MAGIC.length) === BLOB_MAGIC &&
+      head.readUInt16LE(BLOB_MAGIC.length) === stampBytes.length &&
+      head.subarray(BLOB_MAGIC.length + 2).equals(stampBytes);
+    const length = file.size - start;
+    file.close();
+    return valid ? { length, read: (pos, len) => file.read(start + pos, len), close: () => file.close() } : undefined;
   } catch {
     return undefined;
   }

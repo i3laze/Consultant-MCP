@@ -1,5 +1,5 @@
 import type { Bank } from '../base/bank.js';
-import type { IdFilter } from './idset.js';
+import { IdSet, type IdFilter } from './idset.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
@@ -169,7 +169,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   const delta = req.scope === 'title' ? undefined : idx.delta();
   const groupForms: FormCount[][] = [];
   const groupKeys: Buffer[][] = [];
-  const groupIds: Set<number>[] = [];
+  const groupIds: IdSet[] = [];
   const postings: Map<number, number[]>[] = [];
 
   for (const group of req.groups) {
@@ -217,7 +217,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
       }
     }
     // First pass: documents only. Positions are decoded later, for the documents that survive every condition.
-    const ids = new Set<number>();
+    const ids = new IdSet();
     for (const [form, key] of keys) {
       const main = words.lookup(key);
       const p = delta ? delta.overlay(main, key) : main;
@@ -251,8 +251,30 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   }
 
   // Second pass: positions of the candidates only.
-  const wanted = new Set(candidates);
+  const wanted = IdSet.of(candidates);
   const want = (id: number): boolean => wanted.has(id);
+  // One group alone has no word order or distance to check: the number of its positions is all the score needs.
+  if (groupKeys.length === 1 && !req.phrases?.length) {
+    const counts = new Uint8Array(candidates.reduce((m, id) => Math.max(m, id), 0) + 1);
+    const into = (id: number, n: number): void => {
+      counts[id] = Math.min(MAX_COUNTED, counts[id] + n);
+    };
+    if (wanted.size) {
+      for (const key of groupKeys[0]) {
+        if (delta) delta.tallyOver(words, key, want, into);
+        else words.tally(key, want, into);
+      }
+    }
+    const hits: Hit[] = [];
+    const amending = amendingTitles(words, req);
+    for (const id of candidates) {
+      let score = req.scope === 'title' ? 1 : Math.log2(1 + counts[id]);
+      if (amending?.has(id)) score -= 8;
+      hits.push({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+    }
+    hits.sort(byScore);
+    return { bank: bank.name, total: hits.length, hits, groups: groupForms, deltaDocuments: delta?.documents().length ?? 0, withAllWords: candidates.length, closest: undefined };
+  }
   for (const keys of groupKeys) {
     const merged = new Map<number, number[]>();
     if (wanted.size) {
@@ -276,19 +298,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     starts = paragraphStarts(words, delta, near);
   }
 
-  // A title search for an act should put the act itself above the acts that amend it
-  // («О внесении изменений в Закон "О массовых мероприятиях"»), unless the query asks for amendments.
-  let amending: Set<number> | undefined;
-  if (req.scope === 'title') {
-    const asked = req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))));
-    if (!asked) {
-      amending = new Set();
-      for (const form of AMENDING_FORMS) {
-        const key = encodeKey(form)!;
-        for (const id of words.lookup(key).ids) amending.add(id);
-      }
-    }
-  }
+  const amending = amendingTitles(words, req);
 
   const hits: Hit[] = [];
   for (const id of candidates) {
@@ -303,13 +313,13 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     let score = 0;
     // In a title a repeated word («О внесении… "О массовых…"») says nothing about relevance: count each group once.
     if (req.scope === 'title') score = lists.length;
-    else for (const l of lists) score += Math.log2(1 + Math.min(l.length, 64));
+    else for (const l of lists) score += Math.log2(1 + Math.min(l.length, MAX_COUNTED));
     if (adjacent) score += 4;
     else if (lists.length > 1 && span < 20) score += 2;
     if (amending?.has(id)) score -= 8;
     hits.push({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
   }
-  hits.sort((a, b) => b.score - a.score || b.date - a.date || b.id - a.id);
+  hits.sort(byScore);
   // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
   // ranked as in document mode, so that the caller sees where the words are without another search.
   let closest: Hit[] | undefined;
@@ -317,13 +327,31 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     closest = candidates
       .map((id) => {
         let score = 0;
-        for (const m of postings) score += Math.log2(1 + Math.min(m.get(id)?.length ?? 0, 64));
+        for (const m of postings) score += Math.log2(1 + Math.min(m.get(id)?.length ?? 0, MAX_COUNTED));
         return { bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) };
       })
-      .sort((a, b) => b.score - a.score || b.date - a.date || b.id - a.id)
+      .sort(byScore)
       .slice(0, CLOSEST);
   }
   return { bank: bank.name, total: hits.length, hits, groups: groupForms, deltaDocuments: delta?.documents().length ?? 0, withAllWords: candidates.length, closest };
+}
+
+/** Occurrences of a word beyond this many add nothing to a document's score. */
+const MAX_COUNTED = 64;
+
+const byScore = (a: Hit, b: Hit): number => b.score - a.score || b.date - a.date || b.id - a.id;
+
+/**
+ * A title search for an act should put the act itself above the acts that amend it
+ * («О внесении изменений в Закон "О массовых мероприятиях"»), unless the query asks for amendments:
+ * the documents to lower, or undefined.
+ */
+function amendingTitles(words: PostingIndex, req: SearchRequest): IdSet | undefined {
+  if (req.scope !== 'title') return undefined;
+  if (req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))))) return undefined;
+  const ids = new IdSet();
+  for (const form of AMENDING_FORMS) for (const id of words.lookup(encodeKey(form)!).ids) ids.add(id);
+  return ids;
 }
 
 /**
@@ -340,7 +368,7 @@ function paragraphStarts(words: PostingIndex, delta: DeltaIndex | undefined, ids
   const wantDelta = (id: number): boolean => deltaSet.has(id);
   for (let k = 0; k <= MAX_STARTS_KEYS; k++) {
     const key = k === 0 ? PARAGRAPH_STARTS : Buffer.concat([PARAGRAPH_STARTS, Buffer.from(String(k), 'latin1')]);
-    const inMain = words.directory(key).ids.length > 0;
+    const inMain = words.directory(key).length > 0;
     const d = fromDelta.length && delta ? delta.lookup(key, true, wantDelta) : undefined;
     if (k > 0 && !inMain && !d?.ids.length && !(delta && delta.lookup(key).ids.length)) break;
     const add = (id: number, list: number[]): void => {
@@ -364,7 +392,7 @@ export function warmBank(bank: Bank): void {
   const words = idx.words();
   for (let k = 0; k <= MAX_STARTS_KEYS; k++) {
     const key = k === 0 ? PARAGRAPH_STARTS : Buffer.concat([PARAGRAPH_STARTS, Buffer.from(String(k), 'latin1')]);
-    if (!words.directory(key).ids.length && k > 0) break;
+    if (!words.directory(key).length && k > 0) break;
   }
 }
 

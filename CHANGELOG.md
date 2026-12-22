@@ -12,9 +12,11 @@ write only significant changes, as a chat using the server would notice them, no
   letter case, instead of reading all numbers. Numbers with `@`, `\`, `:` or brackets (`04-1-02/592@`) are found.
 - Banks that the program's merged dictionary (`COMMON\CONS.NX0`) shows hold neither the number nor a word of the
   query are not opened; results are the same, number searches and rare words are faster.
-- The server uses about a third of the memory (about 0.8 GB after start instead of 2.1 GB for the full Russian
-  database plus Belarus), and the first search after a start takes about 2 s instead of about 12 s: tables built
-  from the index files are kept on disk and in compact form.
+- The server needs far less memory: with the full Russian database plus Belarus about 0.4 GB after start (was 2.1 GB)
+  and about 1.1 GB after a series of heavy searches (was 4 GB). Tables built from the index files are read from disk
+  or kept in compact form, and of the millions of documents a common word finds only those that can be shown are held.
+- The first search after a start takes about 2 s instead of about 12 s, and a common word over the whole Russian
+  database about half the time it took.
 - The biggest court banks are searchable: words in MARB, SOCN, MOB and PAS (index files over 4 GB were not
   recognised), case numbers in ARB, MARB and SOCN (the number field stopped at a value with very many documents).
 

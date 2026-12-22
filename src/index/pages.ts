@@ -155,6 +155,19 @@ export function* entries(page: Buffer, lay: PageLayout): Generator<Entry> {
  * Word positions for the documents of one entry.
  * Returns one array per id, in the same order as `entry.ids`.
  */
+/** How many positions each document of an entry has, parallel to entry.ids (0 where `want` refuses): no list is built. */
+export function positionCounts(page: Buffer, lay: PageLayout, entry: Entry, want: (id: number) => boolean): number[] {
+  let i = lay.positionsStart;
+  for (let n = 0; n < entry.firstPair; n++) i = skipList(page, i);
+  const counts: number[] = [];
+  const last = entry.ids.length - 1;
+  for (let n = 0; n <= last; n++) {
+    counts.push(want(entry.ids[last - n]) ? page.readUInt16LE(i) & 0x7fff : 0);
+    i = skipList(page, i);
+  }
+  return counts.reverse();
+}
+
 /** Position lists of an entry, parallel to entry.ids. With `want`, the lists of other documents are skipped (left empty). */
 export function positions(page: Buffer, lay: PageLayout, entry: Entry, want?: (id: number) => boolean): number[][] {
   let i = lay.positionsStart;

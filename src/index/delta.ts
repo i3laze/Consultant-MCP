@@ -3,7 +3,7 @@ import { PackedKeys } from './packedkeys.js';
 import { HEADER } from '../format/records.js';
 import { PAGE, readSections } from './sections.js';
 import { loadBlob, saveBlob } from './tablecache.js';
-import { entries, positions, readList, type PageLayout } from './pages.js';
+import { entries, positionCounts, positions, readList, type PageLayout } from './pages.js';
 
 /**
  * Delta index (RX file) written by database updates next to the main NX file.
@@ -347,6 +347,34 @@ export class DeltaIndex {
       i++;
     }
     return withPositions ? { ids, positions: pos } : { ids };
+  }
+
+  /** PostingIndex.tally of the main index with this delta laid over it. */
+  tallyOver(
+    main: { tally(key: Buffer, want: (id: number) => boolean, into: (id: number, count: number) => void): void },
+    key: Buffer,
+    want: (id: number) => boolean,
+    into: (id: number, count: number) => void,
+  ): void {
+    const t = this.pages();
+    const first = this.lowerBound(t, key);
+    const here = new Set<number>();
+    for (let n = first; n < t.firstKeys.length; n++) {
+      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
+      const { page, lay } = this.readPage(t, n, true);
+      for (const e of entries(page, lay)) {
+        const c = Buffer.compare(e.key, key);
+        if (c < 0) break;
+        if (c > 0 || e.ids.length === 0) continue;
+        const counts = positionCounts(page, lay, e, want);
+        for (let k = 0; k < e.ids.length; k++) {
+          if (!counts[k]) continue;
+          here.add(e.ids[k]);
+          into(e.ids[k], counts[k]);
+        }
+      }
+    }
+    main.tally(key, (id) => want(id) && !here.has(id) && !this.supersedes(id), into);
   }
 
   /**

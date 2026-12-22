@@ -2,8 +2,8 @@ import { DataFile } from '../format/file.js';
 import { PackedKeys } from './packedkeys.js';
 import { HEADER } from '../format/records.js';
 import { PAGE, readSections, type Section } from './sections.js';
-import { loadBlob, loadTable, saveBlob, saveTable } from './tablecache.js';
-import { entries, layout, positions, readList, skipList, type Entry, type PageLayout } from './pages.js';
+import { loadTable, openBlob, saveBlob, saveTable, type BlobFile } from './tablecache.js';
+import { entries, layout, positionCounts, positions, readList, skipList, type Entry, type PageLayout } from './pages.js';
 
 /** Bytes that cover the fixed records preceding the data record of a posting page. */
 const PAGE_HEAD = 96;
@@ -137,7 +137,8 @@ export class PostingIndex {
   lookup(key: Buffer, withPositions = false, want?: (id: number) => boolean): Posting {
     const t = this.pages();
     const first = this.lowerBound(t, key);
-    const found = new Map<number, number[] | null>();
+    const found = new Map<number, number[]>();
+    const plain: number[] = [];
     let pagesRead = 0;
     // The key lives either on the pages that start with it, or as a later entry
     // on a page (or chain of pages) that starts with the next greater key.
@@ -153,7 +154,7 @@ export class PostingIndex {
         for (let k = 0; k < e.ids.length; k++) {
           const id = e.ids[k];
           if (want && !want(id)) continue;
-          if (!pos) found.set(id, null);
+          if (!pos) plain.push(id);
           else {
             const prev = found.get(id);
             found.set(id, prev ? mergeSorted(prev, pos[k]) : pos[k]);
@@ -161,8 +162,25 @@ export class PostingIndex {
         }
       }
     }
-    const ids = [...found.keys()].sort((a, b) => a - b);
+    const ids = withPositions ? [...found.keys()].sort((a, b) => a - b) : sortedUnique(plain);
     return withPositions ? { ids, positions: ids.map((id) => found.get(id)!), pagesRead } : { ids, pagesRead };
+  }
+
+  /** Calls `into` with the number of positions of `key` in each wanted document (in parts when it is split over entries). */
+  tally(key: Buffer, want: (id: number) => boolean, into: (id: number, count: number) => void): void {
+    const t = this.pages();
+    const first = this.lowerBound(t, key);
+    for (let n = first; n < t.firstKeys.length; n++) {
+      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
+      const { page, lay } = this.readPage(t, n);
+      for (const e of entries(page, lay)) {
+        const c = Buffer.compare(e.key, key);
+        if (c < 0) break;
+        if (c > 0 || e.ids.length === 0) continue;
+        const counts = positionCounts(page, lay, e, want);
+        for (let k = 0; k < e.ids.length; k++) if (counts[k]) into(e.ids[k], counts[k]);
+      }
+    }
   }
 
   /**
@@ -193,7 +211,7 @@ export class PostingIndex {
   /**
    * Where the position list of every document lies for one key: ascending ids (a document split over several
    * entries appears several times, in file order), file offsets and byte lengths. Built once by walking the
-   * key's pages, then kept in memory and in the cache folder until the index file changes. It lets a key
+   * key's pages, then kept in the cache folder until the index file changes and read from there. It lets a key
    * held by most documents (the paragraph starts "/n") be read for a few documents only.
    */
   directory(key: Buffer): ListDirectory {
@@ -206,17 +224,17 @@ export class PostingIndex {
     let d = this.dirs.get(name);
     if (d) return d;
     const tag = `${this.field}.${name}`;
-    const stored = loadBlob(this.file.path, tag, t.stamp);
-    d = stored ? decodeDirectory(stored) : undefined;
+    d = StoredDirectory.open(this.file.path, tag, t.stamp);
     if (!d) {
-      d = this.buildDirectory(t, key);
-      saveBlob(this.file.path, tag, t.stamp, encodeDirectory(d));
+      const built = this.buildDirectory(t, key);
+      saveBlob(this.file.path, tag, t.stamp, encodeDirectory(built));
+      d = StoredDirectory.open(this.file.path, tag, t.stamp) ?? new MemoryDirectory(built);
     }
     this.dirs.set(name, d);
     return d;
   }
 
-  private buildDirectory(t: PageTable, key: Buffer): ListDirectory {
+  private buildDirectory(t: PageTable, key: Buffer): DirectoryTable {
     const ids: number[] = [];
     const offs: number[] = [];
     const lens: number[] = [];
@@ -254,21 +272,16 @@ export class PostingIndex {
     const d = this.directory(key);
     const out = new Map<number, number[]>();
     for (const id of ids) {
-      let lo = 0;
-      let hi = d.ids.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (d.ids[mid] < id) lo = mid + 1;
-        else hi = mid;
-      }
       let list: number[] | undefined;
-      for (let k = lo; k < d.ids.length && d.ids[k] === id; k++) {
+      for (const { offset, length } of d.rows(id)) {
         const part: number[] = [];
-        readList(this.file.read(d.offsets[k], d.lengths[k]), 0, part);
+        readList(this.file.read(offset, length), 0, part);
         list = list ? mergeSorted(list, part) : part;
       }
       if (list) out.set(id, list);
     }
+    // Left open, the cache file could not be replaced by another copy of the server after an update.
+    d.close?.();
     return out;
   }
 
@@ -279,13 +292,117 @@ export class PostingIndex {
   }
 }
 
+/** Where the position lists of one key lie, by document. */
 export interface ListDirectory {
+  readonly length: number;
+  rows(id: number): { offset: number; length: number }[];
+  close?(): void;
+}
+
+interface DirectoryTable {
+  /** Ascending. */
   ids: Uint32Array;
   offsets: Float64Array;
   lengths: Uint32Array;
 }
 
-function encodeDirectory(d: ListDirectory): Buffer {
+/** Index of the first element >= id. */
+function firstAtLeast(ids: Uint32Array, id: number): number {
+  let lo = 0;
+  let hi = ids.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ids[mid] < id) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The directory held in memory: only when the cache folder cannot be written. */
+class MemoryDirectory implements ListDirectory {
+  constructor(private readonly t: DirectoryTable) {}
+
+  get length(): number {
+    return this.t.ids.length;
+  }
+
+  rows(id: number): { offset: number; length: number }[] {
+    const out: { offset: number; length: number }[] = [];
+    for (let k = firstAtLeast(this.t.ids, id); this.t.ids[k] === id; k++) out.push({ offset: this.t.offsets[k], length: this.t.lengths[k] });
+    return out;
+  }
+}
+
+/** Rows between two ids of a StoredDirectory kept in memory. */
+const DIRECTORY_STEP = 1024;
+
+/**
+ * The directory read from its cache file (see encodeDirectory): 16 bytes per document, 350 MB over a full Russian
+ * installation, of which memory holds every 1024th id. A lookup reads one 4 KB run of ids and the rows found.
+ */
+class StoredDirectory implements ListDirectory {
+  /** The run of ids read last: documents are asked for mostly in ascending order. */
+  private run: { from: number; ids: Uint32Array } | undefined;
+
+  private constructor(
+    private readonly blob: BlobFile,
+    readonly length: number,
+    private readonly sparse: Uint32Array,
+  ) {}
+
+  static open(indexPath: string, tag: string, stamp: string): StoredDirectory | undefined {
+    const blob = openBlob(indexPath, tag, stamp);
+    if (!blob) return undefined;
+    try {
+      const n = blob.length >= 4 ? blob.read(0, 4).readUInt32LE(0) : -1;
+      if (blob.length !== 4 + n * 16) return undefined;
+      const sparse = new Uint32Array(Math.ceil(n / DIRECTORY_STEP));
+      // The ids are read a megabyte at a time: quicker than one read per kept id.
+      const chunk = 256 * DIRECTORY_STEP;
+      for (let from = 0; from < n; from += chunk) {
+        const ids = blob.read(4 + from * 4, Math.min(chunk, n - from) * 4);
+        for (let k = 0; k * 4 < ids.length; k += DIRECTORY_STEP) sparse[(from + k) / DIRECTORY_STEP] = ids.readUInt32LE(k * 4);
+      }
+      return new StoredDirectory(blob, n, sparse);
+    } catch {
+      return undefined;
+    } finally {
+      blob.close();
+    }
+  }
+
+  rows(id: number): { offset: number; length: number }[] {
+    const out: { offset: number; length: number }[] = [];
+    // A document may have several rows, the first of them before the sparse id equal to it.
+    let block = Math.max(0, firstAtLeast(this.sparse, id) - 1);
+    for (; block < this.sparse.length && this.sparse[block] <= id; block++) {
+      const from = block * DIRECTORY_STEP;
+      const ids = this.idsFrom(from);
+      for (let k = firstAtLeast(ids, id); ids[k] === id; k++) {
+        const row = from + k;
+        out.push({
+          offset: this.blob.read(4 + this.length * 4 + row * 8, 8).readDoubleLE(0),
+          length: this.blob.read(4 + this.length * 12 + row * 4, 4).readUInt32LE(0),
+        });
+      }
+    }
+    return out;
+  }
+
+  close(): void {
+    this.blob.close();
+  }
+
+  private idsFrom(from: number): Uint32Array {
+    if (this.run?.from !== from) {
+      const count = Math.min(DIRECTORY_STEP, this.length - from);
+      this.run = { from, ids: new Uint32Array(Uint8Array.from(this.blob.read(4 + from * 4, count * 4)).buffer) };
+    }
+    return this.run.ids;
+  }
+}
+
+function encodeDirectory(d: DirectoryTable): Buffer {
   const n = d.ids.length;
   const buf = Buffer.alloc(4 + n * 16);
   buf.writeUInt32LE(n, 0);
@@ -295,17 +412,12 @@ function encodeDirectory(d: ListDirectory): Buffer {
   return buf;
 }
 
-function decodeDirectory(buf: Buffer): ListDirectory | undefined {
-  if (buf.length < 4) return undefined;
-  const n = buf.readUInt32LE(0);
-  if (buf.length !== 4 + n * 16) return undefined;
-  // Copy into fresh, aligned arrays: the file buffer's offset need not be a multiple of 8.
-  const take = (at: number, bytes: number): ArrayBuffer => buf.buffer.slice(buf.byteOffset + at, buf.byteOffset + at + bytes) as ArrayBuffer;
-  return {
-    ids: new Uint32Array(take(4, n * 4)),
-    offsets: new Float64Array(take(4 + n * 4, n * 8)),
-    lengths: new Uint32Array(take(4 + n * 12, n * 4)),
-  };
+/** Ascending distinct ids. */
+export function sortedUnique(list: number[]): number[] {
+  const a = Uint32Array.from(list).sort();
+  const out: number[] = [];
+  for (let i = 0; i < a.length; i++) if (i === 0 || a[i] !== a[i - 1]) out.push(a[i]);
+  return out;
 }
 
 /** From the first bytes of a page: where its entry area starts, relative to the page. */

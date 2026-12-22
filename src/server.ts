@@ -16,6 +16,7 @@ import { hasConditions, listValues, requisiteFilter } from './search/requisites.
 import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, searchBank, warmBank, suspiciousAlternatives, validateQuery, type BankResult, type Hit, type Mode } from './search/search.js';
 import { snippets } from './search/snippet.js';
 import { banksToSkip } from './search/prune.js';
+import { IdSet } from './search/idset.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { editions } from './index/editions.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
@@ -203,6 +204,18 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, wi
   top.sort((x, y) => b(y) - b(x) || y.score - x.score || y.date - x.date);
   // Element by element: spreading a list of 100 000 hits into splice overflows the stack.
   for (let i = 0; i < top.length; i++) hits[i] = top[i];
+}
+
+/**
+ * The hits of one bank that can be among the first `n` of all banks, in their original order (equal hits keep it).
+ * Sorted by date, the rerank of titles can still change TITLE_RERANK scores, so that many more are kept.
+ */
+function bestHits(hits: Hit[], n: number, byDate: boolean): Hit[] {
+  if (hits.length <= n) return hits;
+  const byScore = [...hits].sort((x, y) => y.score - x.score || y.date - x.date);
+  const keep = new Set(byScore.slice(0, n));
+  if (byDate) for (const h of byScore.sort((x, y) => y.date - x.date || y.score - x.score).slice(0, n + TITLE_RERANK)) keep.add(h);
+  return hits.filter((h) => keep.has(h));
 }
 
 /** Updates come about monthly; a database older than this missed at least two of them. */
@@ -415,7 +428,10 @@ part(
     // One list of word groups per alternative query; a title-only search has the title as its one "alternative".
     const shown = alternatives.length ? alternatives : [titleGroups];
     const formTotals: Map<string, number>[][] = shown.map((gs) => gs.map(() => new Map()));
+    // Only the hits that can be shown are kept, not the millions a common word finds; total counts them all.
     const hits: Hit[] = [];
+    let total = 0;
+    const shownHits = Math.max(a.offset + a.limit, titleGroups.length ? TITLE_RERANK : 0);
     let allWordsTotal = 0;
     let titleTotal = 0;
     const closestAll: Hit[] = [];
@@ -426,12 +442,20 @@ part(
       let title: BankResult | undefined;
       if (titleGroups.length) {
         title = searchBank(bank, { groups: titleGroups, mode: a.title_mode === 'phrase' ? 'phrase' : 'document', distance: 0, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, scope: 'title', phrases: titlePhrases, filter });
-        filter = new Set(title.hits.map((h) => h.id));
+        const found = new IdSet();
+        for (const h of title.hits) found.add(h.id);
+        filter = found;
         for (const g of title.groups) for (const fm of g) if (fm.documents) titleForms.add(fm.form);
         titleTotal += title.total;
       }
       if (!alternatives.length) {
         const r = title ?? searchBank(bank, { groups: [], mode: a.mode, distance: a.distance, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, filter });
+        return { total: r.total, hits: r.hits, groups: [r.groups] };
+      }
+      if (alternatives.length === 1) {
+        const r = searchBank(bank, { groups: alternatives[0], mode: a.mode, distance: a.distance, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, phrases: altPhrases[0], filter });
+        for (const h of r.closest ?? []) closestAll.push({ ...h, alt: 0 });
+        allWordsTotal += r.withAllWords;
         return { total: r.total, hits: r.hits, groups: [r.groups] };
       }
       // A document found by several alternatives counts once, with its best score.
@@ -468,7 +492,8 @@ part(
             for (const f of forms) formTotals[alt][g].set(f.form, (formTotals[alt][g].get(f.form) ?? 0) + f.documents);
           });
         });
-        for (const h of r.hits) hits.push(h);
+        total += r.total;
+        for (const h of bestHits(r.hits, shownHits, a.sort === 'date')) hits.push(h);
       } catch (e) {
         const base = lib.findBank(bank.name)?.base;
         skipped[bank.name] = base && lib.updating(base) ? 'being updated right now, try again in a minute or two' : (e as Error).message;
@@ -569,7 +594,7 @@ part(
     const titleMatches = !hits.length && titleGroups.length && groups.length ? titleInTargets : undefined;
     return {
       server_version: SERVER_VERSION,
-      total: hits.length,
+      total,
       showing: `${a.offset + 1}..${a.offset + results.length}`,
       per_bank: perBank,
       alternatives: alternatives.length > 1 ? alternatives.map((gs) => gs.map((g) => g.join('|')).join(' ')) : undefined,
