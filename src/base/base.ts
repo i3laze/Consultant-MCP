@@ -18,6 +18,11 @@ export class Base {
     this.baseDir = Base.resolveBaseDir(root)!;
   }
 
+  /** False once the folder was deleted, renamed or its drive disconnected while the server runs. */
+  present(): boolean {
+    return fs.existsSync(path.join(this.baseDir, 'BASELIST.CFG'));
+  }
+
   /** Accepts either the installation root or the BASE folder itself. */
   static resolveBaseDir(root: string): string | undefined {
     for (const dir of [path.join(root, 'BASE'), root]) {
@@ -79,17 +84,26 @@ export class Base {
 
 /** All installations the server knows about; a bank name is resolved across them. */
 export class Library {
-  readonly bases: Base[] = [];
-  /** Folders that were configured but hold no database (moved, renamed, a drive not connected). */
-  readonly missing: string[] = [];
+  private readonly opened: Base[] = [];
+  private readonly notFound: string[] = [];
+
+  /** The databases that are there now: a folder deleted meanwhile must not break calls about the others. */
+  get bases(): Base[] {
+    return this.opened.filter((b) => b.present());
+  }
+
+  /** Folders that were configured but hold no database (deleted, moved, renamed, a drive not connected). */
+  get missing(): string[] {
+    return [...this.notFound, ...this.opened.filter((b) => !b.present()).map((b) => b.root)];
+  }
 
   add(root: string): Base {
     const dir = Base.resolveBaseDir(root);
     if (!dir) throw new Error(`No BASELIST.CFG under ${root} (expected <root>\\BASE\\BASELIST.CFG)`);
-    const known = this.bases.find((b) => b.baseDir.toLowerCase() === dir.toLowerCase());
+    const known = this.opened.find((b) => b.baseDir.toLowerCase() === dir.toLowerCase());
     if (known) return known;
     const base = new Base(root);
-    this.bases.push(base);
+    this.opened.push(base);
     return base;
   }
 
@@ -105,7 +119,7 @@ export class Library {
       try {
         lib.add(root);
       } catch {
-        lib.missing.push(root);
+        lib.notFound.push(root);
         process.stderr.write(`consultant-mcp: no database at ${root}\n`);
       }
     }
@@ -117,8 +131,8 @@ export class Library {
     const bases = readSettings().bases ?? [];
     if (!bases.some((b) => path.resolve(b).toLowerCase() === path.resolve(root).toLowerCase())) bases.push(root);
     writeSettings({ bases });
-    const i = this.missing.findIndex((m) => path.resolve(m).toLowerCase() === path.resolve(root).toLowerCase());
-    if (i >= 0) this.missing.splice(i, 1);
+    const i = this.notFound.findIndex((m) => path.resolve(m).toLowerCase() === path.resolve(root).toLowerCase());
+    if (i >= 0) this.notFound.splice(i, 1);
   }
 
   /**

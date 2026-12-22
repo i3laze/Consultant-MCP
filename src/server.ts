@@ -104,13 +104,16 @@ function noBase(): string {
 }
 
 function resolveBank(name: string): Bank {
-  if (!lib.bases.length) throw new Error(noBase());
+  if (!lib.bases.length) throw new CallError(noBase());
   const hit = lib.findBank(name);
-  if (!hit) throw new Error(`Unknown bank "${name}". Call databases for the available names.`);
+  if (!hit) throw new CallError(`Unknown bank "${name}". Call databases for the available names.`);
   const problem = hit.bank.problem();
   if (problem) throw new Error(`Bank ${hit.bank.name} cannot be read: ${problem}`);
   return hit.bank;
 }
+
+/** What is wrong with the call itself (no such database, bank or condition): true during an update as well. */
+class CallError extends Error {}
 
 /** Tool bodies throw plain errors; the model gets them as an error result instead of a protocol failure. */
 function guarded<A>(fn: (args: A) => unknown | Promise<unknown>): (args: A) => Promise<Content> {
@@ -119,8 +122,9 @@ function guarded<A>(fn: (args: A) => unknown | Promise<unknown>): (args: A) => P
       return reply(await fn(args));
     } catch (e) {
       // A file read half-way through being rewritten fails in odd ways: say what is going on instead.
-      if (lib.bases.some((b) => lib.updating(b))) return fail(UPDATING);
-      return fail((e as Error).message);
+      const message = (e as Error).message;
+      if (!(e instanceof CallError) && lib.bases.some((b) => lib.updating(b))) return fail(`${UPDATING} (${message})`);
+      return fail(message);
     }
   };
 }
@@ -393,7 +397,7 @@ part(
     },
   },
   guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
-    if (!lib.bases.length) throw new Error(noBase());
+    if (!lib.bases.length) throw new CallError(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const altTexts = a.query?.trim() ? expandAlternatives(a.query).filter((q) => parseQuery(q).length) : [];
     const alternatives = altTexts.map(parseQuery);
@@ -412,7 +416,7 @@ part(
     const party = a.party?.trim() ? parseParty(a.party) : undefined;
     const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to };
     if (!groups.length && !titleGroups.length && !hasConditions(conditions)) {
-      throw new Error('Give at least one of: query, title, number, party, kind, authority, date_from, date_to');
+      throw new CallError('Give at least one of: query, title, number, party, kind, authority, date_from, date_to');
     }
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
@@ -623,20 +627,20 @@ part(
 );
 
 function pickBase(hint?: string): Base {
-  if (!lib.bases.length) throw new Error(noBase());
+  if (!lib.bases.length) throw new CallError(noBase());
   if (!hint) return lib.bases.find((b) => countryOf(b) === 'Россия') ?? lib.bases[0];
   const word = hint.trim();
   for (const [country, re] of Object.entries(COUNTRY_WORDS)) {
     if (!re.test(word)) continue;
     const found = lib.bases.find((b) => countryOf(b) === country);
     if (found) return found;
-    throw new Error(`no ${country} database is installed; available: ${lib.bases.map((b) => `${b.root} (${countryOf(b)})`).join(', ')}`);
+    throw new CallError(`no ${country} database is installed; available: ${lib.bases.map((b) => `${b.root} (${countryOf(b)})`).join(', ')}`);
   }
   const low = hint.toLowerCase();
   const exact = lib.bases.filter((b) => b.root.toLowerCase() === low || path.basename(b.root).toLowerCase() === low);
   const matches = exact.length ? exact : lib.bases.filter((b) => b.root.toLowerCase().includes(low));
   if (matches.length !== 1) {
-    throw new Error(`database "${hint}" matches ${matches.length} installations; available: ${lib.bases.map((b) => b.root).join(', ')}`);
+    throw new CallError(`database "${hint}" matches ${matches.length} installations; available: ${lib.bases.map((b) => b.root).join(', ')}`);
   }
   return matches[0];
 }

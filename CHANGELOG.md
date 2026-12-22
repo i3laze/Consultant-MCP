@@ -5,6 +5,13 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.0.0 (2026-12-22)
+
+- A database folder deleted, renamed or disconnected while the server runs no longer breaks calls about the other
+  databases: it is listed in `missing_folders`, and works again when the folder is back.
+- During a database update a wrong call gets its real reason (no such database, unknown bank) instead of the advice
+  to wait until the update ends.
+
 ## 0.13.9 (2026-12-22)
 
 - `search` finds court cases by participant: `party` takes a company or a person (`Норильский никель`), with the role if
