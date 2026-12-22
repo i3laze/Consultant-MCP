@@ -18,9 +18,21 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   and articles touched, with the paragraphs added or removed. Not reliable enough: in the large codes it leaves out new and
   renamed articles and names unchanged ones, begins in 2014 and ends on the day of the database. `editions` with article /
   since compares the texts instead (src/index/changes.ts), 20-80 ms per edition; КоАП has 584, so its whole history takes
-  several calls. NX3 122 is an index of the journal, its keys are not decoded.
-- Names of card codes. Subjects are used by `topic` (src/index/bankcodes.ts), ARB 34 and 68 are not. The plain part of <BANK>.KUB has the format of RUBRICATOR.CFG (count of a
-  dictionary = low 16 bits). Byte 2 of a dictionary: 1 = one-byte codes, 2 = subjects, 3 / 4 = kinds of outgoing / incoming
+  several calls. NX3 122 is an index of the journal: a page holds the lists of labels, then the
+  keys, whose coding was not worked out.
+- Status of a document: NX1 field 16 is finer than 56, which counts 33, 37, 38 and 61 as in force; the card has the fine code
+  in its field 56. 61 = not applied: 13,001 decisions of the competition authority (PAS) that a court declared unlawful,
+  14,760 acts of LAW that lost force in fact. 37 = a court decision changed or repealed in part (6,384 in SOCN). 33 = lost its
+  meaning (59,159 in LAW). `search` reads 56, so it does not mark them. Why a document is not in force stands in card
+  field 43 ("... данное постановление отменено, дело передано ..."; nearly all repealed decisions of the courts, 387 of 452 looked at in ARB), for
+  37 in the notes (3): `card` shows the notes, `search` neither.
+- Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the act of the
+  higher court, 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
+  terms with the acts that define them. 39 judges and 33 first-instance court, both quick to look up in NX1 (20-130 ms).
+  34 and 35 (KOR, QUEST, PBI, PPN): payments and expenses. 32 authors. 75 (few banks): type of proceedings. 8 and 14
+  publication, 65 kind of a form, 185 marks of the publisher. 13, 20, 30, 31, 52: service data of the publisher.
+- Names of card codes. Subjects are used by `topic` (src/index/bankcodes.ts), ARB 34 and 68 are not.
+  The plain part of <BANK>.KUB has the format of RUBRICATOR.CFG (count of a dictionary = low 16 bits). Byte 2 of a dictionary: 1 = one-byte codes, 2 = subjects, 3 / 4 = kinds of outgoing / incoming
   links, 5 = sets, 6 = files. Subjects by NX1 field, every code in use named: 267 and 268 = kind of control and keywords
   of competition authority cases (PAS, RGSS, PFGXLIV, PFSVR), 29 = accounts (KOR, PBI, PPN, PPS, QUEST; other subjects in
   MED, STR, OTN, INT), 62 = operations (KOR), 61 = reference lists of LAW, 49 = contracts (PPS). ARB: 34 = court
