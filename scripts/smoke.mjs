@@ -187,7 +187,8 @@ await call('whats_new', { since_version: '0.1.0' }, (t) => /"version": "\d+\.\d+
 await call('whats_new', { since_version: '99.0.0' }, (t) => t.includes('Nothing changed'));
 await call('feedback', {}, (t) => t.includes('tools_that_already_exist') && t.includes('whats_new') && t.includes('## Problem'));
 await call('feedback', { content: 'no topic' }, isError);
-const saved = await call('feedback', { topic: 'Проверка обратной связи', content: '# Consultant-MCP feedback - smoke\n\n**Verdict:** works.' }, (t) => t.includes('"written": true'));
+const saved = await call('feedback', { topic: 'Проверка обратной связи', content: '# Consultant-MCP feedback - smoke\n\n**Verdict:** works.' }, (t) => t.includes('"written": true')
+  && t.includes('```markdown\n# Consultant-MCP feedback - smoke\n') && !/Generated[^\n]*[A-Z]:\\/.test(t) && /\/issues\/new\?template=feedback\.yml&title=[^)\s]+\)[^\n]*$/.test(t));
 const savedName = /"filename": "([^"]+)"/.exec(saved)?.[1] ?? '';
 await call('feedback', { content: 'One more thing.', append_to: savedName }, (t) => t.includes('"appended": true'));
 await call('feedback', { content: 'x', append_to: '..\\..\\evil.md' }, isError);

@@ -21,17 +21,14 @@ export function serverVersion(): string {
 
 /** Public repository whose issues collect the reports of other installations. */
 export const FEEDBACK_REPO = 'https://github.com/i3laze/Consultant-MCP';
-/** Issue form in .github/ISSUE_TEMPLATE; its textarea id is the query parameter that prefills it. */
+/** Issue form in .github/ISSUE_TEMPLATE. */
 const ISSUE_TEMPLATE = 'feedback.yml';
-const ISSUE_FIELD = 'report';
-/** Longest prefilled issue address sent to the browser; GitHub refuses much longer ones. */
-const MAX_ISSUE_URL = 7500;
 
 export type FeedbackMode = 'local' | 'github';
 
 /**
- * Where a report goes. "github" (the default): the server returns a link that opens a prefilled issue in
- * FEEDBACK_REPO, and the user submits it. "local": the report is saved as a file in feedbackDir().
+ * Where a report goes. In both modes the answer holds the report as a block to copy and a link to a new issue in
+ * FEEDBACK_REPO, which the user submits. "local" also saves it as a file in feedbackDir(); "github" is the default.
  * Chosen by CONSULTANT_MCP_FEEDBACK_MODE, else `feedback` in the installation settings; a configured
  * folder (CONSULTANT_MCP_FEEDBACK or `feedback_dir`) also means local.
  */
@@ -109,18 +106,13 @@ const HOW_COMMON = [
 
 /** Instructions for step 2, by where the report goes. */
 export function feedbackHow(mode: FeedbackMode): string[] {
-  return mode === 'local'
-    ? [
-        ...HOW_COMMON,
-        'Then call feedback again with the same topic and the report in `content`. The answer names the file: that is the receipt.',
-        'To add to a report you already saved in this conversation, pass its file name in `append_to`.',
-      ]
-    : [
-        ...HOW_COMMON,
-        'The report becomes a PUBLIC GitHub issue: no names, addresses, case details or anything else that identifies the user or their matter.',
-        'Then call feedback again with the same topic and the report in `content`. The answer is a link that opens the issue already filled in: ' +
-          'give it to the user; they read it and press "Create" on GitHub (a GitHub account is needed). Nothing is sent until they do.',
-      ];
+  return [
+    ...HOW_COMMON,
+    'The user may publish the report as a PUBLIC GitHub issue: no names, addresses, case details or anything else that identifies the user or their matter.',
+    'Then call feedback again with the same topic and the report in `content`. The answer ends with a ready message for the user: ' +
+      'the report as a markdown block to copy, then a link to a new GitHub issue. Repeat that message whole and unchanged. Nothing is sent until the user does it.',
+    ...(mode === 'local' ? ['The report is also saved as a file, named in the answer. To add to it later in this conversation, pass its file name in `append_to`.'] : []),
+  ];
 }
 
 export interface ProvenanceInput {
@@ -205,17 +197,6 @@ export function writeFeedback(topic: string, content: string, appendTo: string |
   return { written: true, save_as: target, filename: name, bytes: Buffer.byteLength(text, 'utf8'), appended: false };
 }
 
-export interface IssueLink {
-  written: false;
-  /** Markdown link for the user: opens the prefilled issue on GitHub. */
-  link: string;
-  issue_url: string;
-  /** The report did not fit into the address: the link carries its beginning, `report` holds all of it. */
-  truncated: boolean;
-  report?: string;
-  tell_user: string;
-}
-
 export interface LocalIdentity {
   home: string;
   user: string;
@@ -246,11 +227,11 @@ export function scrubLocal(text: string, id: LocalIdentity = { home: os.homedir(
   return out;
 }
 
-/** The report as a prefilled GitHub issue that the user submits; the server sends nothing itself. */
-export function feedbackIssue(topic: string, content: string, appendTo: string | undefined, provenance: string): IssueLink {
-  if (appendTo) {
-    throw new Error('Reports of this installation go to GitHub issues, not files: call feedback without append_to; the new link opens one more issue.');
-  }
+/**
+ * What the user gets: the report as a fenced markdown block to copy, then a link to a new issue with its title filled in.
+ * The report itself is not put into the address: a chat would have to repeat thousands of encoded characters exactly.
+ */
+export function feedbackMessage(topic: string, content: string, provenance: string): string {
   const body = content.replace(/\r\n/g, '\n').trim();
   if (!body) throw new Error('content is empty');
   if (!topic.trim()) throw new Error('Give `topic`: two to five words for what this conversation was doing');
@@ -258,39 +239,19 @@ export function feedbackIssue(topic: string, content: string, appendTo: string |
     throw new Error(`The report is over ${MAX_REPORT_BYTES / 1024} KB. Describe the calls and quote a few words; do not paste document text.`);
   }
   const lines = body.split('\n').filter((l) => !l.startsWith(PROVENANCE_MARK));
-  // The issue title carries the topic: drop a leading "# Consultant-MCP feedback - ..." heading.
-  if (/^#\s/.test(lines[0] ?? '')) lines.shift();
-  const report = scrubLocal(`${provenance}\n\n${lines.join('\n').trim()}\n`);
-  const title = `[feedback] ${topic.trim()}`;
-  const base = `${FEEDBACK_REPO}/issues/new?template=${ISSUE_TEMPLATE}&title=${encodeURIComponent(title)}&${ISSUE_FIELD}=`;
-  const cut = '\n\n…(the rest of the report did not fit into the link: paste it here)';
-  let text = report;
-  let truncated = false;
-  if (base.length + encodeURIComponent(text).length > MAX_ISSUE_URL) {
-    truncated = true;
-    let lo = 0;
-    let hi = report.length;
-    // Never end on half a surrogate pair: encodeURIComponent throws on a lone half.
-    const head = (n: number): string => report.slice(0, n).replace(/[\ud800-\udbff]$/, '');
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (base.length + encodeURIComponent(head(mid) + cut).length <= MAX_ISSUE_URL) lo = mid;
-      else hi = mid - 1;
-    }
-    text = head(lo) + cut;
-  }
-  const url = base + encodeURIComponent(text);
-  return {
-    written: false,
-    link: `[Отправить отчёт на GitHub](${url})`,
-    issue_url: url,
-    truncated,
-    ...(truncated ? { report } : {}),
-    tell_user:
-      'Nothing has been sent. Give the user the link: it opens a new public issue on GitHub with the report filled in; ' +
-      'they check it and press "Create" (a GitHub account is needed).' +
-      (truncated ? ' The report was too long for the link: also give them `report` to paste in place of the last line.' : ''),
-  };
+  if (!/^#\s/.test(lines[0] ?? '')) lines.unshift(`# Consultant-MCP feedback - ${topic.trim()}`, '');
+  lines.splice(1, 0, '', provenance, '');
+  const report = scrubLocal(lines.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  // The fence is longer than any run of backticks inside, so that code blocks of the report do not end it.
+  const fence = '`'.repeat(Math.max(3, ...[...report.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  const title = encodeURIComponent(scrubLocal(`[feedback] ${topic.trim()}`)).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
+  const url = `${FEEDBACK_REPO}/issues/new?template=${ISSUE_TEMPLATE}&title=${title}`;
+  return [
+    'Отчёт о работе Consultant-MCP, его можно скопировать целиком:',
+    `${fence}markdown\n${report}\n${fence}`,
+    `Чтобы передать его разработчику, [создайте обращение на GitHub](${url}), вставьте отчёт в поле «Отчёт» и нажмите «Create». ` +
+      'Нужен аккаунт GitHub. Обращение публичное: проверьте, что в тексте нет личных данных. Пока вы не нажмёте кнопку, ничего не отправлено.',
+  ].join('\n\n');
 }
 
 export interface ChangelogSection {

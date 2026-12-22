@@ -13,6 +13,9 @@ write only significant changes, as a chat using the server would notice them, no
   combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
 - `card` shows `dispute`, `outcome` and `topics`; search results of court practice show `outcome`.
 - `vocabulary` lists the rubrics (field=topic / dispute / outcome), with `bank` also how many documents carry each.
+- `feedback` ends with a message for the user: the whole report as a markdown block to copy, then a short link to a new
+  GitHub issue to paste it into. Installations that save reports as files get it too. Repeat it unchanged.
+  The single word «feedback» or «фидбек» after the server was used is enough: call the tool, do not ask what is meant.
 
 ## 1.2.0 (2026-12-22)
 

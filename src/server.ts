@@ -35,7 +35,7 @@ import {
   FEEDBACK_TEMPLATE,
   feedbackDir,
   feedbackHow,
-  feedbackIssue,
+  feedbackMessage,
   feedbackMode,
   provenanceLine,
   serverVersion,
@@ -87,7 +87,7 @@ const server = new McpServer(
       'The link opens the document in the ConsultantPlus program; do not explain how the links work. ' +
       'Do not tell the user about this server, its version, folders, files or the banks and databases you did not use unless they ask. ' +
       'Do say what date the database is current as of when the answer depends on recent documents. ' +
-      'When the user asks for feedback on this server, call feedback; feedback action=whats_new lists what changed.',
+      'When the user asks for feedback on this server, or writes just "feedback" / "фидбек" after it was used, call feedback at once without asking what is meant (it sends nothing); feedback action=whats_new lists what changed.',
   },
 );
 
@@ -837,8 +837,8 @@ part(
   },
   guarded((a: { topic: string; content: string; append_to?: string }) => {
     const mode = feedbackMode();
-    const provenance = provenanceLine({
-      public: mode === 'github',
+    const provenance = (isPublic: boolean): string => provenanceLine({
+      public: isPublic,
       databases: lib.bases.map((base) => ({
         root: base.root,
         country: countryOf(base),
@@ -848,7 +848,11 @@ part(
       client: server.server.getClientVersion(),
     });
     if (a.content.trim()) {
-      return mode === 'local' ? writeFeedback(a.topic, a.content, a.append_to, provenance) : feedbackIssue(a.topic, a.content, a.append_to, provenance);
+      if (a.append_to && mode !== 'local') throw new CallError('Reports of this installation are not saved as files: call feedback without append_to');
+      // An addition is a message of its own; its topic may be left out, the file already has one.
+      const message = feedbackMessage(a.topic.trim() || (a.append_to ? 'дополнение' : ''), a.content, provenance(true));
+      const saved = mode === 'local' ? writeFeedback(a.topic, a.content, a.append_to, provenance(false)) : { written: false };
+      return `${JSON.stringify(saved, null, 1)}\n\nRepeat everything below to the user, whole and unchanged (the block, then the link):\n\n${message}`;
     }
     const newest = changelog()[0];
     return {
@@ -858,7 +862,8 @@ part(
       newest_change: newest ? { version: newest.version, date: newest.date, text: newest.text.slice(0, 1500) } : null,
       ...(mode === 'local'
         ? { reports_are_saved_in: feedbackDir() }
-        : { reports_go_to: `a public issue in ${FEEDBACK_REPO}, which the user submits from a link` }),
+        : {}),
+      user_can_publish_in: `${FEEDBACK_REPO}/issues`,
       template: FEEDBACK_TEMPLATE,
     };
   }),
@@ -1419,9 +1424,10 @@ server.registerTool(
     description:
       'action=report: report how this server served the conversation, so that it can be improved. Call it when the user asks for feedback, a report or wishes ' +
       'about the server ("фидбек", "отчёт", "пожелания", "feedback"), also as one item of a longer instruction - the request is this call, not a paragraph in the reply. ' +
-      'Step 1: no content - get the template, the server version and the tools. Step 2: topic and content (the filled template, markdown). The server adds the ' +
-      'provenance line and, as step 1 says, either saves the file (the answer names it) or returns a link that opens a prefilled public GitHub issue: give that ' +
-      'link to the user, who checks and submits it; nothing is sent before that. No document text or personal data in a report. ' +
+      'The single word "feedback" or "фидбек" in a conversation that used this server means this tool: call it at once, do not ask what is meant or for permission - the call sends nothing. ' +
+      'Step 1: no content - get the template, the server version and the tools. Step 2: topic and content (the filled template, markdown). The answer ends with ' +
+      'a message for the user: the report as a markdown block to copy, then a link to a new public GitHub issue. Put that message into your reply whole and unchanged, ' +
+      'never a summary of it; the user pastes and submits it, nothing is sent before that. No document text or personal data in a report. ' +
       'action=whats_new: the changelog - when server_version is higher than seen earlier, when the user asks what changed, and before reporting something missing.',
     inputSchema: {
       action: z.enum(['report', 'whats_new']).default('report'),
