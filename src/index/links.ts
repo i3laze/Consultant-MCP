@@ -236,6 +236,21 @@ export function blockField(bank: Bank, ext: string, id: number, field: number): 
   return findField(bank, ext, id, field)?.value;
 }
 
+/**
+ * A stream of field values: deflated, or as is when that is not longer. Its length alone does not tell which
+ * (a deflated stream can happen to be as long as its fields), so inflating is tried first.
+ */
+function unpack(stream: Buffer, length: number): Buffer | undefined {
+  if (stream[0] === 0x78) {
+    try {
+      return zlib.inflateSync(stream, { maxOutputLength: 256 * 1024 * 1024 });
+    } catch (e) {
+      if (stream.length !== length) throw e;
+    }
+  }
+  return stream.length === length ? stream : undefined;
+}
+
 /** `wide`: the block has 2-byte field ids. */
 function findField(bank: Bank, ext: string, id: number, field: number): { value: Buffer; wide: boolean } | undefined {
   const p = part(bank, ext);
@@ -262,8 +277,9 @@ function findField(bank: Bank, ext: string, id: number, field: number): { value:
   for (let k = 0; k < layouts.length; k++) {
     if (!layouts[k].some(([f]) => f === field)) continue;
     const stream = streams[k];
-    if (!stream || stream[0] !== 0x78) return undefined;
-    const data = zlib.inflateSync(stream, { maxOutputLength: 256 * 1024 * 1024 });
+    if (!stream) return undefined;
+    const data = unpack(stream, layouts[k].reduce((n, [, len]) => n + len, 0));
+    if (!data) return undefined;
     let at = 0;
     for (const [f, len, wide] of layouts[k]) {
       if (f === field) return { value: data.subarray(at, at + len), wide };

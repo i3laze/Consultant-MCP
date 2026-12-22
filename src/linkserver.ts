@@ -13,6 +13,8 @@ import { nativeUrl, programOf } from './doclink.js';
 const DEFAULT_PORT = 47815;
 const RETRY_MS = 30_000;
 const PATH = /^\/([A-Z0-9_]{1,32})\/(\d{1,10})(?:\/(\d{1,10}))?$/;
+/** A file attached to a document: /<BANK>/<id>/file/<n>. */
+const FILE_PATH = /^\/([A-Z0-9_]{1,32})\/(\d{1,10})\/file\/(\d{1,4})$/;
 
 /**
  * Port from CONSULTANT_MCP_LINK_PORT, else `link_port` of the installation settings (chosen once by
@@ -95,8 +97,12 @@ function open(address: string): void {
 /**
  * Starts listening (and keeps trying while another process holds the port).
  * `rootOfBank` maps a bank name to its installation folder, or undefined for an unknown bank.
+ * `fileOf` returns a file attached to a document; it is sent as a download, never shown as a page.
  */
-export function startLinkServer(rootOfBank: (bank: string) => string | undefined): void {
+export function startLinkServer(
+  rootOfBank: (bank: string) => string | undefined,
+  fileOf: (bank: string, id: number, number: number) => { name: string; data: Buffer } | undefined,
+): void {
   const port = linkPort();
   if (!port) return;
 
@@ -109,6 +115,25 @@ export function startLinkServer(rootOfBank: (bank: string) => string | undefined
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
     if (host !== '127.0.0.1' && host !== 'localhost') return send(403, 'Отказано', 'Ссылка работает только на этом компьютере.');
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'Отказано', 'Неподдерживаемый запрос.');
+    const asked = FILE_PATH.exec((req.url ?? '').split('?')[0]);
+    if (asked) {
+      let file: { name: string; data: Buffer } | undefined;
+      try {
+        file = fileOf(asked[1], Number(asked[2]), Number(asked[3]));
+      } catch (e) {
+        process.stderr.write(`consultant-mcp: file ${req.url}: ${(e as Error).message}\n`);
+      }
+      if (!file) return send(404, 'Не найдено', 'Файл не найден в базе.');
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': file.data.length,
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      });
+      res.end(req.method === 'HEAD' ? undefined : file.data);
+      return;
+    }
     const m = PATH.exec((req.url ?? '').split('?')[0]);
     if (!m) return send(404, 'Не найдено', 'Неверная ссылка на документ.');
     const root = rootOfBank(m[1]);

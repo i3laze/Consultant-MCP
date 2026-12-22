@@ -1,0 +1,173 @@
+/** Plain text of an attached office file: DOCX, XLSX, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
+import * as zlib from 'node:zlib';
+
+const MAX_ENTRY = 64 * 1024 * 1024;
+const CELL = ' | ';
+
+/** One entry of a zip archive by name, or undefined. */
+function zipEntries(zip: Buffer): Map<string, () => Buffer> {
+  const out = new Map<string, () => Buffer>();
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+  if (end < 0) return out;
+  let at = zip.readUInt32LE(end + 16);
+  for (let n = zip.readUInt16LE(end + 10); n > 0 && at + 46 <= zip.length && zip.readUInt32LE(at) === 0x02014b50; n--) {
+    const method = zip.readUInt16LE(at + 10);
+    const size = zip.readUInt32LE(at + 20);
+    const nameLength = zip.readUInt16LE(at + 28);
+    const local = zip.readUInt32LE(at + 42);
+    const name = zip.toString('utf8', at + 46, at + 46 + nameLength);
+    out.set(name, () => {
+      const from = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const body = zip.subarray(from, from + size);
+      return method === 0 ? body : zlib.inflateRawSync(body, { maxOutputLength: MAX_ENTRY });
+    });
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  return out;
+}
+
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', mdash: '—', ndash: '–' };
+
+function unescape(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, e: string) => {
+    if (e[0] !== '#') return NAMED[e.toLowerCase()] ?? all;
+    const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+  });
+}
+
+const strip = (xml: string): string => unescape(xml.replace(/<[^>]+>/g, ''));
+
+/** WordprocessingML, of a DOCX or of a Word 2003 XML document. */
+function word(xml: string): string {
+  const marked = xml
+    .replace(/<w:(?:tab|ptab)\b[^>]*>/g, '\t')
+    .replace(/<w:(?:br|cr)\b[^>]*>/g, '\n')
+    // Paragraphs of one cell stay on the row's line.
+    .replace(/<w:tc[ >][\s\S]*?<\/w:tc>/g, (cell) => (cell.includes('<w:tbl>') ? cell : cell.replace(/<\/w:p>/g, ' ')))
+    .replace(/<\/w:tc>/g, CELL)
+    .replace(/<\/w:(?:p|tr)>/g, '\n');
+  return strip(marked);
+}
+
+function docx(data: Buffer): string | null {
+  const xml = zipEntries(data).get('word/document.xml')?.().toString('utf8');
+  return xml === undefined ? null : word(xml);
+}
+
+function xlsx(data: Buffer): string | null {
+  const zip = zipEntries(data);
+  if (!zip.has('xl/workbook.xml')) return null;
+  const text = (xml: string): string => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => unescape(m[1])).join('');
+  const shared = [...(zip.get('xl/sharedStrings.xml')?.().toString('utf8') ?? '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => text(m[1]));
+  const sheets = [...zip.keys()]
+    .map((name) => /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(name))
+    .filter((m) => m !== null)
+    .sort((a, b) => Number(a[1]) - Number(b[1]));
+  const out: string[] = [];
+  for (const sheet of sheets) {
+    if (sheets.length > 1) out.push(`# ${sheet[1]}`);
+    for (const row of zip.get(sheet[0])!().toString('utf8').matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      const cells: string[] = [];
+      for (const c of row[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        if (!c[2]) continue;
+        const value = /<v>([\s\S]*?)<\/v>/.exec(c[2])?.[1];
+        const type = /\bt="(\w+)"/.exec(c[1])?.[1];
+        const shown = type === 's' ? shared[Number(value)] : type === 'inlineStr' ? text(c[2]) : value === undefined ? '' : unescape(value);
+        if (shown?.trim()) cells.push(shown.replace(/\s+/g, ' ').trim());
+      }
+      if (cells.length) out.push(cells.join(CELL));
+    }
+  }
+  return out.join('\n');
+}
+
+function html(data: Buffer): string {
+  const head = data.toString('latin1', 0, 2048);
+  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(head)?.[1] ?? 'windows-1251';
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch {
+    decoder = new TextDecoder('windows-1251');
+  }
+  const marked = decoder
+    .decode(data)
+    .replace(/<!--[\s\S]*?-->|<(script|style|head)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/\s+/g, ' ')
+    .replace(/<\/t[dh]>/gi, CELL)
+    .replace(/<br\b[^>]*>|<\/(?:p|div|tr|li|h\d|table)>/gi, '\n');
+  return strip(marked);
+}
+
+/** Groups that hold no text of the document. */
+const RTF_SKIP = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'object', 'themedata', 'datastore', 'latentstyles', 'listtable', 'listoverridetable', 'rsidtbl', 'generator', 'fldinst', 'header', 'footer', 'headerl', 'headerr', 'headerf', 'footerl', 'footerr', 'footerf', 'xmlnstbl']);
+const RTF_TEXT: Record<string, string> = { par: '\n', line: '\n', row: '\n', sect: '\n', page: '\n', cell: CELL, nestcell: CELL, nestrow: '\n', tab: '\t', emdash: '—', endash: '–', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', bullet: '•' };
+
+function rtf(data: Buffer): string {
+  const s = data.toString('latin1');
+  const cp1251 = new TextDecoder('windows-1251');
+  const out: string[] = [];
+  let bytes: number[] = [];
+  const flush = (): void => {
+    if (bytes.length) out.push(cp1251.decode(Uint8Array.from(bytes)));
+    bytes = [];
+  };
+  const stack: { skip: boolean; uc: number }[] = [];
+  let state = { skip: false, uc: 1 };
+  // Characters after \uN that repeat it for old readers.
+  let drop = 0;
+  const token = /\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)/gi;
+  for (let m = token.exec(s); m; m = token.exec(s)) {
+    if (m[5] === '{') {
+      stack.push({ ...state });
+      drop = 0;
+    } else if (m[5] === '}') {
+      state = stack.pop() ?? state;
+      drop = 0;
+    } else if (m[1]) {
+      const word = m[1];
+      if (word === 'bin') token.lastIndex += Math.max(0, Number(m[2] ?? 0));
+      else if (RTF_SKIP.has(word)) state.skip = true;
+      else if (word === 'uc') state.uc = Number(m[2] ?? 1);
+      else if (word === 'u' && !state.skip) {
+        flush();
+        out.push(String.fromCharCode(Number(m[2]) & 0xffff));
+        drop = state.uc;
+      } else if (RTF_TEXT[word] && !state.skip) {
+        flush();
+        out.push(RTF_TEXT[word]);
+      }
+    } else if (state.skip) continue;
+    else if (m[3]) {
+      if (drop) drop--;
+      else bytes.push(parseInt(m[3], 16));
+    } else if (m[4]) {
+      if (m[4] === '*') state.skip = true;
+      else if (m[4] === '~') bytes.push(0x20);
+      else if ('\\{}'.includes(m[4])) bytes.push(m[4].charCodeAt(0));
+    } else if (m[6]) {
+      const text = m[6].slice(drop);
+      drop = Math.max(0, drop - m[6].length);
+      for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
+    }
+  }
+  flush();
+  return out.join('');
+}
+
+/** Text of the file, recognised by its content (names lie), or null for a kind that is not read (PDF, XLS, DOC). */
+export function fileText(data: Buffer): string | null {
+  const head = data.toString('latin1', 0, 512);
+  let text: string | null = null;
+  if (head.startsWith('PK')) text = docx(data) ?? xlsx(data);
+  else if (head.startsWith('{\\rt')) text = rtf(data);
+  else if (head.startsWith('<?xml') && data.includes('<w:body>')) text = word(/<w:body>[\s\S]*<\/w:body>/.exec(data.toString('utf8'))?.[0] ?? '');
+  else if (/<html|<!doctype html|<body|<table/i.test(head)) text = html(data);
+  if (text === null) return null;
+  return text
+    .split('\n')
+    .map((l) => l.replace(/[^\S\n]+/g, ' ').replace(/^[\s|]+|[\s|]+$/g, ''))
+    .filter(Boolean)
+    .join('\n');
+}

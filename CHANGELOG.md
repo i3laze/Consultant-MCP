@@ -5,6 +5,16 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.2.0 (2026-12-22)
+
+- `read` shows the notes of the database's editors, which were missing before: Constitutional Court rulings on a norm,
+  coming changes, errors in the source, "up to date as of" lines of ready solutions. They stand in {braces} before the
+  paragraph they belong to (`note` in what=find): not text of the act, never quote them as the norm.
+- `read what=outline` gives the contents the program itself shows, so orders with numbered sections, annexes, ready
+  solutions and books have an outline too, not only acts with articles. `depth` still lists parts, chapters and articles.
+- Files attached to documents (forms, tables, scans) are available: `card` lists their names in `attachments`,
+  `read what=attachments` gives a link that downloads each one, and with `number` the text of a DOCX, XLSX, RTF or HTML.
+
 ## 1.1.1 (2026-12-22)
 
 - `links` works on the Russian database. Incoming links were missing for most acts there: the Labour Code showed 0

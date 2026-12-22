@@ -8,8 +8,13 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   other alternations such as день / дня are not joined. The native program also joins derived words
   (убыток + убыточный) and may differ by a few percent; homographs of other parts of speech can be joined
   (ПРАВ → ПРАВАЯ). Synonyms of the native program are not reproduced.
-- Federal base: 11 banks work end to end (search, card, text, links); LAW.DT2 is cut short and IVKP has no DT1 on
-  the test computer - recheck after a full update.
+- Files of the database that are known but not used. NX3 / RX3 field 243 (COMMON_INDEX_OGL): word index of the
+  contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
+  banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
+  date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
+- Not decoded: NX3 122 (7-byte keys, with DT3 122: probably similar documents). The rubric tree (KUB) is a zip closed
+  with a password at the end of the file and stays closed; the names of card codes before it are plain.
+- Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file).
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),
   material (date 12, author 64).

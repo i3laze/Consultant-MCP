@@ -25,6 +25,9 @@ import { isPrepared, markPrepared } from './index/tablecache.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
 import { outline, unitRange, type Unit } from './outline.js';
+import { contentsOf, notesOf } from './index/annotations.js';
+import { attachmentsOf, type Attachment } from './index/attachments.js';
+import { fileText } from './format/filetext.js';
 import {
   changelog,
   FEEDBACK_REPO,
@@ -138,6 +141,29 @@ function urlOf(b: Bank, id: number, paragraph?: number): string | undefined {
   const root = lib.findBank(b.name)?.base.root;
   return root ? documentUrl(root, b, id, paragraph, LINK_PORT) : undefined;
 }
+
+/** The editors' notes shown with the text, or none when they cannot be read: the text matters more. */
+function safeNotes(b: Bank, id: number): Map<number, string> {
+  try {
+    return notesOf(b, id);
+  } catch {
+    return new Map();
+  }
+}
+
+function safeAttachments(b: Bank, id: number): Attachment[] {
+  try {
+    return attachmentsOf(b, id);
+  } catch {
+    return [];
+  }
+}
+
+/** Notes standing before paragraph `i` as a line of their own: braces tell them from the text of the act. */
+const noteLine = (notes: Map<number, string>, i: number): string[] => {
+  const note = notes.get(i);
+  return note ? [`{${note}}`] : [];
+};
 
 /** Documents the program itself counts (Сервис → Статистика): every document but the hidden ones. */
 function listedCount(b: Bank): number {
@@ -310,6 +336,8 @@ part(
   guarded(({ bank, id }: { bank: string; id: number }) => {
     const b = resolveBank(bank);
     const view = cardView(b, id);
+    const files = safeAttachments(b, id).map((f) => f.name);
+    if (files.length) Object.assign(view, { attachments: files.length > 20 ? [...files.slice(0, 20), `… ${files.length} in all`] : files });
     const url = urlOf(b, id);
     return url ? { ...view, link: markdownLink(view.title ?? `${b.name} ${id}`, url) } : view;
   }),
@@ -337,7 +365,10 @@ part(
       next_paragraph: page.next,
       url: urlOf(b, id, page.from),
     };
-    return `${JSON.stringify(header)}\n\n${page.paragraphs.join('\n')}`;
+    const notes = safeNotes(b, id);
+    const lines = page.paragraphs.flatMap((p, k) => [...noteLine(notes, page.from + k), p]);
+    if (page.next === null) lines.push(...noteLine(notes, page.totalParagraphs));
+    return `${JSON.stringify(header)}\n\n${lines.join('\n')}`;
   }),
 );
 
@@ -355,12 +386,16 @@ part(
   guarded(({ bank, id, contains, limit, context }: { bank: string; id: number; contains: string[]; limit: number; context: number }) => {
     const b = resolveBank(bank);
     const hits = b.grep(id, contains, limit, context);
+    const notes = safeNotes(b, id);
     return {
       bank: b.name,
       id,
       found: hits.length,
       limit_reached: hits.length >= limit,
-      paragraphs: hits.map((h) => ({ ...h, url: urlOf(b, id, h.index) })),
+      paragraphs: hits.map((h) => {
+        const note = notes.get(h.index);
+        return { ...h, ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
+      }),
     };
   }),
 );
@@ -751,16 +786,25 @@ part(
     inputSchema: {
       bank: bankArg,
       id: idArg,
-      depth: z.enum(UNITS).default('article').describe('Smallest unit to list'),
+      depth: z.enum(UNITS).optional().describe('Smallest unit to list; omitted = the contents as the program shows them'),
       from_paragraph: z.number().int().min(0).default(0).describe('List only headings from this paragraph on'),
       limit: z.number().int().min(1).max(1000).default(400),
     },
   },
-  guarded((a: { bank: string; id: number; depth: Unit; from_paragraph: number; limit: number }) => {
+  guarded((a: { bank: string; id: number; depth?: Unit; from_paragraph: number; limit: number }) => {
     const b = resolveBank(a.bank);
     const paragraphs = b.paragraphs(a.id);
-    const maxLevel = UNITS.indexOf(a.depth);
-    const all = outline(paragraphs).filter((h) => h.level <= maxLevel && h.paragraph >= a.from_paragraph);
+    const maxLevel = UNITS.indexOf(a.depth ?? 'article');
+    let headings: { paragraph: number; level: number; text: string }[] = outline(paragraphs)
+      .filter((h) => h.level <= maxLevel)
+      .map((h) => ({ ...h, level: Math.max(0, h.level - 1) }));
+    if (!a.depth) {
+      // The database's own contents cover acts without articles (annexes, numbered sections) and books. Some old
+      // ones stop at chapters: then the headings found in the text say more.
+      const own = contentsOf(b, a.id).filter((h) => !/^(?:Часть|Пункт|Подпункт|Абзац) \d/.test(h.text));
+      if (own.length >= headings.length) headings = own;
+    }
+    const all = headings.filter((h) => h.paragraph >= a.from_paragraph);
     const shown = all.slice(0, a.limit);
     const header = {
       bank: b.name,
@@ -772,7 +816,7 @@ part(
       url: urlOf(b, a.id),
     };
     if (!all.length) return { ...header, note: 'no structural headings found: read the document with read what=text' };
-    const lines = shown.map((h) => `${h.paragraph} ${'  '.repeat(Math.max(0, h.level - 1))}${h.text.length > 200 ? h.text.slice(0, 197) + '...' : h.text}`);
+    const lines = shown.map((h) => `${h.paragraph} ${'  '.repeat(h.level)}${h.text.length > 200 ? h.text.slice(0, 197) + '...' : h.text}`);
     return `${JSON.stringify(header)}\n\n${lines.join('\n')}`;
   }),
 );
@@ -799,12 +843,17 @@ part(
       );
     }
     const lines: string[] = [];
+    const notes = safeNotes(b, a.id);
     let used = 0;
     let i = range.from;
     for (; i < range.to; i++) {
       const p = paragraphs[i];
-      if (!p.trim()) continue;
       if (lines.length && used + p.length > a.max_chars) break;
+      for (const note of noteLine(notes, i)) {
+        lines.push(note);
+        used += note.length;
+      }
+      if (!p.trim()) continue;
       lines.push(`[${i}] ${p}`);
       used += p.length + 8;
     }
@@ -861,9 +910,16 @@ part(
         let to = it.paragraph + 1;
         for (let n = 0; to < paragraphs.length && n < it.after; to++) if (paragraphs[to].trim()) n++;
         const lines: string[] = [];
+        const notes = safeNotes(b, it.id);
         let used = 0;
         for (let i = from; i < to; i++) {
           const p = paragraphs[i];
+          if (used < per) {
+            for (const note of noteLine(notes, i)) {
+              lines.push(note);
+              used += note.length;
+            }
+          }
           if (!p.trim()) continue;
           const room = per - used;
           if (room <= 0) break;
@@ -878,6 +934,44 @@ part(
         return { bank: it.bank, id: it.id, paragraph: it.paragraph, error: (e as Error).message };
       }
     });
+  }),
+);
+
+part(
+  'read_attachments',
+  {
+    inputSchema: {
+      bank: bankArg,
+      id: idArg,
+      number: z.string().regex(/^\d{1,4}$/, 'the number of the file in the list').optional(),
+      from_paragraph: z.number().int().min(0).default(0),
+      max_chars: z.number().int().min(500).max(100000).default(30000),
+    },
+  },
+  guarded((a: { bank: string; id: number; number?: string; from_paragraph: number; max_chars: number }) => {
+    const b = resolveBank(a.bank);
+    const files = attachmentsOf(b, a.id);
+    const linkOf = (f: Attachment): object => (LINK_PORT ? { link: markdownLink(f.name, `http://127.0.0.1:${LINK_PORT}/${b.name}/${a.id}/file/${f.number}`) } : {});
+    const head = { bank: b.name, id: a.id, title: b.card(a.id).title };
+    if (a.number === undefined) {
+      return { ...head, total: files.length, files: files.slice(0, 200).map((f) => ({ number: f.number, name: f.name, bytes: f.data().length, ...linkOf(f) })) };
+    }
+    const file = files[Number(a.number) - 1];
+    if (!file) throw new Error(`${b.name} ${a.id} has ${files.length} attached files`);
+    const text = fileText(file.data());
+    const header = { ...head, file: file.name, ...linkOf(file) };
+    if (text === null) return { ...header, note: 'the text of this kind of file is not read here: give the user the link' };
+    const all = text.split('\n');
+    const lines: string[] = [];
+    let used = 0;
+    let i = a.from_paragraph;
+    for (; i < all.length; i++) {
+      if (lines.length && used + all[i].length > a.max_chars) break;
+      const line = all[i].slice(0, a.max_chars);
+      lines.push(line);
+      used += line.length + 1;
+    }
+    return `${JSON.stringify({ ...header, lines: all.length, next_paragraph: i < all.length ? i : null })}\n\n${lines.join('\n')}`;
   }),
 );
 
@@ -1084,21 +1178,23 @@ server.registerTool(
       TOPICS +
       'Read a document of the legal database. what: ' +
       'article = one article (Статья) by number, or a chapter, section, § (unit), from its heading to the next unit; numbers as written: "101", "101-1", "IV"; ' +
-      'outline = the act\'s structure, one line "<paragraph> <heading>" per part, section, chapter, article (depth); use it for a long act, then article; ' +
+      'outline = the table of contents, one line "<paragraph> <heading>"; use it for a long act, then article or text; ' +
       'text = paragraphs in pages from from_paragraph (next_paragraph continues); ' +
       'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; ' +
       'a table cell is a paragraph of its own, so two neighbouring paragraphs holding the substrings only together (a table row: item and rate) are a hit too, with `through` = the second index; ' +
       'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits. ' +
+      'attachments = files attached to the document (forms, tables, scans; card lists their names): link downloads the file, number = text of that one (DOCX, XLSX, RTF, HTML). ' +
+      'Text in {braces} (note in find) is a note of the database\'s editors, not of the act: never quote it as the norm, but heed it (Constitutional Court rulings, coming changes, errors). ' +
       'Read the edition you mean (editions names the one for a date). Paragraph indexes work with links(paragraph). ' +
       'Every answer carries url or link that opens the document at that place: cite what you quote with it, unchanged.',
     inputSchema: {
-      what: z.enum(['article', 'outline', 'text', 'find', 'fragments']).default('text'),
+      what: z.enum(['article', 'outline', 'text', 'find', 'fragments', 'attachments']).default('text'),
       bank: z.string().optional().describe('Bank, e.g. BELAW (all but fragments)'),
       id: z.number().int().positive().optional().describe('Document id inside the bank (all but fragments)'),
-      number: z.string().min(1).max(20).optional().describe('article: number of the article (or chapter, section...)'),
+      number: z.string().min(1).max(20).optional().describe('article: number of the article (or chapter, section...); attachments: number of the file'),
       unit: z.enum(UNITS).optional().describe('article: unit to read, default article'),
       occurrence: z.number().int().min(1).max(20).optional().describe('article: which match when the number occurs several times'),
-      depth: z.enum(UNITS).optional().describe('outline: smallest unit to list, default article'),
+      depth: z.enum(UNITS).optional().describe('outline: smallest unit to list; omitted = the contents of the database'),
       from_paragraph: z.number().int().min(0).optional().describe('text: first paragraph; outline: headings from this paragraph on'),
       contains: z.array(z.string().min(1)).min(1).max(8).optional().describe('find: substrings that must all occur in a paragraph'),
       context: z.number().int().min(0).max(5).optional().describe('find: neighbouring paragraphs on each side'),
@@ -1116,6 +1212,7 @@ server.registerTool(
     if (what === 'fragments' && !a.items) return Promise.resolve(fail('what=fragments needs items'));
     if (what === 'outline') return runPart('get_outline', { ...a, limit: a.limit === undefined ? undefined : Math.min(Number(a.limit), 1000) });
     if (what === 'article') return runPart('read_article', a);
+    if (what === 'attachments') return runPart('read_attachments', a);
     if (what === 'find') return runPart('find_in_document', { ...a, limit: a.limit === undefined ? undefined : Math.min(Number(a.limit), 200) });
     if (what === 'fragments') return runPart('read_fragments', { ...a, max_chars: a.max_chars === undefined ? undefined : Math.max(1000, Number(a.max_chars)) });
     return runPart('read_document', a);
@@ -1301,7 +1398,14 @@ async function prepareTables(): Promise<void> {
   }
 }
 
-startLinkServer((name) => lib.findBank(name)?.base.root);
+startLinkServer(
+  (name) => lib.findBank(name)?.base.root,
+  (name, id, number) => {
+    const bank = lib.findBank(name)?.bank;
+    const file = bank && attachmentsOf(bank, id)[number - 1];
+    return file && { name: file.name, data: file.data() };
+  },
+);
 await server.connect(new StdioServerTransport());
 setTimeout(() => void prepareTables(), 2000).unref();
 setInterval(() => void prepareTables(), PREPARE_EVERY_MS).unref();

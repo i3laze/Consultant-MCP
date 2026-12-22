@@ -148,9 +148,16 @@ await call('read_article', { bank: 'LAW', id: LABOUR_2026, number: '9999' }, isE
 const place = await call('find_in_document', { bank: 'LAW', id: LABOUR_2026, contains: ['Статья 81.'], limit: 1 }, (t) => t.includes('http://127.0.0.1:47816/LAW/' + LABOUR_2026 + '/'));
 await call('read_fragments', { items: [{ bank: 'LAW', id: LABOUR_2026, paragraph: 978, before: 0, after: 1 }, { bank: 'LAW', id: 1, paragraph: 99999 }] }, (t) => t.includes('[979]') && t.includes('"error"'));
 
+// Editors' notes, the database's own contents, attached files.
+await call('read_article', { bank: 'LAW', id: LABOUR_2026, number: '6' }, (t) => /\{КонсультантПлюс: примечание\. .*Постановление КС РФ/.test(t) && !t.includes('см. текст в предыдущей редакции'));
+await call('get_outline', { bank: 'CMB', id: 100 }, (t) => t.includes('Глава 3. Дисциплинарные взыскания') && t.includes('3.1. Дисциплинарные'));
+await call('read', { what: 'attachments', bank: 'GRZN', id: 115 }, (t) => t.includes('ZAP_30613.278.XLSX](http://127.0.0.1:47816/GRZN/115/file/1)'));
+await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '1' }, (t) => t.includes('Единая форма'));
+await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '99' }, isError);
+
 // The link endpoint: HEAD answers without starting the program.
 const label = new RegExp('/LAW/' + LABOUR_2026 + '/(\\d+)').exec(place)?.[1];
-for (const [url, want] of [['/LAW/' + LABOUR_2026 + '/' + label, 200], ['/NOPE/1', 404], ['/LAW/../x', 404]]) {
+for (const [url, want] of [['/LAW/' + LABOUR_2026 + '/' + label, 200], ['/GRZN/115/file/1', 200], ['/GRZN/115/file/99', 404], ['/NOPE/file/1', 404], ['/NOPE/1', 404], ['/LAW/../x', 404]]) {
   const status = (await fetch('http://127.0.0.1:47816' + url, { method: 'HEAD' })).status;
   if (status !== want) failures++;
   console.log(`\n== ${status === want ? 'ok  ' : 'FAIL'} link endpoint HEAD ${url} -> ${status}`);
