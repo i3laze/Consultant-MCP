@@ -92,10 +92,10 @@ const LABOUR_2026 = 527116; // the one in force from 2026-09-01
 await call('list_banks', {}, (t) => t.includes('LAW') && !t.includes('problem') && !t.includes('listed_but_not_installed'));
 
 // Title search: the act itself in force, above the laws amending it and the commentaries.
-const labour = firstId(await call('search', { title: 'трудовой кодекс', kind: 'кодекс', banks: ['LAW'], limit: 1 }, (t) => t.includes('N 197-ФЗ')));
-await call('search', { title: 'о защите прав потребителей', banks: ['LAW'], limit: 1 }, (t) => t.includes('N 2300-1') && /"current_as_of": "\d{4}-\d\d-\d\d"/.test(t));
+const labour = firstId(await call('search', { title: 'трудовой кодекс', limit: 1 }, (t) => t.includes('N 197-ФЗ')));
+await call('search', { title: 'о защите прав потребителей', limit: 1 }, (t) => t.includes('N 2300-1') && /"current_as_of": "\d{4}-\d\d-\d\d"/.test(t));
 await call('search', { title: 'о защите прав потребителей', kind: 'закон', limit: 1 }, (t) => t.includes('N 2300-1'));
-await call('search', { title: 'кодекс административных правонарушениях', query: 'пикетирование', banks: ['LAW'], limit: 1 }, (t) => t.includes('N 195-ФЗ'));
+await call('search', { title: 'кодекс административных правонарушениях', query: 'пикетирование', limit: 1 }, (t) => t.includes('N 195-ФЗ'));
 await call('search', { title: 'кодекс* гражданск* процессуальн*', banks: ['LAW'], limit: 1 }, (t) => t.includes('N 138-ФЗ'));
 await call('search', { number: '197-ФЗ', banks: ['LAW'], limit: 1 }, (t) => total(t) > 0 && t.includes('197-ФЗ'));
 
@@ -114,7 +114,7 @@ await call('search', { query: 'возмещение убытков', mode: 'para
 await call('search', { title: 'о собраниях митингах', query: 'пикетирование (одним участником)|(группой граждан)', mode: 'paragraph', limit: 1 }, (t) => total(t) > 0 && t.includes('"alternatives"'));
 await call('search', { title: 'о собраниях митингах', query: 'пикетирование одним участником|одним лицом', mode: 'paragraph', limit: 1 }, (t) => t.includes('"query_note"'));
 // Quoted words stand together; a phrase that misses says how many documents hold the words.
-await call('search', { title: 'трудовой кодекс', query: '"срочный трудовой договор"', banks: ['LAW'], limit: 5 }, (t) => t.includes('"id": ' + labour));
+await call('search', { title: 'трудовой кодекс', query: '"срочный трудовой договор"', banks: ['LAW'], limit: 1 }, (t) => t.includes('"id": ' + labour));
 await call('search', { title: 'трудовой кодекс', query: 'договор трудовой срочный прогул', mode: 'phrase', banks: ['LAW'], limit: 1 }, (t) => total(t) === 0 && /"documents_with_all_words": [1-9]/.test(t));
 // Nothing after a date: the words without the requisites, with the newest date (feedback 17f4).
 await call('search', { title: 'трудовой кодекс', date_from: '2036-01-01', limit: 1 }, (t) => total(t) === 0 && t.includes('"without_filters"') && /"newest_date": "20\d\d-\d\d-\d\d"/.test(t));

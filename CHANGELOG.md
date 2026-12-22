@@ -9,6 +9,8 @@ write only significant changes, as a chat using the server would notice them, no
 
 - `links` works on the Russian database. Incoming links were missing for most acts there: the Labour Code showed 0
   documents, now 28,009. Bank numbers in the link indexes, partly mixed up before, are determined correctly.
+- A search by title puts the code or law itself first. Drafts, letters and court rulings that name it stood above
+  «Трудовой кодекс» or «О защите прав потребителей» when no kind or bank was given.
 - Outgoing links of court rulings that were shown without any links are read (blocks with 2-byte field numbers).
 
 ## 1.1.0 (2026-12-22)

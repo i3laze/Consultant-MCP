@@ -48,6 +48,14 @@ test('every bank has a number of its own in link keys', { skip: !available }, ()
   }
 });
 
+// PSR has no text links between its own documents: its number is found from the keys of its index.
+test('a bank without text links of its own still has a key number', { skip: !available }, () => {
+  const psr = bank('PSR');
+  assert.notEqual(linkKeyNumber(base!, psr), undefined);
+  const [links] = incomingLinks(base!, psr, 98219, { from: [psr] });
+  assert.ok(links.ids.includes(2556));
+});
+
 test('outgoing: a link of the text names its target paragraph', { skip: !available }, () => {
   const b = bank('PBI');
   const links = outgoingLinks(base!, b, SOURCE, { resolve: true });

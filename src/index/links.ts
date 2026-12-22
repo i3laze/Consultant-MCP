@@ -503,9 +503,9 @@ function firstKey(ix: LinkIndex, section: IndexSection, page: number): Buffer {
 /**
  * Visit every key in [low, high]. Pages ascend by their first (greatest) key
  * and keys inside a page descend, so the range starts on the first page whose
- * first key is >= low and may continue on following pages.
+ * first key is >= low and may continue on following pages. Ends early when `visit` returns true.
  */
-function scanKeys(ix: LinkIndex, section: IndexSection, low: Buffer, high: Buffer, visit: (key: Buffer, ids: number[]) => void): number {
+function scanKeys(ix: LinkIndex, section: IndexSection, low: Buffer, high: Buffer, visit: (key: Buffer, ids: number[]) => boolean | void): number {
   let lo = 0;
   let hi = section.pages.length;
   let pagesRead = 0;
@@ -530,7 +530,7 @@ function scanKeys(ix: LinkIndex, section: IndexSection, low: Buffer, high: Buffe
     for (const e of linkEntries(pageBody(ix, section, page))) {
       if (Buffer.compare(e.key, high) > 0) continue;
       if (Buffer.compare(e.key, low) < 0) break;
-      visit(e.key, e.ids);
+      if (visit(e.key, e.ids)) return pagesRead;
     }
     if (Buffer.compare(touch(page), high) >= 0) break;
   }
@@ -585,6 +585,34 @@ function keyNumbersPresent(ix: LinkIndex, section: IndexSection): number[] {
 }
 
 /**
+ * The bank's number from its own index, for a bank whose documents have no sampled text link to one another
+ * (PSR: only notes on amending documents): the listed documents do link to the listed targets inside the bank.
+ */
+function numberFromKeys(base: Base, bank: Bank, ix: LinkIndex, section: IndexSection): number | undefined {
+  const enough = 20;
+  for (const number of keyNumbersPresent(ix, section)) {
+    const low = Buffer.alloc(KEY_LENGTH, 0);
+    const high = Buffer.alloc(KEY_LENGTH, 0xff);
+    low.writeUInt16BE(number, 0);
+    high.writeUInt16BE(number, 0);
+    const listed: { target: number; kind: number; doc: number }[] = [];
+    scanKeys(ix, section, low, high, (key, ids) => {
+      if (ids.length) listed.push({ target: key.readUInt32BE(2), kind: key.readUInt16BE(10), doc: ids[0] });
+      return listed.length >= enough;
+    });
+    const real = listed.filter(({ target, kind, doc }) => {
+      try {
+        return outgoingLinks(base, bank, doc, { internal: true }).some((l) => l.targetCode === 0 && l.targetId === target && l.kind === kind);
+      } catch {
+        return false;
+      }
+    });
+    if (real.length * 2 > listed.length) return number;
+  }
+  return undefined;
+}
+
+/**
  * The number under which a bank appears in link keys.
  *
  * In the Belarus base (numbers 0xB0xx) and for federal banks numbered 0x80xx
@@ -621,7 +649,7 @@ export function linkKeyNumber(base: Base, bank: Bank): number | undefined {
     const fits = (n: number): boolean => samples.every((s) => listsDocument(found.ix, found.section, n, s.link, s.doc));
     if (!samples.length) {
       // Nothing to confirm with: trust the header only for the numbering styles where it is known to hold.
-      value = header >= 0x8000 ? header : undefined;
+      value = header >= 0x8000 ? header : numberFromKeys(base, bank, found.ix, found.section);
     } else if (fits(header)) value = header;
     else value = keyNumbersPresent(found.ix, found.section).find(fits);
     keyNumbers.set(bank, { stamp: found.ix.stamp, value });

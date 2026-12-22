@@ -14,7 +14,7 @@ import { unpackDate } from './format/dates.js';
 import { indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { hasConditions, listValues } from './search/requisites.js';
-import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
+import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
 import { snippets } from './search/snippet.js';
@@ -170,13 +170,12 @@ const TITLE_RERANK = 3000;
 const NO_HITS = { best: 0, newest: 0 };
 /** Words of an act's name that say nothing about which act it is; left out of the share of matched words. */
 const NAME_NOISE = new Set(['РЕСПУБЛИКИ', 'РЕСПУБЛИКА', 'БЕЛАРУСЬ', 'РОССИЙСКОЙ', 'ФЕДЕРАЦИИ', 'ОБ', 'О', 'В', 'И', 'НА', 'ПО', 'ОТ']);
-/** Kinds of the acts at the top of the hierarchy: the act a title search most likely means. */
-const MAIN_KINDS = /^(Кодекс|Закон|Декрет|Указ|Федеральный закон|Конституция)/i;
 
 /**
  * Rerank the best title hits by their cards, so that «гражданский кодекс» gives the code itself and not the
  * articles, answers and court rulings that mention it:
- * - the share of the act's own name made of the searched words (the name is the quoted part of a requisite title);
+ * - the share of the act's own name made of the searched words (the name is the quoted part of a requisite title,
+ *   without the date and number that may follow it);
  * - an act with a number and a plain kind (not «· Статья ·», «· Вопрос-ответ ·», «· Форма ·…») is raised,
  *   unless the caller already filters by kind;
  * - documents of courts (Пленум ВС, Конституционный Суд…) are lowered: they interpret an act, they are not it.
@@ -191,17 +190,21 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, wi
     let bonus = 0;
     try {
       const card = lib.findBank(h.bank)!.bank.card(h.id);
-      const title = card.title ?? '';
+      const title = (card.title ?? '').replace(/\([^()]*\)/g, ' ');
       const quote = title.indexOf('"');
-      const name = (quote >= 0 ? title.slice(quote) : title).replace(/\([^()]*\)/g, ' ');
+      const end = title.lastIndexOf('"');
+      const name = end > quote ? title.slice(quote, end) : title;
       const tokens = (name.match(/[\p{L}\p{N}]+/gu) ?? [])
         .map((t) => t.toUpperCase().replace(/Ё/g, 'Е'))
         .filter((t) => !NAME_NOISE.has(t) && !/^\d+$/.test(t));
       const matched = tokens.filter((t) => forms.has(t)).length;
       if (tokens.length) bonus += 6 * (matched / tokens.length);
       const kind = card.kind[0]?.trim() ?? '';
-      const isAct = card.number.length > 0 && !!kind && !kind.startsWith('·');
+      // A constitution has no number.
+      const isAct = (card.number.length > 0 || /^Конституция/i.test(kind)) && !!kind && !kind.startsWith('·');
       if (isAct && !kindGiven) bonus += MAIN_KINDS.test(kind) ? 5 : 3;
+      // Of acts with the same name the federal one goes before those of the regions.
+      if (isAct && card.kind.some((k) => /^(Кодекс|Федеральный|Конституция)/i.test(k.trim()))) bonus += 0.5;
       if (card.authority.some((s) => /суд/i.test(s))) bonus -= 4;
       if (h.notInForce) bonus -= 2;
     } catch {

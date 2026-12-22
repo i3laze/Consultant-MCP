@@ -3,7 +3,7 @@ import { IdSet, type IdFilter } from './idset.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
-import { indexOf } from './bankindex.js';
+import { indexOf, type BankIndex } from './bankindex.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
 import { TopHits, type Keep } from './tophits.js';
 
@@ -25,6 +25,9 @@ const MAX_STARTS_KEYS = 99;
 const AMENDING_FORMS = ['ИЗМЕНЕНИЙ', 'ИЗМЕНЕНИЯ', 'ИЗМЕНЕНИИ', 'ДОПОЛНЕНИЙ', 'ДОПОЛНЕНИЯ', 'ДОПОЛНЕНИИ'];
 /** A query with a word starting like this asks for amending acts, and they are not pushed down. */
 const AMENDING_STEMS = ['ИЗМЕН', 'ДОПОЛН', 'ВНЕСЕН'];
+
+/** Kinds of the acts at the top of the hierarchy: the act a title search most likely means. */
+export const MAIN_KINDS = /^(Кодекс|Закон|Декрет|Указ|Федеральный закон|Федеральный конституционный закон|Конституция)(?!\p{L})/iu;
 
 export interface SearchRequest {
   /** AND of groups; each group is an OR of exact word forms. A form ending in `*` matches every word with that beginning. */
@@ -294,9 +297,11 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
       }
     }
     const amending = amendingTitles(words, req);
+    const acts = mainActs(idx, req);
     for (const id of candidates) {
       let score = req.scope === 'title' ? 1 : Math.log2(1 + counts[id]);
       if (amending?.has(id)) score -= 8;
+      else if (acts?.has(id)) score += 0.5;
       found(id, score);
     }
     return result();
@@ -331,6 +336,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   }
 
   const amending = amendingTitles(words, req);
+  const acts = mainActs(idx, req);
 
   for (const id of near ?? candidates) {
     if (postings.some((m) => !m.has(id))) continue;
@@ -348,6 +354,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     if (adjacent) score += 4;
     else if (lists.length > 1 && span < 20) score += 2;
     if (amending?.has(id)) score -= 8;
+    else if (acts?.has(id)) score += 0.5;
     found(id, score);
   }
   // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
@@ -378,6 +385,17 @@ function amendingTitles(words: PostingIndex, req: SearchRequest): IdSet | undefi
   if (req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))))) return undefined;
   const ids = new IdSet();
   for (const form of AMENDING_FORMS) for (const id of words.lookup(encodeKey(form)!).ids) ids.add(id);
+  return ids;
+}
+
+/**
+ * Codes and laws, for a title search. Thousands of titles hold the same words («О защите прав потребителей») and
+ * score alike; the newest come first, so that an act of 1992 would not be among those whose cards are compared.
+ */
+function mainActs(idx: BankIndex, req: SearchRequest): IdSet | undefined {
+  if (req.scope !== 'title') return undefined;
+  const ids = new IdSet();
+  for (const k of idx.values('kind')) if (MAIN_KINDS.test(k.value)) for (const id of k.ids) ids.add(id);
   return ids;
 }
 
