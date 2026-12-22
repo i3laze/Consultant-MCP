@@ -24,6 +24,13 @@ const GROUPS: Group[] = [
   { names: ['формы', 'формы документов', 'бланки'], banks: /^(PAP|FKR\w+)$/ },
 ];
 
+/** Banks of court decisions, the supreme courts included. */
+const COURTS = new RegExp(`^(${COMMERCIAL_CASSATION}|${GENERAL_CASSATION}|RAPS\\d+|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR|SIP|ARB)$`);
+
+export function isCourtBank(name: string): boolean {
+  return COURTS.test(name);
+}
+
 const normal = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 
 /** Which bank codes the group of this name holds; undefined when it names no group. */

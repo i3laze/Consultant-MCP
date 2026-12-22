@@ -27,9 +27,6 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   preferences ("legal questions: Consultant-MCP first") is the reliable fix.
 - CI: `.github/workflows/ci.yml` (build + unit tests; database tests skip without a database).
 
-- What the found decisions rest on - c081. A ruling that changed the practice (Constitutional Court N 34-П, 974 documents
-  link to it) was not found because it lacks one word of the query. The acts of the supreme courts most linked from the
-  documents found would show it; the cost of reading the links of the hits is to be measured first.
 - One article compared between two editions - a4d1: "unchanged" or the changed paragraphs only.
 
 ## Not doing, and why

@@ -11,6 +11,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
 import { unpackDate } from './format/dates.js';
+import { higherCourts } from './index/highercourts.js';
+import { isCourtBank } from './bankgroups.js';
 import { indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { hasConditions, listValues } from './search/requisites.js';
@@ -220,6 +222,8 @@ const TITLE_RERANK = 3000;
 const NO_HITS = { best: 0, newest: 0 };
 /** Longest query whose words are left out one by one when it finds nothing. */
 const MAX_WORDS_TRIED = 8;
+/** Newest court decisions found whose links show the acts of the supreme courts on the subject. */
+const CASES_READ = 100;
 /** Time for those extra searches, ms: an answer must come before the client gives up. */
 const HINT_TIME = 10000;
 /** Words of an act's name that say nothing about which act it is; left out of the share of matched words. */
@@ -544,6 +548,7 @@ part(
     const shownHits = Math.max(a.offset + a.limit * 2, titles.length ? TITLE_RERANK : 0);
     let allWordsInTargets = 0;
     let titleInTargets = 0;
+    const newestCases: Hit[] = [];
     const closestInTargets: Hit[] = [];
     // Forms of the title words found in the title index, for ranking the act itself first.
     const titleForms = new Set<string>();
@@ -559,7 +564,7 @@ part(
       morphology: a.morphology,
       conditions,
       // Sorted by date, the rerank of titles can still change TITLE_RERANK scores, so that many more are kept.
-      keep: { best: shownHits, newest: a.sort === 'date' ? shownHits + TITLE_RERANK : 0 },
+      keep: { best: shownHits, newest: a.sort === 'date' ? shownHits + TITLE_RERANK : 0, recent: a.offset ? 0 : CASES_READ },
     };
     const searchable = (bank: Bank): boolean => indexOf(bank).searchable;
     for (const bank of targets) if (!searchable(bank)) skipped[bank.name] = 'no text index (NX2/NX1) on disk';
@@ -585,6 +590,7 @@ part(
       for (const f of r.titleForms) titleForms.add(f);
       for (const h of r.closest) closestInTargets.push(h);
       for (const h of r.hits) hits.push(h);
+      if (isCourtBank(bank.name)) for (const h of r.recent) newestCases.push(h);
     });
     const searchedBases = new Set(targets.map((b) => lib.findBank(b.name)?.base).filter((b): b is Base => !!b));
     // Nothing in the banks that were named: say how many the other banks of the same database hold.
@@ -725,6 +731,7 @@ part(
     }
     // A title and a text query that found nothing together: how many documents the title alone matched.
     const titleMatches = !hits.length && titles.length && groups.length ? titleInTargets : undefined;
+    const higher = searchedBases.size === 1 ? higherCourtsOf([...searchedBases][0], newestCases.sort((x, y) => y.date - x.date).slice(0, CASES_READ), results) : undefined;
     return {
       server_version: SERVER_VERSION,
       indexing: indexingNote,
@@ -750,6 +757,7 @@ part(
       title_matches: titleMatches,
       without_filters: withoutFilters,
       without_word: withoutWord,
+      higher_courts: higher,
       results,
       closest,
     };
@@ -876,6 +884,28 @@ function wordForms(shown: string[][][], forms: [string, number][][][], most: num
     }),
   );
   return Object.keys(out).length ? out : undefined;
+}
+
+/** For a search of court decisions: what the supreme courts said on the subject, by the links of the newest cases found. */
+function higherCourtsOf(base: Base, cases: Hit[], shown: Record<string, unknown>[]): Record<string, unknown> | undefined {
+  if (!cases.length || !shown.some((r) => isCourtBank(String(r.bank)))) return undefined;
+  const found = higherCourts(base, cases, baseCurrentAsOf(base) ?? today());
+  const inResults = new Set(shown.map((r) => `${r.bank}/${r.id}`));
+  const view = (acts: typeof found.recent): Record<string, unknown>[] =>
+    acts
+      .filter((a) => !inResults.has(`${a.bank.name}/${a.id}`))
+      .map((a) => {
+        const url = urlOf(a.bank, a.id);
+        return { bank: a.bank.name, id: a.id, cited_by: a.cases, ...(url ? { link: markdownLink(a.title, url) } : { title: a.title }) };
+      });
+  const recent = view(found.recent);
+  const main = view(found.main);
+  if (!recent.length && !main.length) return undefined;
+  return {
+    note: `Acts the ${found.cases} newest cases found refer to.${recent.length ? ' recent may have changed the practice: read them before relying on older decisions.' : ''}`,
+    ...(recent.length ? { recent } : {}),
+    ...(main.length ? { main } : {}),
+  };
 }
 
 /**

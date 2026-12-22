@@ -75,6 +75,8 @@ export interface BankResult {
   total: number;
   /** Best first. */
   hits: Hit[];
+  /** The newest ones, when `keep` asks for them. */
+  recent: Hit[];
   /** Packed date of the newest document found, 0 when nothing was. */
   newestDate: number;
   /** With `collectIds`: every document found. */
@@ -327,6 +329,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     bank: bank.name,
     total: top.total,
     hits: top.list(),
+    recent: top.recent(),
     newestDate: top.newestDate,
     ids,
     groups: groupForms,
@@ -336,7 +339,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   });
 
   // Only the number of documents is wanted, and words anywhere in the text need no positions to be counted.
-  if (req.keep && !req.keep.best && !req.keep.newest && req.mode === 'document' && !req.phrases?.length) {
+  if (req.keep && !req.keep.best && !req.keep.newest && !req.keep.recent && req.mode === 'document' && !req.phrases?.length) {
     for (const id of candidates) found(id, 0);
     return result();
   }

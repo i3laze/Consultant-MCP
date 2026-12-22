@@ -124,6 +124,7 @@ await call('search', { query: 'возмещение убытков', mode: 'phra
 await call('search', { title: 'пленума высшего арбитражного суда отдельных вопросах практики договоре аренды', number: '73', limit: 3 }, (t) => t.includes('157919') && t.includes('"also_in"'));
 await call('search', { title: 'требование претензия расторжении договора аренды', banks: ['формы'], limit: 20 }, (t) => t.includes('"files": 1'));
 await call('search', { query: 'расторжен* аренд* марсианск*', banks: ['арбитражная кассация'], date_from: '2026-01-01', kind: 'постановление' }, (t) => total(t) === 0 && /"without_word": \{\s*"марсианск\*": [1-9]/.test(t));
+await call('search', { query: 'ОСАГО восстановительн* ремонт убытки неустойка', banks: ['кассация общей юрисдикции'], date_from: '2026-01-01', limit: 3 }, (t) => /"higher_courts"[\s\S]*"recent"[\s\S]*34-П[\s\S]*"main"[\s\S]*N 31/.test(t));
 await call('search', { morphology: false, query: 'защите прав потребителей', mode: 'phrase', banks: ['LAW'], in_force: true, fragments: 3, limit: 1 }, (t) => total(t) > 100);
 await call('search', { query: 'неттакогослова' }, (t) => total(t) === 0);
 // Alternative titles, a case number, a name with commas (feedback f386, f8a3, e34a).

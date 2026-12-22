@@ -6,6 +6,8 @@ export interface Keep {
   best: number;
   /** As many of the newest as well, for a search sorted by date. */
   newest: number;
+  /** Newest hits wanted on their own, apart from the list (see TopHits.recent). */
+  recent?: number;
 }
 
 /** Best first: score, then date, then id. */
@@ -49,21 +51,29 @@ export class TopHits {
   private readonly all: Hit[] | undefined;
   private readonly best: Leading;
   private readonly newest: Leading;
+  private readonly latest: Leading;
 
   constructor(keep?: Keep) {
     this.all = keep ? undefined : [];
     this.best = new Leading(keep?.best ?? 0, byScore);
     this.newest = new Leading(keep?.newest ?? 0, byDate);
+    this.latest = new Leading(keep?.recent ?? 0, byDate);
   }
 
   add(hit: Hit): void {
     this.total++;
     if (hit.date > this.newestDate) this.newestDate = hit.date;
+    this.latest.add(hit);
     if (this.all) this.all.push(hit);
     else {
       this.best.add(hit);
       this.newest.add(hit);
     }
+  }
+
+  /** The `recent` newest hits, newest first. */
+  recent(): Hit[] {
+    return this.latest.list();
   }
 
   /** The kept hits, best first. */

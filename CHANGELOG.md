@@ -17,6 +17,9 @@ write only significant changes, as a chat using the server would notice them, no
   «суды общей юрисдикции», «высшие суды», «формы» (forms and business papers).
 - The database marks as current the edition of the day of its update. When that one has ended since, `search`, `read` and
   `card` say so: `edition_to` and `in_force_today` with the id and link of the edition to read and cite.
+- A search of court decisions shows `higher_courts`: acts of the supreme courts that the newest cases found refer to. `main`
+  = the ones the practice rests on, `recent` = those of the last year and a half, which may have changed it. Read the
+  recent ones before relying on older decisions.
 - `not_in_force` and `in_force=true` count on today, not on the day of the database update: an act that has taken effect
   since then is no longer marked or left out.
 - A search that finds nothing says what is in the way: `without_only` = documents found without each one of the conditions,

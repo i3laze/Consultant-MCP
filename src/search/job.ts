@@ -27,6 +27,8 @@ export interface BankOutcome {
   total: number;
   /** The kept hits, best first. */
   hits: Hit[];
+  /** The newest ones, when `keep` asks for them. */
+  recent: Hit[];
   /** Forms looked up, per alternative and word group. */
   groups: FormCount[][][];
   /** Documents holding every word but not in the asked order, when nothing was found. */
@@ -41,7 +43,7 @@ export interface BankOutcome {
 
 export function runJob(bank: Bank, job: BankJob): BankOutcome {
   const common = { allEditions: job.allEditions, inForceOnly: job.inForceOnly, morphology: job.morphology };
-  const out: BankOutcome = { total: 0, hits: [], groups: [], closest: [], withAllWords: 0, titleTotal: 0, titleForms: [], newestDate: 0 };
+  const out: BankOutcome = { total: 0, hits: [], recent: [], groups: [], closest: [], withAllWords: 0, titleTotal: 0, titleForms: [], newestDate: 0 };
   let filter: IdFilter | undefined = requisiteFilter(bank, job.conditions);
 
   if (job.titles.length) {
@@ -58,8 +60,8 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
     );
     const formsOf = (groups: FormCount[][][]): string[] => groups.flat(2).filter((f) => f.documents).map((f) => f.form);
     if (!job.alternatives.length) {
-      const { total, hits, groups, newestDate } = searchAny(bank, requests, job.keep);
-      return { ...out, total, hits, groups, newestDate, titleTotal: total, titleForms: formsOf(groups) };
+      const { total, hits, recent, groups, newestDate } = searchAny(bank, requests, job.keep);
+      return { ...out, total, hits, recent, groups, newestDate, titleTotal: total, titleForms: formsOf(groups) };
     }
     const found = requests.map((r) => searchBank(bank, { ...r, keep: { best: 0, newest: 0 }, collectIds: true }));
     let ids = found[0].ids!;
@@ -83,7 +85,7 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
   return { ...out, ...searchAny(bank, (job.alternatives.length ? job.alternatives : [[]]).map((_, alt) => textRequest(alt)), job.keep) };
 }
 
-type Found = Pick<BankOutcome, 'total' | 'hits' | 'groups' | 'closest' | 'withAllWords' | 'newestDate'>;
+type Found = Pick<BankOutcome, 'total' | 'hits' | 'recent' | 'groups' | 'closest' | 'withAllWords' | 'newestDate'>;
 
 /** Documents that any of the requests finds. */
 function searchAny(bank: Bank, requests: SearchRequest[], keep: Keep): Found {
@@ -92,6 +94,7 @@ function searchAny(bank: Bank, requests: SearchRequest[], keep: Keep): Found {
     return {
       total: r.total,
       hits: r.hits,
+      recent: r.recent,
       groups: [r.groups],
       closest: (r.closest ?? []).map((h) => ({ ...h, alt: 0 })),
       withAllWords: r.withAllWords,
@@ -117,5 +120,5 @@ function searchAny(bank: Bank, requests: SearchRequest[], keep: Keep): Found {
   }
   const top = new TopHits(keep);
   for (const h of best.values()) top.add(h);
-  return { ...out, total: top.total, hits: top.list(), newestDate: top.newestDate };
+  return { ...out, total: top.total, hits: top.list(), recent: top.recent(), newestDate: top.newestDate };
 }
