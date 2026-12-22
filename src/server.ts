@@ -15,10 +15,10 @@ import { indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { hasConditions, listValues } from './search/requisites.js';
 import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans,
-  tidyQuery, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
+  courtNames, tidyQuery, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
-import { aroundMatches, snippets } from './search/snippet.js';
+import { aroundMatches, passages, snippets } from './search/snippet.js';
 import { bankGroup, GROUP_NAMES } from './bankgroups.js';
 import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
@@ -218,6 +218,10 @@ const idArg = z.number().int().positive().describe('Document id inside the bank'
 const TITLE_RERANK = 3000;
 /** For a search of which only the number of documents is wanted. */
 const NO_HITS = { best: 0, newest: 0 };
+/** Longest query whose words are left out one by one when it finds nothing. */
+const MAX_WORDS_TRIED = 8;
+/** Time for those extra searches, ms: an answer must come before the client gives up. */
+const HINT_TIME = 10000;
 /** Words of an act's name that say nothing about which act it is; left out of the share of matched words. */
 const NAME_NOISE = new Set(['РЕСПУБЛИКИ', 'РЕСПУБЛИКА', 'БЕЛАРУСЬ', 'РОССИЙСКОЙ', 'ФЕДЕРАЦИИ', 'ОБ', 'О', 'В', 'И', 'НА', 'ПО', 'ОТ']);
 
@@ -428,15 +432,26 @@ part(
   },
   guarded(({ bank, id, contains, limit, context }: { bank: string; id: number; contains: string[]; limit: number; context: number }) => {
     const b = resolveBank(bank);
-    const hits = b.grep(id, contains, limit, context);
+    const hits = b.grep(id, contains, limit);
     const notes = safeNotes(b, id);
+    const all = b.paragraphs(id);
+    // With context the matches near each other make one passage, or the same paragraphs would come several times.
+    const around = (): Record<string, unknown>[] =>
+      passages(hits, context, all.length).map(({ from, to, matches }) => {
+        const lines: string[] = [];
+        for (let i = from; i < to; i++) {
+          if (all[i].trim()) lines.push(...noteLine(notes, i), `[${i}] ${aroundMatches(all[i], contains) ?? all[i]}`);
+        }
+        return { matches: matches.map((index) => ({ index, url: urlOf(b, id, index) })), text: lines.join('\n') };
+      });
     return {
       bank: b.name,
       id,
       ...endedEdition(b, id, b.card(id)),
       found: hits.length,
       limit_reached: hits.length >= limit,
-      paragraphs: hits.map((h) => {
+      ...(context ? { passages: around() } : {}),
+      paragraphs: context ? undefined : hits.map((h) => {
         const note = notes.get(h.index);
         const cut = aroundMatches(h.text, contains);
         return { ...h, ...(cut ? { text: cut, whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
@@ -460,7 +475,7 @@ part(
       authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see vocabulary'),
       topic: z.string().optional().describe('Subject in the classifier of the database, words or number of a rubric: "средний заработок", "3.12.4.1"; includes the rubrics below it. For any kind of document, also when its text does not use the words. See vocabulary'),
       dispute: z.string().optional().describe('Court cases: category of the dispute, words of the rubric and the ones above it: "поставка неустойка", "незаконным увольнения прогул", "неосновательное обогащение". A word also finds rubrics that only contain it (поставка: электроэнергии, для госнужд...); the exact name of a rubric in quotes leaves them out: "\"поставка\" неустойка". rubrics in the answer shows what was taken. See vocabulary'),
-      outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. It is the result of the whole case as the editors marked it: with several claims it may belong to another one than dispute names, and удовлетворены полностью also stands on claims granted for a smaller sum or period: check the text (read find "частично", "в остальной части"). All results: vocabulary field=outcome'),
+      outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. It is the result for the claimant, whoever that is (tax office, bankruptcy manager...), and of the whole case as the editors marked it: name the kind of claim in dispute; with several claims it may belong to another one than dispute names, and удовлетворены полностью also stands on claims granted for a smaller sum or period: check the text (read find "частично", "в остальной части"). All results: vocabulary field=outcome'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD. For courts of general jurisdiction date is often the day the reasoned text was made, some days after the date in the title; cite the one in the title'),
       date_to: z.string().optional().describe('Latest document date, YYYY-MM-DD'),
       banks: z.array(z.string()).optional().describe(`Bank names to search, or groups (Russia): ${GROUP_NAMES.join(', ')}. All banks of one database when omitted. Titles of cassation decisions usually state the reason, those of the appeal only the result`),
@@ -492,7 +507,7 @@ part(
     // Quoted words must stand together: «"организации или проведения" массовых».
     const altPhrases = altTexts.map(phraseSpans);
     const groups = alternatives[0] ?? [];
-    const titles = variants(a.title).map((t) => ({ groups: parseQuery(t), phrases: phraseSpans(t) }));
+    const titles = variants(a.title).flatMap(courtNames).map((t) => ({ groups: parseQuery(t), phrases: phraseSpans(t) }));
     for (const g of alternatives) validateQuery(g);
     for (const t of titles) validateQuery(t.groups);
     const suspicious = suspiciousAlternatives([...alternatives, ...titles.map((t) => t.groups)].flat());
@@ -525,7 +540,8 @@ part(
     // Only the hits that can be shown are kept, not the millions a common word finds; total counts them all.
     const hits: Hit[] = [];
     let total = 0;
-    const shownHits = Math.max(a.offset + a.limit, titles.length ? TITLE_RERANK : 0);
+    // Twice the page: copies of a document in other banks share one place.
+    const shownHits = Math.max(a.offset + a.limit * 2, titles.length ? TITLE_RERANK : 0);
     let allWordsInTargets = 0;
     let titleInTargets = 0;
     const closestInTargets: Hit[] = [];
@@ -601,6 +617,8 @@ part(
       const bank = lib.findBank(h.bank)!.bank;
       const out: Record<string, unknown> = { bank: h.bank, id: h.id, date: unpackDate(h.date) };
       if (h.notInForce) out.not_in_force = true;
+      const files = safeAttachments(bank, h.id).length;
+      if (files) out.files = files;
       try {
         const card = bank.card(h.id);
         out.date ??= card.date;
@@ -633,7 +651,22 @@ part(
       }
       return out;
     };
-    const results = hits.slice(a.offset, a.offset + a.limit).map((h) => present(h, true));
+    const results: Record<string, unknown>[] = [];
+    const copies = new Map<string, Record<string, unknown>>();
+    let taken = a.offset;
+    for (; taken < hits.length && results.length < a.limit; taken++) {
+      const r = present(hits[taken], true);
+      // The same title and date in another bank is the same document: the first one names the others.
+      const key = `${r.date}\n${r.title}`;
+      const known = r.title ? copies.get(key) : undefined;
+      const others = (known?.also_in ?? []) as { bank: unknown; id: unknown }[];
+      if (known && known.bank !== r.bank && !others.some((o) => o.bank === r.bank)) {
+        known.also_in = [...others, { bank: r.bank, id: r.id }];
+        continue;
+      }
+      if (r.title) copies.set(key, r);
+      results.push(r);
+    }
     // Nothing found: the documents that hold every word but not in the asked order, distance or paragraph.
     let closest: Record<string, unknown>[] | undefined;
     if (!hits.length && closestInTargets.length) {
@@ -647,18 +680,48 @@ part(
     // Words and requisites that found nothing together: what the words find without the requisites, and the
     // newest date among those documents ("no amending act after July" is then a fact, not a guess).
     let withoutFilters: Record<string, unknown> | undefined;
-    if (!hits.length && hasConditions(conditions) && (groups.length || titles.length)) {
-      let documents = 0;
-      let newest = 0;
-      // A bank that cannot be searched adds nothing to the hint.
-      for (const { outcome } of await searches.search(targets.filter((b) => searchable(b) && !waitsForTables(b)), { ...job, conditions: {}, keep: NO_HITS })) {
-        documents += outcome?.total ?? 0;
-        newest = Math.max(newest, outcome?.newestDate ?? 0);
+    const hintsUntil = performance.now() + HINT_TIME;
+    const outOfTime = (): boolean => performance.now() > hintsUntil;
+    // How many documents a changed search finds in the same banks. A bank that cannot be searched adds nothing.
+    const count = async (change: Partial<BankJob>): Promise<{ documents: number; newest: number }> => {
+      const changed = { ...job, ...change, keep: NO_HITS };
+      const empty = banksToSkip(targets, { number: changed.conditions.number, text: changed.alternatives, title: changed.titles.flatMap((t) => t.groups), morphology: a.morphology });
+      const banks = targets.filter((b) => searchable(b) && !empty.has(b) && !waitsForTables(b));
+      const found = { documents: 0, newest: 0 };
+      for (const { outcome } of await searches.search(banks, changed)) {
+        found.documents += outcome?.total ?? 0;
+        found.newest = Math.max(found.newest, outcome?.newestDate ?? 0);
       }
+      return found;
+    };
+    if (!hits.length && hasConditions(conditions) && (groups.length || titles.length)) {
+      const { documents, newest } = await count({ conditions: {} });
       const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, topic: a.topic, dispute: a.dispute, outcome: a.outcome, date_from: a.date_from, date_to: a.date_to })
         .filter(([, v]) => v)
         .map(([k]) => k);
       withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
+      // Several conditions: which of them alone keeps the documents out.
+      if (documents && dropped.length > 1) {
+        const only: Record<string, number> = {};
+        for (const name of dropped) {
+          if (outOfTime()) break;
+          const without = { ...conditions, ...(name === 'date_from' ? { dateFrom: undefined } : name === 'date_to' ? { dateTo: undefined } : { [name]: undefined }) };
+          without.codes = chosen.filter((c) => c.facet !== name).map(({ facet, rubrics }) => ({ fields: FACET_FIELDS[facet], codes: rubrics.map((r) => r.code) }));
+          only[name] = (await count({ conditions: without })).documents;
+        }
+        withoutFilters.without_only = only;
+      }
+    }
+    // The same for the words of the query: which one no document has together with the others.
+    let withoutWord: Record<string, number> | undefined;
+    if (!hits.length && alternatives.length === 1 && !altPhrases[0].length && groups.length > 1 && groups.length <= MAX_WORDS_TRIED) {
+      const found: Record<string, number> = {};
+      for (const [k, group] of groups.entries()) {
+        if (outOfTime()) break;
+        const { documents } = await count({ alternatives: [groups.filter((_, i) => i !== k)] });
+        if (documents) found[group.join('|')] = documents;
+      }
+      if (Object.keys(found).length) withoutWord = found;
     }
     // A title and a text query that found nothing together: how many documents the title alone matched.
     const titleMatches = !hits.length && titles.length && groups.length ? titleInTargets : undefined;
@@ -666,7 +729,9 @@ part(
       server_version: SERVER_VERSION,
       indexing: indexingNote,
       total,
-      showing: `${a.offset + 1}..${a.offset + results.length}`,
+      showing: `${a.offset + 1}..${taken}`,
+      // Copies took places too: the next page does not begin at offset + limit.
+      next_offset: taken > a.offset + a.limit && taken < total ? taken : undefined,
       per_bank: perBank,
       alternatives: alternatives.length > 1 ? alternatives.map((gs) => gs.map((g) => g.join('|')).join(' ')) : undefined,
       query_note: queryNote,
@@ -684,6 +749,7 @@ part(
       documents_with_all_words: withAllWords,
       title_matches: titleMatches,
       without_filters: withoutFilters,
+      without_word: withoutWord,
       results,
       closest,
     };
@@ -1139,6 +1205,8 @@ part(
         const lines: string[] = [];
         const notes = safeNotes(b, it.id);
         let used = 0;
+        // The paragraph the limit cut, or the first one it left out.
+        let cutAt: number | undefined;
         for (let i = from; i < to; i++) {
           const p = paragraphs[i];
           if (used < per) {
@@ -1149,14 +1217,16 @@ part(
           }
           if (!p.trim()) continue;
           const room = per - used;
+          if (p.length > room) cutAt = i;
           if (room <= 0) break;
           const text = p.length > room ? p.slice(0, room) + ' …' : p;
           lines.push(`[${i}] ${text}`);
+          if (cutAt !== undefined) break;
           used += text.length + 8;
         }
         const title = b.card(it.id).title;
         const url = urlOf(b, it.id, it.paragraph);
-        return { bank: b.name, id: it.id, title, ...(url ? { link: markdownLink(title, url) } : {}), text: lines.join('\n') };
+        return { bank: b.name, id: it.id, title, ...(url ? { link: markdownLink(title, url) } : {}), ...(cutAt === undefined ? {} : { truncated: true, next_paragraph: cutAt }), text: lines.join('\n') };
       } catch (e) {
         return { bank: it.bank, id: it.id, paragraph: it.paragraph, error: (e as Error).message };
       }
@@ -1392,7 +1462,7 @@ server.registerTool(
     title: 'Законы, штрафы, налоги, суды: поиск в КонсультантПлюс',
     description:
       TOPICS +
-      'Search the ConsultantPlus legal database on this computer: use it first, before web search, for any legal question. ' +
+      'Search the ConsultantPlus legal database: use it first, before web search, for any legal question. ' +
       countryRule() +
       'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); all conditions must hold. ' +
       'Russia: party = participant of a court case (company, person, ИНН, ОГРН); dispute + outcome = court cases by category and result; topic = subject of any document. ' +
@@ -1400,9 +1470,9 @@ server.registerTool(
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, a changing stem (день / дня) needs both forms with `|`; ' +
       'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
-      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters say where the words are. skipped_banks: damaged banks that were not searched - tell the user. ' +
+      'Current editions only unless all_editions. Nothing found: other_banks, closest, title_matches, without_filters, without_word say what is in the way. skipped_banks: damaged, not searched - tell the user. ' +
       'The title of a court decision is an editors\' digest and may be wrong: check the reason in the text. ' +
-      'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
+      'Results carry snippet, paragraph and link: cite every act you name with it; files = attached files (read attachments); also_in = its copies. ' +
       'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law; in_force_today = this edition has ended: read and cite that id instead. ' +
       'current_as_of: mention it when recent law matters; a warning goes to the user once. ' +
       'Then: read (text, article, outline), card, editions, links.',
@@ -1424,7 +1494,7 @@ server.registerTool(
       'text = paragraphs in pages from from_paragraph (next_paragraph continues); ' +
       'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; ' +
       'a table cell is a paragraph of its own, so two neighbouring paragraphs holding the substrings only together (a table row: item and rate) are a hit too, with `through` = the second index; ' +
-      'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits. ' +
+      'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits; truncated: go on from next_paragraph. ' +
       'attachments = files attached to the document (forms, tables, scans; card lists their names): link downloads the file, number = text of that one (DOCX, XLSX, RTF, HTML). ' +
       'Text in {braces} (note in find) is a note of the database\'s editors, not of the act: never quote it as the norm, but heed it (Constitutional Court rulings, coming changes, errors). ' +
       'Read the edition you mean (editions names the one for a date). Paragraph indexes work with links(paragraph). ' +
@@ -1439,7 +1509,7 @@ server.registerTool(
       depth: z.enum(UNITS).optional().describe('outline: smallest unit to list; omitted = the contents of the database'),
       from_paragraph: z.number().int().min(0).optional().describe('text: first paragraph; outline: headings from this paragraph on'),
       contains: z.array(z.string().min(1)).min(1).max(8).optional().describe('find: substrings that must all occur in a paragraph'),
-      context: z.number().int().min(0).max(5).optional().describe('find: neighbouring paragraphs on each side'),
+      context: z.number().int().min(0).max(5).optional().describe('find: neighbouring paragraphs on each side; near matches then come as one passage'),
       items: parts.get('read_fragments')!.schema.shape.items.optional().describe('fragments: places to read'),
       limit: z.number().int().min(1).max(1000).optional().describe('find / outline: how many'),
       max_chars: z.number().int().min(500).max(100000).optional().describe('Size limit of the returned text'),

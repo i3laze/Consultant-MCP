@@ -17,6 +17,15 @@ write only significant changes, as a chat using the server would notice them, no
   «суды общей юрисдикции», «высшие суды», «формы» (forms and business papers).
 - The database marks as current the edition of the day of its update. When that one has ended since, `search`, `read` and
   `card` say so: `edition_to` and `in_force_today` with the id and link of the edition to read and cite.
+- `not_in_force` and `in_force=true` count on today, not on the day of the database update: an act that has taken effect
+  since then is no longer marked or left out.
+- A search that finds nothing says what is in the way: `without_only` = documents found without each one of the conditions,
+  `without_word` = without each one of the words.
+- `search` shows a document that stands in several banks once, with `also_in` for its copies (`next_offset` when they took
+  places on the page), `files` = the number of attached files, and amendments instead of the list of publications in the
+  snippet of an amending act. A supreme court in `title` is found by its full and its short name (ВАС, ВС, КС).
+- `read what=fragments` says when a fragment was cut: `truncated` and `next_paragraph`. `read what=find` with `context`
+  gives `passages`: near matches together, no paragraph twice.
 - `read what=article` finds articles with very long names (ст. 7.30.1 КоАП).
 - `title` takes alternative phrases in parentheses, as `query` does. Numbers and names are searched as they are written:
   305-ЭС23-2969, купля-продажа, «закупок товаров, работ, услуг».

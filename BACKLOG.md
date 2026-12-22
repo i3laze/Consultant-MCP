@@ -27,13 +27,23 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   preferences ("legal questions: Consultant-MCP first") is the reliable fix.
 - CI: `.github/workflows/ci.yml` (build + unit tests; database tests skip without a database).
 
+- What the found decisions rest on - c081. A ruling that changed the practice (Constitutional Court N 34-П, 974 documents
+  link to it) was not found because it lacks one word of the query. The acts of the supreme courts most linked from the
+  documents found would show it; the cost of reading the links of the hits is to be measured first.
+- One article compared between two editions - a4d1: "unchanged" or the changed paragraphs only.
+
 ## Not doing, and why
+
+- A brief list without snippets - e874, c081, 297d. The large answers were asked for with limit=30..40; `card` with `items`
+  compares cases.
+- Another order of forms by the party and the action in the title - 297d. One case, and a more exact title found the form.
+- A condition that leaves out an outcome - c081. Every result shows its outcomes, all of them.
+- The warning about an old database only once - e874, a4d1. The server cannot tell one chat from another.
 
 - Reading a decision from its end - 94c0, e34a. The end is boilerplate: in the decisions compared the reasoning stands in
   the middle, and the last 2,500 characters repeat the limits of cassation and the operative part. «Выводы суда» of the
   card is in nearly every court decision (about 440 characters); what it leaves out is found with `read what=find`.
-- One word found in several documents by one call, the number of attachments in search results - f8a3, f386. The answers
-  were complete without them; `card` with `items` compares, `card` names the files.
+- One word found in several documents by one call - f8a3, f386. The answers were complete without it; `card` with `items` compares, `card` names the files.
 - Links to paragraphs in `read what=text` - f386. They would lengthen every answer; `find` and `article` give them.
 - A mark that a letter rests on a repealed act - f386. No field of the card tells it.
 - Showing only rubrics whose own name holds all the words of `dispute` - 94c0. Tried: «поставка неустойка» then gave only

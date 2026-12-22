@@ -9,6 +9,8 @@ import { readSections } from '../index/sections.js';
 import { StringSection } from '../index/strindex.js';
 import { caseVariants, stringEntries } from '../index/strings.js';
 import { PartyIndex } from './parties.js';
+import { today } from '../index/editions.js';
+import { packDate } from './requisites.js';
 import { loadBlob, saveBlob } from '../index/tablecache.js';
 
 /** NX1 field: visibility marker; every id listed here is hidden from search. */
@@ -21,6 +23,8 @@ const EDITION_CURRENT = 100;
 const F_STATUS = 56;
 /** Status code of an act in force; acts with other codes are not (normative acts only carry this field). */
 const STATUS_IN_FORCE = 2;
+/** Status code of an act that had not taken effect on the day of the database update. */
+const STATUS_NOT_YET = 3;
 /** NX1 field: document date (packed). Court practice and Belarus articles date in 10, federal reference material in 12. */
 const DATE_FIELDS = [6, 10, 12];
 /** NX1 field: words of the document title, with positions. */
@@ -36,10 +40,26 @@ interface Requisites {
   nonCurrent: IdSet;
   /** Acts whose status is other than in force: repealed, not yet in force, lost force in fact. */
   notInForce: IdSet;
+  /** Those of them that wait for their day, with the packed date each takes effect: the day may have come since the update. */
+  awaiting: DatedIds;
   /** id -> packed document date, the latest when a document has several (0 when unknown). */
   dates: Uint16Array;
   /** The other dates of documents with several, as (id, packed date) pairs. */
-  otherDates: { ids: Uint32Array; codes: Uint16Array };
+  otherDates: DatedIds;
+}
+
+/** Document ids with a packed date each. */
+interface DatedIds {
+  ids: Uint32Array;
+  codes: Uint16Array;
+}
+
+/** Takes the acts that have come into force by `day` out of `notInForce`. */
+export function dropBegun(notInForce: IdSet, awaiting: DatedIds, day: string): void {
+  const now = packDate(day);
+  awaiting.ids.forEach((id, i) => {
+    if (awaiting.codes[i] <= now) notInForce.delete(id);
+  });
 }
 
 /** Search-side view of one bank: word index plus the requisites needed to filter and sort. */
@@ -47,6 +67,8 @@ export class BankIndex {
   private wordIndex: PostingIndex | undefined;
   private readonly nx1: DataFile;
   private req: Requisites | undefined;
+  /** The day `req.notInForce` is counted on. */
+  private reqDay = '';
   private titleIndex: PostingIndex | undefined;
   private deltaIndex: DeltaIndex | undefined;
   private readonly strings = new Map<RequisiteField, { value: string; folded: string; ids: number[] }[]>();
@@ -82,9 +104,20 @@ export class BankIndex {
   }
 
   requisites(): Requisites {
+    const req = this.storedRequisites();
+    const day = today();
+    if (this.reqDay !== day) {
+      dropBegun(req.notInForce, req.awaiting, day);
+      this.reqDay = day;
+    }
+    return req;
+  }
+
+  private storedRequisites(): Requisites {
     const stamp = this.nx1.stamp();
     if (this.req?.stamp === stamp) return this.req;
     this.nx1.close();
+    this.reqDay = '';
     const stored = loadBlob(this.nx1.path, 'req', stamp);
     const restored = stored && restoreRequisites(stored);
     if (restored) {
@@ -107,9 +140,13 @@ export class BankIndex {
       if (code !== EDITION_CURRENT) for (const id of ids) nonCurrent.add(id);
     }
     const notInForce = new IdSet();
+    const begins: [number, number][] = [];
     for (const [code, ids] of readCodeSection(this.nx1, F_STATUS)) {
       if (code !== STATUS_IN_FORCE) for (const id of ids) notInForce.add(id);
+      // Some hundreds of acts, and the index of these dates is not a plain code section: their cards tell.
+      if (code === STATUS_NOT_YET) for (const id of ids) begins.push(...this.beginning(id));
     }
+    const awaiting = { ids: Uint32Array.from(begins, (b) => b[0]), codes: Uint16Array.from(begins, (b) => b[1]) };
     let max = 0;
     // The first date field the bank has; a field it does not use may not parse as a code section at all.
     let byDate = new Map<number, number[]>();
@@ -139,7 +176,17 @@ export class BankIndex {
         otherDates.codes[k++] = code;
       }
     }
-    return { stamp, hidden, nonCurrent, notInForce, dates, otherDates };
+    return { stamp, hidden, nonCurrent, notInForce, awaiting, dates, otherDates };
+  }
+
+  /** [id, packed date] of the day the act takes effect; nothing when its card has none. */
+  private beginning(id: number): [number, number][] {
+    try {
+      const from = this.bank.card(id).editionFrom;
+      return from ? [[id, packDate(from)]] : [];
+    } catch {
+      return [];
+    }
   }
 
   /** Words of the document title, same key format as the text index. */
@@ -320,6 +367,8 @@ function storeRequisites(r: Requisites, dateField: number): Buffer {
   raw(r.dates);
   raw(r.otherDates.ids);
   raw(r.otherDates.codes);
+  raw(r.awaiting.ids);
+  raw(r.awaiting.codes);
   return Buffer.concat(parts);
 }
 
@@ -345,11 +394,12 @@ function restoreRequisites(buf: Buffer): { dateField: number; req: Omit<Requisit
     const nonCurrent = bits();
     const notInForce = bits();
     const dates = u16(take());
-    const idsRaw = take();
-    const ids = new Uint32Array(copy(idsRaw));
-    const codes = u16(take());
-    if (p !== buf.length || codes.length !== ids.length) return undefined;
-    return { dateField: buf.readUInt32LE(0), req: { hidden, nonCurrent, notInForce, dates, otherDates: { ids, codes } } };
+    const dated = (): DatedIds => ({ ids: new Uint32Array(copy(take())), codes: u16(take()) });
+    const otherDates = dated();
+    // A cache written before `awaiting` existed ends here: it is read as short and built again.
+    const awaiting = dated();
+    if (p !== buf.length || [otherDates, awaiting].some((d) => d.codes.length !== d.ids.length)) return undefined;
+    return { dateField: buf.readUInt32LE(0), req: { hidden, nonCurrent, notInForce, awaiting, dates, otherDates } };
   } catch {
     return undefined;
   }

@@ -47,6 +47,12 @@ export class IdSet implements Iterable<number> {
     }
   }
 
+  delete(id: number): void {
+    if (!this.has(id)) return;
+    this.bits[id >> 3] &= ~(1 << (id & 7));
+    this.count--;
+  }
+
   has(id: number): boolean {
     const byte = id >> 3;
     return id >= 0 && byte < this.bits.length && (this.bits[byte] & (1 << (id & 7))) !== 0;

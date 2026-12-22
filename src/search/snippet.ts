@@ -26,6 +26,32 @@ export function aroundMatches(text: string, needles: string[]): string | undefin
   return `${joined[0]?.[0] ? '[…] ' : ''}${shown}${(joined[joined.length - 1]?.[1] ?? 0) < text.length ? ' […]' : ''}`;
 }
 
+/** Where one passage of a document begins and ends, and the matching paragraphs in it. */
+export interface Passage {
+  from: number;
+  /** Not included. */
+  to: number;
+  matches: number[];
+}
+
+/** The matches with `context` paragraphs on each side; those whose surroundings meet make one passage. */
+export function passages(hits: { index: number; through?: number }[], context: number, total: number): Passage[] {
+  const out: Passage[] = [];
+  for (const h of hits) {
+    const from = Math.max(0, h.index - context);
+    const to = Math.min(total, (h.through ?? h.index) + context + 1);
+    const last = out[out.length - 1];
+    if (last && from <= last.to) {
+      last.to = Math.max(last.to, to);
+      last.matches.push(h.index);
+    } else out.push({ from, to, matches: [h.index] });
+  }
+  return out;
+}
+
+/** The list of publications an amending act opens with: half a page of numbers before the amendments. */
+const PUBLICATIONS = /\((?:Собрание законодательства|Собрание актов|Ведомости|Бюллетень нормативных актов|Национальный реестр)[^()]{60,}(?:\([^()]*\)[^()]*)*\)/g;
+
 const LETTER = 'А-ЯA-Z0-9';
 
 export interface Snippet {
@@ -63,23 +89,37 @@ export function snippets(
   ];
   const found: { i: number; score: number; at: number; p: string }[] = [];
   let complete = 0;
+  // «Внести в Кодекс (…) следующие изменения:» says nothing without the paragraphs after it.
+  let unfinished: { p: string } | undefined;
   let i = -1;
   // Paragraphs may come from a lazily decoded document: stop pulling as soon as the answer is known.
   for (const paragraph of paragraphs) {
     i++;
-    const text = fold(paragraph);
-    let score = 0;
-    let at = -1;
-    for (const re of patterns) {
-      const m = re.exec(text);
-      if (m) {
-        score++;
-        if (at < 0) at = m.index;
-      }
+    if (unfinished) {
+      if (paragraph.trim()) unfinished.p += ` ${paragraph.trim()}`;
+      if (unfinished.p.length > maxChars) unfinished = undefined;
     }
-    if (score) found.push({ i, score, at, p: paragraph });
+    if (complete >= count) {
+      if (unfinished) continue;
+      break;
+    }
+    const matched = (p: string): { score: number; at: number } => {
+      const text = fold(p);
+      const places = patterns.map((re) => re.exec(text)?.index ?? -1).filter((k) => k >= 0);
+      return { score: places.length, at: places[0] ?? -1 };
+    };
+    const whole = matched(paragraph);
+    if (!whole.score) continue;
+    const short = paragraph.replace(PUBLICATIONS, '(…)');
+    const cut = short === paragraph ? undefined : matched(short);
+    // The list itself may be what was asked for.
+    const shortened = cut?.score === whole.score;
+    const item = { i, ...(shortened ? cut : whole), p: shortened ? short : paragraph };
+    found.push(item);
+    if (shortened && short.trimEnd().endsWith(':') && short.length < maxChars) unfinished = item;
     // Enough paragraphs with every group: nothing later can rank higher.
-    if (score === patterns.length && ++complete >= count) break;
+    if (whole.score === patterns.length) complete++;
+    if (complete >= count && !unfinished) break;
   }
   found.sort((a, b) => b.score - a.score || a.i - b.i);
   return found.slice(0, count).map(({ i, at, p }) => {

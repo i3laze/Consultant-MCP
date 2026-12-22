@@ -131,6 +131,29 @@ export function tidyQuery(query: string): string {
   });
 }
 
+const FULL_COURTS: [RegExp, string][] = [
+  [/(?<!\p{L})высш\p{L}*\*? +арбитражн\p{L}*\*? +суд\p{L}*\*?(?!\p{L})/giu, 'ВАС'],
+  [/(?<!\p{L})верховн\p{L}*\*? +суд\p{L}*\*?(?!\p{L})/giu, 'ВС'],
+  [/(?<!\p{L})конституционн\p{L}*\*? +суд\p{L}*\*?(?!\p{L})/giu, 'КС'],
+];
+const SHORT_COURTS: [RegExp, string][] = [
+  [/(?<!\p{L})ВАС(?!\p{L})/gu, 'Высш* Арбитражн* Суд*'],
+  [/(?<!\p{L})ВС(?!\p{L})/gu, 'Верховн* Суд*'],
+  [/(?<!\p{L})КС(?!\p{L})/gu, 'Конституционн* Суд*'],
+];
+
+/**
+ * A title with the name of a supreme court, then the same title with the other form of that name: titles say
+ * «Пленума ВАС РФ» but «Пленума Верховного Суда РФ», and nobody asking can know which.
+ */
+export function courtNames(title: string): string[] {
+  const swap = (pairs: [RegExp, string][]): string => pairs.reduce((t, [re, to]) => t.replace(re, to), title);
+  const other = [swap(FULL_COURTS), swap(SHORT_COURTS)].filter((t) => t !== title);
+  if (!other.length) return [title];
+  const all = [title, ...other];
+  return [...new Set([...all, ...all.map((t) => t.replace(/(?<!\p{L})российской +федерации(?!\p{L})/giu, 'РФ'))])];
+}
+
 /** Parse `word word|alt "..."`-style input: spaces separate groups, `|` separates alternatives; quotes are dropped. */
 export function parseQuery(query: string): string[][] {
   return query
@@ -311,6 +334,12 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     withAllWords: candidates.length,
     closest,
   });
+
+  // Only the number of documents is wanted, and words anywhere in the text need no positions to be counted.
+  if (req.keep && !req.keep.best && !req.keep.newest && req.mode === 'document' && !req.phrases?.length) {
+    for (const id of candidates) found(id, 0);
+    return result();
+  }
 
   // Second pass: positions of the candidates only.
   const wanted = IdSet.of(candidates);
