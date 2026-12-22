@@ -96,6 +96,14 @@ function wordMatcher(word: string): (w: string) => boolean {
   };
 }
 
+/** The words as beginnings, then as stems: what to try when no rubric holds them as written ("списание" - "списанной"). */
+export function looserTexts(text: string): string[] {
+  if (/["«*]|\d\.\d/.test(text)) return [];
+  const words = text.split(/\s+/).filter(Boolean);
+  const begin = (cut: number): string => words.map((w) => (w.length < 4 ? w : `${w.slice(0, Math.max(4, w.length - cut))}*`)).join(' ');
+  return [begin(0), begin(4)];
+}
+
 /**
  * Rubrics whose path holds every word of `text`, in any inflected form, so that a rubric brings all below it.
  * A trailing `*` matches any ending; a dotted number ("3.12.4") is the number of a rubric. In the order of the tree.

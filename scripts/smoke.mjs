@@ -150,6 +150,18 @@ await call('search', { dispute: 'поставка неустойка', outcome: 
 await call('search', { topic: 'средний заработок', query: 'командировка', limit: 1 }, (t) => total(t) > 10);
 await call('search', { topic: 'неттакойтемы' }, isError);
 await call('search', { topic: 'антидемпинговые меры', banks: ['PAS'], limit: 1 }, (t) => total(t) > 100);
+await call('list_values', { field: 'topic', contains: 'списание дебиторской задолженности' }, (t) => t.includes('"near"') && t.includes('29.3.4.'));
+// A short beginning stands for the most used words, not for the first of the alphabet.
+await call('search', { query: '"близкие родственники" супруга внуки дет*', title: 'уголовно-процессуальный кодекс', banks: ['LAW'], mode: 'paragraph', limit: 3 }, (t) => total(t) >= 2);
+// The exact name of an outcome is that one only; a decision a court declared unlawful says so.
+await call('search', { outcome: 'Сведения включены в РНП', banks: ['PAS'], limit: 1 }, (t) => t.includes('"matched": 1') && !t.includes('Отказано во включении'));
+await call('search', { number: '066/06/64-447/2021', query: 'жалоба*', banks: ['PAS'], limit: 5 }, (t) => !total(t) || t.includes('"status_reason"'));
+await call('get_card', { bank: 'PAS', id: 691801 }, (t) => t.includes('"status_reason"') && t.includes('А60-21969/2021'));
+// An article of a large code in one call; the penalty of a new part is no change of another part; a chapter; a point.
+await call('get_editions', { bank: 'LAW', id: 541292, article: '14.3', since: '2023-01-01' }, (t) => t.includes('"part": "4.1"') && !t.includes('"unfinished"'));
+await call('get_editions', { bank: 'LAW', id: 538093, article: 'глава 26.2', since: '2027-01-01' }, (t) => t.includes('"article": "346.17"'));
+await call('get_editions', { bank: 'LAW', id: 543322, article: '2.1.1', since: '2025-01-01' }, (t) => t.includes('"part": "2.1.1"'));
+await call('find_in_document', { bank: 'LAW', id: 530174, contains: ['17.02.2026'] }, (t) => t.includes('"in_editors_notes"'));
 await call('list_values', { field: 'topic', contains: 'план счетов 60' }, (t) => t.includes('Расчеты с поставщиками') && t.includes('KOR'));
 await call('get_editions', { bank: 'LAW', id: 536617, article: '196', since: '2013-01-01' }, (t) => t.includes('N 167-ФЗ') && t.includes('"was"'));
 await call('get_editions', { bank: 'LAW', id: 541179, since: '2026-09-01', until: '2026-10-01' }, (t) => t.includes('"added": "14.69, 14.70, 14.71, 23.99"'));

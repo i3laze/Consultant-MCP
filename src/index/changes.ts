@@ -2,21 +2,31 @@
  * What changed in an act from one edition to the next, by comparing the texts article by article.
  *
  * The database keeps a journal of changes of its own (DT3 122), but it begins in 2014, names neighbours of the changed
- * articles and leaves out new and renamed ones, so it is not used. Reading an edition takes 20-80 ms.
+ * articles and leaves out new and renamed ones, so it is not used. Reading an edition takes 20-150 ms.
  */
 import type { Bank } from '../base/bank.js';
 import { outline } from '../outline.js';
 import type { Edition } from './editions.js';
 
+export interface Line {
+  text: string;
+  /** Index in Bank.paragraphs of the edition. */
+  at: number;
+  /** Number of the part or point the paragraph stands in: "4.1", '' before the first one. */
+  part: string;
+}
+
 export interface UnitText {
   /** Paragraphs of the norm, heading included. */
-  lines: string[];
+  lines: Line[];
   /** Acts named in the editors' notes: "от 26.06.2026 N 199-ФЗ". */
   acts: Set<string>;
   repealed: boolean;
+  /** Number of the chapter the article stands in. */
+  chapter: string;
 }
 
-/** Texts by article number; the whole act under '' when it has no articles. */
+/** Texts by article number; what stands outside the articles, or the whole act when it has none, under ''. */
 export type ActText = Map<string, UnitText>;
 
 export interface UnitChange {
@@ -25,8 +35,8 @@ export interface UnitChange {
   /** Amending acts the notes of the article name for the first time. */
   acts: string[];
   /** Paragraphs that are only in the earlier / only in the later edition. */
-  was: string[];
-  now: string[];
+  was: Line[];
+  now: Line[];
 }
 
 const clean = (p: string): string => p.replace(/\s+/g, ' ').trim();
@@ -34,47 +44,100 @@ const clean = (p: string): string => p.replace(/\s+/g, ' ').trim();
 const NOTE = /^\((?=.*(?:в ред\.|в редакции|введен|утратил|исключен)).*\)$/i;
 const REPEALED = /^Статья \S+\s+(?:Утратила силу|Исключена|Отменена)/i;
 const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
+const PART = /^(\d+(?:[.-]\d+)*)[.)]\s/;
 
 const actsIn = (text: string): string[] => [...text.matchAll(ACT)].map((m) => `от ${m[1]} N ${m[2].replace(/\.$/, '')}`);
 /** "7.30.1", "7.30-1" and "7 30 1" are the same number. */
 export const unitKey = (n: string): string => n.toUpperCase().replace(/[\s.-]+/g, '-').replace(/^-|-$/g, '');
+/** What must differ for a change: letters and digits; signs only between digits ("1,5" is not "15"). */
+const essence = (s: string): string => s.toLowerCase().replace(/(\d)[^\p{L}\p{N}]+(?=\d)/gu, '$1.').replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, '');
+
+const newUnit = (chapter: string): UnitText => ({ lines: [], acts: new Set(), repealed: false, chapter });
 
 export function actText(paragraphs: string[]): ActText {
   const headings = outline(paragraphs);
-  const units = headings
-    .map((h, i) => ({ h, to: headings[i + 1]?.paragraph ?? paragraphs.length }))
-    .filter(({ h }) => h.unit === 'article')
-    .map(({ h, to }) => ({ number: h.number, from: h.paragraph, to }));
-  if (!units.length) units.push({ number: '', from: 0, to: paragraphs.length });
+  const units: { number: string; from: number; to: number; chapter: string }[] = [];
+  let chapter = '';
+  headings.forEach((h, i) => {
+    if (h.unit === 'chapter') chapter = h.number;
+    if (h.unit === 'article') units.push({ number: h.number, from: h.paragraph, to: headings[i + 1]?.paragraph ?? paragraphs.length, chapter });
+  });
   const out: ActText = new Map();
-  for (const { number, from, to } of units) {
+  if (!units.length) units.push({ number: '', from: 0, to: paragraphs.length, chapter: '' });
+  else {
+    // The heading of the act lists the acts that amended it.
+    const head = newUnit('');
+    for (let i = 0; i < units[0].from; i++) for (const act of actsIn(paragraphs[i])) head.acts.add(act);
+    out.set('', head);
+  }
+  for (const { number, from, to, chapter: of } of units) {
     // An amending act may have several articles of one number: they are compared together.
     let unit = out.get(number);
-    if (!unit) out.set(number, (unit = { lines: [], acts: new Set(), repealed: false }));
+    if (!unit) out.set(number, (unit = newUnit(of)));
+    let part = '';
     for (let i = from; i < to; i++) {
-      const line = clean(paragraphs[i]);
-      if (!line) continue;
+      const text = clean(paragraphs[i]);
+      if (!text) continue;
       const heading = i === from && number !== '';
-      if (heading && REPEALED.test(line)) unit.repealed = true;
-      if (NOTE.test(line) || (heading && unit.repealed)) for (const act of actsIn(line)) unit.acts.add(act);
-      if (!NOTE.test(line)) unit.lines.push(line);
+      if (heading && REPEALED.test(text)) unit.repealed = true;
+      if (NOTE.test(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
+      if (NOTE.test(text)) continue;
+      // Points of a part ("1)") do not end it.
+      const numbered = PART.exec(text);
+      if (numbered && text[numbered[1].length] === '.') part = numbered[1];
+      unit.lines.push({ text, at: i, part });
     }
   }
   return out;
 }
 
-/** Articles that differ, in the order of the later text; `only` = the key of one article. */
-export function compareTexts(before: ActText, after: ActText, only?: string): UnitChange[] {
+/** The part of an act a question is about: articles, a chapter, or a point of an act without articles. */
+export interface Scope {
+  articles?: string[];
+  chapter?: string;
+}
+
+/** "193", "81, 193", "глава 26.2". */
+export function parseScope(text: string): Scope {
+  const chapter = /^(?:глава|гл\.?)\s*(\S+)$/i.exec(text.trim());
+  if (chapter) return { chapter: unitKey(chapter[1].replace(/\.$/, '')) };
+  const articles = text.split(/[,;]/).map((s) => unitKey(s.trim().replace(/^(?:статья|статьи|ст\.?|пункт|п\.)\s*/i, '')));
+  return { articles: articles.filter(Boolean) };
+}
+
+/** What of the text the scope covers. */
+export function narrow(text: ActText, scope: Scope): ActText {
+  const out: ActText = new Map();
+  const { articles, chapter } = scope;
+  for (const [n, u] of text) if (n && (chapter !== undefined ? unitKey(u.chapter) === chapter : articles?.includes(unitKey(n)))) out.set(n, u);
+  const whole = text.size === 1 ? text.get('') : undefined;
+  // No articles: the points asked about, with those below them.
+  if (whole && articles) {
+    for (const a of articles) {
+      const lines = whole.lines.filter((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`));
+      if (lines.length) out.set(a.replace(/-/g, '.'), { ...whole, lines, acts: new Set() });
+    }
+  }
+  return out;
+}
+
+/** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
+export function compareTexts(before: ActText, after: ActText): UnitChange[] {
   const out: UnitChange[] = [];
-  const wanted = (n: string): boolean => only === undefined || unitKey(n) === only;
   for (const [number, now] of after) {
-    if (!wanted(number)) continue;
     const old = before.get(number);
-    const oldLines = new Set(old?.lines);
-    const newLines = new Set(now.lines);
-    const added = now.lines.filter((l) => !oldLines.has(l));
-    const gone = old?.lines.filter((l) => !newLines.has(l)) ?? [];
-    if (old && !added.length && !gone.length) continue;
+    const oldLines = new Set(old?.lines.map((l) => l.text));
+    const newLines = new Set(now.lines.map((l) => l.text));
+    let added = now.lines.filter((l) => !oldLines.has(l.text));
+    let gone = old?.lines.filter((l) => !newLines.has(l.text)) ?? [];
+    if (added.length && gone.length) {
+      // Only what differs is looked at closer: whole codes have tens of thousands of lines.
+      const before = new Set(gone.map((l) => essence(l.text)));
+      const later = new Set(added.map((l) => essence(l.text)));
+      added = added.filter((l) => !before.has(essence(l.text)));
+      gone = gone.filter((l) => !later.has(essence(l.text)));
+    }
+    if (old ? !added.length && !gone.length : !now.lines.length) continue;
     out.push({
       number,
       kind: !old ? 'added' : now.repealed && !old.repealed ? 'repealed' : 'changed',
@@ -84,40 +147,161 @@ export function compareTexts(before: ActText, after: ActText, only?: string): Un
     });
   }
   for (const [number, old] of before) {
-    if (wanted(number) && !after.has(number)) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [] });
+    if (!after.has(number) && old.lines.length) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [] });
   }
   return out;
 }
 
-const commonStart = (a: string, b: string): number => {
-  let n = 0;
-  while (n < a.length && n < b.length && a[n] === b[n]) n++;
-  return n;
-};
+const words = (s: string): string[] => s.match(/\S+/g) ?? [];
 
-/** `max` characters of the text around position `at`. */
-function around(text: string, at: number, max: number): string {
-  if (text.length <= max) return text;
-  let from = Math.max(0, Math.min(at - 80, text.length - max));
-  if (from) from = text.indexOf(' ', from) + 1;
-  return `${from ? '… ' : ''}${text.slice(from, from + max)}${from + max < text.length ? ' …' : ''}`;
+/** Share of common words, 0..1. */
+function likeness(a: string, b: string): number {
+  const left = new Map<string, number>();
+  const wa = words(essenceWords(a));
+  const wb = words(essenceWords(b));
+  for (const w of wa) left.set(w, (left.get(w) ?? 0) + 1);
+  let common = 0;
+  for (const w of wb) {
+    const n = left.get(w) ?? 0;
+    if (n) common++, left.set(w, n - 1);
+  }
+  return wa.length + wb.length ? (2 * common) / (wa.length + wb.length) : 0;
+}
+const essenceWords = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ');
+
+/** Longest tables of words compared; beyond it the whole differing stretch counts as changed. */
+const MAX_TABLE = 1_000_000;
+
+/** Ranges [from, to) of words of `a` and of `b` that differ, side by side. */
+function wordChanges(a: string[], b: string[]): { a: [number, number]; b: [number, number] }[] {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) endA--, endB--;
+  const n = endA - start;
+  const m = endB - start;
+  if (!n && !m) return [];
+  if (!n || !m || n * m > MAX_TABLE) return [{ a: [start, endA], b: [start, endB] }];
+  // Longest common subsequence from the end, then walked from the start.
+  const width = m + 1;
+  const table = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[i * width + j] =
+        a[start + i] === b[start + j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  const out: { a: [number, number]; b: [number, number] }[] = [];
+  for (let i = 0, j = 0; i < n || j < m; ) {
+    if (i < n && j < m && a[start + i] === b[start + j]) {
+      i++, j++;
+      continue;
+    }
+    const last = out[out.length - 1];
+    const take = i < n && (j >= m || table[(i + 1) * width + j] >= table[i * width + j + 1]) ? 'a' : 'b';
+    if (last && last.a[1] === start + i && last.b[1] === start + j) last[take][1]++;
+    else out.push({ a: [start + i, start + i + (take === 'a' ? 1 : 0)], b: [start + j, start + j + (take === 'b' ? 1 : 0)] });
+    if (take === 'a') i++;
+    else j++;
+  }
+  return out;
 }
 
-/** The changed paragraphs in pairs, each cut to the place where the two begin to differ. */
-export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now'>, max: number): { was?: string; now?: string }[] {
-  const left = [...c.was];
-  const out: { was?: string; now?: string }[] = [];
-  for (const now of c.now) {
-    let best = -1;
-    let length = 11;
-    left.forEach((l, i) => {
-      const n = commonStart(l, now);
-      if (n > length) [best, length] = [i, n];
-    });
-    if (best < 0) out.push({ now: around(now, 0, max) });
-    else out.push({ was: around(left.splice(best, 1)[0], length, max), now: around(now, length, max) });
+/** Words of the unchanged text shown on each side of a change. */
+const AROUND = 8;
+
+/** The stretches of `text` with their neighbourhood, " … " for what is left out between them. */
+function excerpt(text: string[], ranges: [number, number][], max: number): { text: string; cut: boolean } {
+  const spans: [number, number][] = [];
+  for (const [from, to] of ranges) {
+    const span: [number, number] = [Math.max(0, from - AROUND), Math.min(text.length, to + AROUND)];
+    const last = spans[spans.length - 1];
+    if (last && span[0] <= last[1] + 3) last[1] = span[1];
+    else spans.push(span);
   }
-  return [...left.map((was) => ({ was: around(was, 0, max) })), ...out];
+  const s = spans.map(([from, to]) => text.slice(from, to).join(' ')).join(' … ');
+  const whole = `${spans[0]?.[0] ? '… ' : ''}${s}${(spans[spans.length - 1]?.[1] ?? 0) < text.length ? ' …' : ''}`;
+  return { text: cutEnd(whole, max), cut: whole.length > max };
+}
+
+const cutEnd = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, s.lastIndexOf(' ', max))} …`);
+
+export interface ChangedParagraph {
+  /** Number of the part or point. */
+  part?: string;
+  /** Index of the paragraph in the later edition. */
+  paragraph?: number;
+  was?: string;
+  now?: string;
+  /** More of the paragraph changed than there was room for. */
+  cut?: true;
+}
+
+/** Likeness from which two paragraphs of one part, and of different parts, are one paragraph reworded. */
+const SAME_PART = 0.3;
+const OTHER_PART = 0.8;
+
+/**
+ * The changed paragraphs, old and new side by side, long ones cut to the words that differ. A paragraph is set against one
+ * of the same part only: the penalty of a new part is not the penalty of another one raised. A renumbered part keeps its text.
+ */
+export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now'>, max: number): ChangedParagraph[] {
+  const own = (l: Line): string | undefined => PART.exec(l.text)?.[1];
+  const body = (l: Line): string => l.text.replace(PART, '');
+  const mate = new Map<Line, Line>();
+  const taken = new Set<Line>();
+  const pair = (now: Line, was: Line | undefined): void => {
+    if (!was) return;
+    mate.set(now, was);
+    taken.add(was);
+  };
+  const best = (now: Line, from: Line[], least: number): Line | undefined => {
+    let found: Line | undefined;
+    let score = least;
+    for (const l of from) {
+      if (taken.has(l)) continue;
+      const s = likeness(body(l), body(now));
+      if (s >= score && (s > score || !found)) [found, score] = [l, s];
+    }
+    return found;
+  };
+  // Parts first: by their number, then by their text under another number.
+  const heads = c.now.filter((l) => own(l) !== undefined && own(l) === l.part);
+  for (const l of heads) pair(l, c.was.find((w) => !taken.has(w) && own(w) === own(l) && w.part === l.part));
+  for (const l of heads) if (!mate.has(l)) pair(l, best(l, c.was.filter((w) => own(w) === w.part), OTHER_PART));
+  const before = new Map<string, string>();
+  for (const [now, was] of mate) before.set(now.part, was.part);
+  for (const l of c.now) {
+    if (mate.has(l) || heads.includes(l)) continue;
+    const part = before.get(l.part) ?? l.part;
+    const same = c.was.filter((w) => w.part === part && (own(w) === undefined) === (own(l) === undefined));
+    pair(l, best(l, same, SAME_PART));
+  }
+  const out: (ChangedParagraph & { at: number })[] = [];
+  let at = -1;
+  for (const now of c.now) {
+    const was = mate.get(now);
+    const part = now.part ? { part: now.part } : {};
+    if (!was) out.push({ ...part, paragraph: now.at, now: cutEnd(now.text, max), ...(now.text.length > max ? { cut: true } : {}), at: now.at });
+    else if (was.text.length <= max / 2 && now.text.length <= max / 2) out.push({ ...part, paragraph: now.at, was: was.text, now: now.text, at: now.at });
+    else {
+      const a = words(was.text);
+      const b = words(now.text);
+      const changes = wordChanges(a, b);
+      const old = excerpt(a, changes.map((x) => x.a), max);
+      const late = excerpt(b, changes.map((x) => x.b), max);
+      out.push({ ...part, paragraph: now.at, was: old.text, now: late.text, ...(old.cut || late.cut ? { cut: true } : {}), at: now.at });
+    }
+  }
+  // What went away stands where it stood, by the order of the old text.
+  const place = new Map([...mate].map(([now, was]) => [was, now.at]));
+  const gone: typeof out = [];
+  for (const was of c.was) {
+    at = place.get(was) ?? at;
+    if (!taken.has(was)) gone.push({ ...(was.part ? { part: was.part } : {}), was: cutEnd(was.text, max), at });
+  }
+  return [...gone, ...out].sort((x, y) => x.at - y.at).map(({ at: _, ...p }) => p);
 }
 
 /** The day the text of an edition began to apply, as far as its card tells. */
@@ -132,48 +316,95 @@ export interface EditionChanges {
   edition: Edition;
   previousId: number;
   changes: UnitChange[];
+  /** Amending acts the heading of this edition names for the first time. */
+  acts: string[];
 }
 
 export interface History {
   /** Newest first; only editions with a change. */
   entries: EditionChanges[];
+  /** Editions the answer covers. */
   compared: number;
   /** Begin of the newest edition that was not compared for want of time or room; undefined when all were. */
   stoppedAt?: string;
-  /** Whether the article stood in any of the texts read. */
+  /** Whether the articles asked about stood in any of the texts read. */
   seen: boolean;
 }
 
-/** Compares neighbouring editions from the newest back, within the days given (both included). */
+/** An article is the same through most editions: this many are skipped at once when both ends of the stretch agree. */
+const STRIDE = 16;
+/** Calls about several articles of an act come together and read the same editions: the last texts are kept for them. */
+const KEPT_TEXTS = 6;
+const KEPT_MS = 20_000;
+const recent = new Map<string, ActText>();
+let forget: NodeJS.Timeout | undefined;
+
+function textOf(bank: Bank, id: number): ActText {
+  const key = `${bank.file('NX1')}#${id}`;
+  let text = recent.get(key);
+  if (text) recent.delete(key);
+  else text = actText(bank.paragraphs(id));
+  recent.set(key, text);
+  if (recent.size > KEPT_TEXTS) recent.delete(recent.keys().next().value!);
+  clearTimeout(forget);
+  forget = setTimeout(() => recent.clear(), KEPT_MS);
+  forget.unref();
+  return text;
+}
+
+/** Compares the editions from the newest back, within the days given (both included). */
 export async function changeHistory(
   bank: Bank,
   chain: Edition[],
-  q: { article?: string; since?: string; until?: string; timeLimit: number; maxEntries: number },
+  q: { scope?: Scope; since?: string; until?: string; timeLimit: number; maxEntries: number },
 ): Promise<History> {
   const list = bySuccession(chain);
-  const only = q.article === undefined ? undefined : unitKey(q.article);
-  const started = performance.now();
   const out: History = { entries: [], compared: 0, seen: false };
-  let kept: { id: number; text: ActText } | undefined;
-  const read = (id: number): ActText => {
-    if (kept?.id !== id) kept = { id, text: actText(bank.paragraphs(id)) };
-    out.seen ||= only === undefined || [...kept.text.keys()].some((n) => unitKey(n) === only);
-    return kept.text;
+  // Own time counts, not that of the calls served in between; those may not hold the answer for ever either.
+  const started = performance.now();
+  let spent = 0;
+  const kept = new Map<number, { text: ActText; acts: Set<string> }>();
+  const read = (i: number): { text: ActText; acts: Set<string> } => {
+    let known = kept.get(i);
+    if (!known) {
+      const whole = textOf(bank, list[i].id);
+      // Of a scope little is kept; whole texts are two at a time.
+      if (!q.scope && kept.size > 1) kept.clear();
+      kept.set(i, (known = { text: q.scope ? narrow(whole, q.scope) : whole, acts: whole.get('')?.acts ?? new Set() }));
+    }
+    out.seen ||= !q.scope || known.text.size > 0;
+    return known;
   };
-  for (let i = list.length - 1; i > 0; i--) {
-    const begin = beginOf(list[i]);
-    if (q.until && begin > q.until) continue;
-    if (q.since && begin < q.since) break;
-    if (out.entries.length >= q.maxEntries || (out.compared && performance.now() - started > q.timeLimit)) {
-      out.stoppedAt = begin;
+  let top = list.length - 1;
+  while (top > 0 && q.until && beginOf(list[top]) > q.until) top--;
+  let bottom = 1;
+  while (bottom < list.length && q.since && beginOf(list[bottom]) < q.since) bottom++;
+  // Stretches (from, to] of editions still to be compared, the newest on top.
+  const stretches: [number, number][] = [];
+  const stride = q.scope ? STRIDE : 1;
+  for (let to = top; to >= bottom; to -= stride) stretches.unshift([Math.max(bottom - 1, to - stride), to]);
+  while (stretches.length) {
+    const [from, to] = stretches.pop()!;
+    if (out.entries.length >= q.maxEntries || (out.compared && (spent > q.timeLimit || performance.now() - started > q.timeLimit * 3))) {
+      out.stoppedAt = beginOf(list[to]);
       break;
     }
-    const after = read(list[i].id);
-    const changes = compareTexts(read(list[i - 1].id), after, only);
-    out.compared++;
-    if (changes.length) out.entries.push({ edition: list[i], previousId: list[i - 1].id, changes });
-    // Before the edition that brought the article there is nothing of it.
-    if (only !== undefined && changes.some((c) => c.kind === 'added')) break;
+    const begun = performance.now();
+    const after = read(to);
+    const before = read(from);
+    const changes = compareTexts(before.text, after.text);
+    spent += performance.now() - begun;
+    if (changes.length && to - from > 1) {
+      const middle = (from + to) >> 1;
+      stretches.push([from, middle], [middle, to]);
+    } else {
+      out.compared += to - from;
+      if (changes.length) {
+        out.entries.push({ edition: list[to], previousId: list[from].id, changes, acts: [...after.acts].filter((a) => !before.acts.has(a)) });
+        // Before the edition that brought the articles there is nothing of them.
+        if (q.scope && !before.text.size) break;
+      }
+    }
     // Other calls and pings get their turn.
     await new Promise((done) => setImmediate(done));
   }

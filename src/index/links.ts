@@ -314,10 +314,25 @@ export function paragraphLabels(bank: Bank, id: number): Uint32Array | null {
   return out;
 }
 
+/** DT3 field: pairs of u32, a former label of a paragraph and the one that stands for it now. */
+const F_FORMER_LABELS = 157;
+
+/** Former labels of the paragraphs of a document with the present ones; links made earlier still name the former. */
+export function formerLabels(bank: Bank, id: number): Map<number, number> {
+  const out = new Map<number, number>();
+  const v = blockField(bank, 'DT3', id, F_FORMER_LABELS);
+  for (let i = 0; v && i + 8 <= v.length; i += 8) out.set(v.readUInt32LE(i), v.readUInt32LE(i + 4));
+  return out;
+}
+
 /** Index of the labelled paragraph in Bank.paragraphs(id) (usable as `from` when reading), or null. */
 export function paragraphOfLabel(bank: Bank, id: number, label: number): number | null {
   const labels = paragraphLabels(bank, id);
-  const raw = labels ? labels.indexOf(label) : -1;
+  let raw = labels ? labels.indexOf(label) : -1;
+  if (labels && raw < 0) {
+    const present = formerLabels(bank, id).get(label);
+    if (present !== undefined) raw = labels.indexOf(present);
+  }
   if (raw < 0) return null;
   const index = raw - bank.leadingSkipped(id);
   return index >= 0 && index < bank.paragraphs(id).length ? index : null;
@@ -714,8 +729,8 @@ export interface IncomingLinks {
 export interface IncomingOptions {
   /** Source banks to search; default: every installed bank that has a link index. */
   from?: Bank[];
-  /** Only links to this target label (see labelOfParagraph). */
-  label?: number;
+  /** Only links to these target labels (see labelOfParagraph, formerLabels). */
+  labels?: number[];
   /** Only links of this kind. */
   kind?: number;
   /** Also count linking documents per target paragraph. */
@@ -730,16 +745,16 @@ export interface IncomingOptions {
 export function incomingLinks(base: Base, target: Bank, id: number, opts: IncomingOptions = {}): IncomingLinks[] {
   const number = linkKeyNumber(base, target);
   if (number === undefined) throw new Error(`${target.name}: the bank's number in link keys could not be determined`);
-  const low = Buffer.alloc(KEY_LENGTH, 0);
-  const high = Buffer.alloc(KEY_LENGTH, 0xff);
-  for (const b of [low, high]) {
-    b.writeUInt16BE(number, 0);
-    b.writeUInt32BE(id, 2);
-  }
-  if (opts.label !== undefined) {
-    low.writeUInt32BE(opts.label, 6);
-    high.writeUInt32BE(opts.label, 6);
-  }
+  const ranges = (opts.labels ?? [undefined]).map((label) => {
+    const low = Buffer.alloc(KEY_LENGTH, 0);
+    const high = Buffer.alloc(KEY_LENGTH, 0xff);
+    for (const b of [low, high]) {
+      b.writeUInt16BE(number, 0);
+      b.writeUInt32BE(id, 2);
+      if (label !== undefined) b.writeUInt32BE(label, 6);
+    }
+    return { low, high };
+  });
   const out: IncomingLinks[] = [];
   for (const source of opts.from ?? base.installedBanks()) {
     const ids = new Set<number>();
@@ -748,7 +763,7 @@ export function incomingLinks(base: Base, target: Bank, id: number, opts: Incomi
     try {
       const found = linkIndex(source);
       if (!found) continue;
-      pagesRead = scanKeys(found.ix, found.section, low, high, (key, list) => {
+      for (const { low, high } of ranges) pagesRead += scanKeys(found.ix, found.section, low, high, (key, list) => {
         if (opts.kind !== undefined && key.readUInt16BE(10) !== opts.kind) return;
         for (const doc of list) ids.add(doc);
         if (opts.places) {

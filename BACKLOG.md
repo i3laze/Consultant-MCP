@@ -17,15 +17,17 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   1 = repealed, 2 = took effect, 7 = not applied, 9 = published (dictionary in LAW.KUB). The labels are the headings
   and articles touched, with the paragraphs added or removed. Not reliable enough: in the large codes it leaves out new and
   renamed articles and names unchanged ones, begins in 2014 and ends on the day of the database. `editions` with article /
-  since compares the texts instead (src/index/changes.ts), 20-80 ms per edition; КоАП has 584, so its whole history takes
-  several calls. NX3 122 is an index of the journal: a page holds the lists of labels, then the
+  since compares the texts instead (src/index/changes.ts), 20-150 ms per edition. For an article it goes by steps of 16
+  editions and looks between only where the ends differ: nothing was lost on 8 articles of ТК and 44-ФЗ; a change
+  undone within one step would be. NX3 122 is an index of the journal: a page holds the lists of labels, then the
   keys, whose coding was not worked out.
 - Status of a document: NX1 field 16 is finer than 56, which counts 33, 37, 38 and 61 as in force; the card has the fine code
   in its field 56. 61 = not applied: 13,001 decisions of the competition authority (PAS) that a court declared unlawful,
   14,760 acts of LAW that lost force in fact. 37 = a court decision changed or repealed in part (6,384 in SOCN). 33 = lost its
-  meaning (59,159 in LAW). `search` reads 56, so it does not mark them. Why a document is not in force stands in card
+  meaning (59,159 in LAW). `search` shows the code of the card in words; 61 counts as not in force, 33 does not
+  (acts whose time has passed, superseded editions). Why a document is not in force stands in card
   field 43 ("... данное постановление отменено, дело передано ..."; nearly all repealed decisions of the courts, 387 of 452 looked at in ARB), for
-  37 in the notes (3): `card` shows the notes, `search` neither.
+  37 in the notes (3): both are shown as status_reason.
 - Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the act of the
   higher court, 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
   terms with the acts that define them. 39 judges and 33 first-instance court, both quick to look up in NX1 (20-130 ms).
@@ -33,9 +35,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   publication, 65 kind of a form, 185 marks of the publisher. 13, 20, 30, 31, 52: service data of the publisher.
   Installed targets: 37,869 of 114,139 pairs of 286, 41,773 of 185,760 of 86 (KSOJ002). Of 193 terms sampled the paragraph of the
   definition was found by the words of the term at its start for 106; 76 were not found that way (longer or edited names).
-- Fields inside the document blocks that are not read. DT3 157: pairs of u32, a former label of a paragraph and the label
-  that stands for it now. A link may name the former one, and `paragraphOfLabel` then finds nothing: 348 of 9,351 links of
-  KOR, 194 of 12,696 of LAW, none in the courts sampled; this table resolves every one of them. DT4 179: place of the main
+- Fields inside the document blocks that are not read. DT4 179: place of the main
   text, probably. DT3 117 and DT4 119: layout and web addresses. DT3 124 and 144: not decoded, look like layout.
 - Names of card codes. Subjects are used by `topic` (src/index/bankcodes.ts), ARB 34 and 68 are not.
   The plain part of <BANK>.KUB has the format of RUBRICATOR.CFG (count of a dictionary = low 16 bits). Byte 2 of a dictionary: 1 = one-byte codes, 2 = subjects, 3 / 4 = kinds of outgoing / incoming
@@ -62,7 +62,18 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   compares cases.
 - Another order of forms by the party and the action in the title - 297d. One case, and a more exact title found the form.
 - A condition that leaves out an outcome - c081. Every result shows its outcomes, all of them.
-- The warning about an old database only once - e874, a4d1. The server cannot tell one chat from another.
+- The warning about an old database only once - e874, a4d1, 1420, 2b03, 55fb. The server cannot tell one chat from another;
+  it is one short line now.
+- A dictionary of terms (field 72 of LAW) as vocabulary field=term - asked of a test chat, six questions. Useful in two, both
+  about how different laws define one term, and incomplete in both; search answers the rest better. If users ask for it:
+  any number and order of words, the edition of today, codes first, no regional glossaries (86-93 thousand, 108444),
+  "not found" instead of a likely paragraph, and a note that the list may be incomplete.
+- A digest that names the wrong outcome or swaps the parties - 1420. Errors of the database; the description of search warns.
+- A fine apart from a warning in `outcome`, the sum of a fine - 2b03. The classifier has no such rubrics.
+- Staged entry into force and rulings of the Constitutional Court in the changes of an act - 55fb. They stand in the text and
+  in the editors' notes; read finds them there.
+- Newer consultations before old books in a search by account - 6d33. sort=date or banks=KOR does it.
+- The reasoning of УФАС instead of the quoted statute in the snippet - 2b03. Nothing in the data marks the reasoning.
 
 - Reading a decision from its end - 94c0, e34a. The end is boilerplate: in the decisions compared the reasoning stands in
   the middle, and the last 2,500 characters repeat the limits of cassation and the operative part. «Выводы суда» of the

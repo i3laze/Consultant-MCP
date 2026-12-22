@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { actText, bySuccession, changedParagraphs, changeHistory, compareTexts } from '../index/changes.js';
+import { actText, bySuccession, changedParagraphs, changeHistory, compareTexts, narrow, parseScope, type Line } from '../index/changes.js';
 import { editions, type Edition } from '../index/editions.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -22,22 +22,50 @@ test('articles changed, added, repealed and removed, with the acts that did it',
     ['3', 'repealed', ['от 03.02.2026 N 7-ФЗ']],
     ['4', 'removed', []],
   ]);
-  assert.deepEqual([changes[0].was, changes[0].now], [['Срок равен трем годам.'], ['Срок равен пяти годам.']], 'the note is not a change of the norm');
-  assert.equal(compareTexts(actText(BEFORE), actText(AFTER), '2-1').length, 1);
-  assert.equal(compareTexts(actText(BEFORE), actText(AFTER), '2').length, 0);
+  assert.deepEqual([changes[0].was.map((l) => l.text), changes[0].now.map((l) => l.text)], [['Срок равен трем годам.'], ['Срок равен пяти годам.']], 'the note is not a change of the norm');
+  const of = (scope: string) => compareTexts(narrow(actText(BEFORE), parseScope(scope)), narrow(actText(AFTER), parseScope(scope))).map((c) => c.number);
+  assert.deepEqual([of('2-1'), of('2'), of('ст. 1, 3'), of('глава 1')], [['2.1'], [], ['1', '3'], ['1', '2.1', '3', '4']]);
 });
 
 test('an act without articles is compared as a whole; a new note alone is no change', () => {
-  assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '2. Два'])).map((c) => [c.number, c.kind, c.now]), [['', 'changed', ['2. Два']]]);
+  assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '2. Два'])).map((c) => [c.number, c.kind, c.now]), [['', 'changed', [{ text: '2. Два', at: 1, part: '2' }]]]);
   assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '(п. 1 в ред. Приказа от 01.02.2026 N 5)'])), []);
 });
 
-test('changed paragraphs are paired and cut to the difference', () => {
-  const start = `1. ${'слово '.repeat(100)}`;
-  const [pair, extra] = changedParagraphs({ was: [`${start}три года`], now: [`${start}пять лет`, 'Новый абзац.'] }, 120);
-  assert.ok(pair.was!.startsWith('… ') && pair.was!.endsWith('три года') && pair.was!.length < 130);
-  assert.ok(pair.now!.endsWith('пять лет'));
-  assert.deepEqual(extra, { now: 'Новый абзац.' });
+test('punctuation alone is no change, a number is', () => {
+  const differ = (a: string, b: string) => compareTexts(actText([a]), actText([b])).length > 0;
+  assert.equal(differ('финансово - хозяйственной;', 'финансово-хозяйственной.'), false);
+  assert.equal(differ('Ставка 1,5 процента', 'Ставка 15 процентов'), true);
+  assert.equal(differ('в размере 1,5', 'в размере 15'), true);
+});
+
+test('a point of an act without articles, with the points below it', () => {
+  const text = actText(['3. Общее', '3.2. Старое', 'абзац', '3.2.1. Ниже', '3.3. Иное']);
+  assert.deepEqual([...narrow(text, parseScope('п. 3.2')).values()].map((u) => u.lines.map((l) => l.at)), [[1, 2, 3]]);
+  assert.equal(narrow(text, parseScope('9')).size, 0);
+});
+
+const lines = (...texts: string[]): Line[] => {
+  const unit = actText(texts).get('')!;
+  return unit.lines;
+};
+
+test('changed paragraphs are paired and cut to the words that differ', () => {
+  const filler = 'слово '.repeat(60);
+  const [pair, extra] = changedParagraphs({ was: lines(`1. ${filler}три года ${filler}конец`), now: lines(`1. ${filler}пять лет ${filler}конец, а по налогам - десять лет`, 'Новый абзац.') }, 300);
+  assert.ok(pair.was!.startsWith('… ') && pair.was!.includes('три года') && pair.was!.length < 310);
+  assert.ok(pair.now!.includes('пять лет') && pair.now!.endsWith('а по налогам - десять лет'), 'every change of a long paragraph is shown');
+  assert.deepEqual([pair.part, pair.paragraph], ['1', 0]);
+  assert.deepEqual(extra, { part: '1', paragraph: 1, now: 'Новый абзац.' });
+});
+
+test('the penalty of a new part is not set against that of another part', () => {
+  const penalty = (n: string) => `влечет наложение административного штрафа на граждан в размере ${n} рублей`;
+  const got = changedParagraphs({ was: lines('6. Старый состав', penalty('300')).slice(1), now: lines('4.1. Реклама по сетям связи', penalty('500')) }, 300);
+  assert.deepEqual(got.map((p) => [p.part, p.was !== undefined, p.now !== undefined]).sort(), [['4.1', false, true], ['4.1', false, true], ['6', true, false]]);
+  // The same text under another number is the same part.
+  const [moved] = changedParagraphs({ was: lines('5. Срок не может быть более трех лет со дня заключения договора'), now: lines('6. Срок не может быть более пяти лет со дня заключения договора') }, 300);
+  assert.ok(moved.was && moved.now);
 });
 
 test('editions follow each other by the day they take effect', () => {
@@ -47,9 +75,12 @@ test('editions follow each other by the day they take effect', () => {
 
 test('the Civil Code: history of article 196', { skip: !law }, async () => {
   const chain = editions(law!, 536617, '2026-10-30').editions;
-  const h = await changeHistory(law!, chain, { article: '196', since: '2013-01-01', until: '2026-06-30', timeLimit: 60_000, maxEntries: 40 });
+  const h = await changeHistory(law!, chain, { scope: parseScope('196'), since: '2013-01-01', until: '2026-06-30', timeLimit: 60_000, maxEntries: 40 });
   assert.deepEqual(h.entries.map((x) => x.edition.id), [536617, 153956, 146225]);
   assert.equal(h.stoppedAt, undefined);
+  const all = await changeHistory(law!, chain, { scope: parseScope('196'), until: '2026-06-30', timeLimit: 60_000, maxEntries: 40 });
+  assert.equal(all.entries.length, 3);
+  assert.ok(all.compared > 100);
   const cut = await changeHistory(law!, chain, { since: '2013-01-01', until: '2026-06-30', timeLimit: 60_000, maxEntries: 1 });
   assert.equal(cut.entries.length, 1);
   assert.ok(cut.stoppedAt! < '2026-06-10');

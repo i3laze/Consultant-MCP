@@ -10,6 +10,8 @@ const cp866 = new TextDecoder('ibm866');
 /** Card field ids established so far (DT1). */
 const F = {
   notes: 3,
+  statusReason: 43,
+  status: 56,
   authority: 4,
   kind: 5,
   date: 6,
@@ -78,6 +80,10 @@ export interface Card {
   firstEdition: number | null;
   topics: string[];
   notes: string;
+  /** Code of the status, finer than the one the index has: 1 repealed, 2 in force, 3 not yet, 33, 37, 61 (see STATUS_WORDS). */
+  statusCode: number | null;
+  /** Which act or court took the force away, in the words of the editors. */
+  statusReason: string;
   publication: string;
   hasText: boolean;
   /** Court practice: the database's own digest of the case, when the card has one. */
@@ -294,6 +300,8 @@ export class Bank {
       firstEdition: first?.length === 4 ? first.readUInt32LE(0) : null,
       topics: layout === 'material' ? [] : strings(f.get(F.topics)),
       notes: strings(f.get(F.notes)).join('\n'),
+      statusCode: f.get(F.status)?.length === 2 ? f.get(F.status)!.readUInt16LE(0) : null,
+      statusReason: strings(f.get(F.statusReason)).join(' ').trim(),
       publication: practice ? strings(f.get(P.publication)).join('\n') : isDate(f.get(F.publication)) ? '' : strings(f.get(F.publication)).join('\n'),
       hasText: st.texts.has(id),
       caseSummary: practice ? caseSummary(f) : null,
@@ -414,7 +422,7 @@ export class Bank {
    * предпринимателя" and its rate "0,5 базовой величины" are two), so two neighbouring paragraphs that hold
    * the needles only together are a hit as well, marked with `through` = the second paragraph.
    */
-  grep(id: number, needles: string[], limit = 20, context = 0): { index: number; through?: number; text: string }[] {
+  grep(id: number, needles: string[], limit = 20, context = 0, from = 0): { index: number; through?: number; text: string }[] {
     const all = this.paragraphs(id);
     const lows = needles.map((n) => n.toLowerCase());
     const has = (i: number) => {
@@ -422,8 +430,8 @@ export class Bank {
       return lows.map((n) => low.includes(n));
     };
     const hits: { index: number; through?: number; text: string }[] = [];
-    let next = all.length ? has(0) : [];
-    for (let i = 0; i < all.length && hits.length < limit; i++) {
+    let next = from < all.length ? has(from) : [];
+    for (let i = from; i < all.length && hits.length < limit; i++) {
       const here = next;
       next = i + 1 < all.length ? has(i + 1) : [];
       let last = i;

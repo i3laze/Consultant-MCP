@@ -37,8 +37,13 @@ export interface HigherCourts {
   main: CitedAct[];
 }
 
-/** One act under one name: the copies in two banks and the editions of a Plenum differ in the note on the edition only. */
+/**
+ * One act under one name. The copies in two banks are titled differently: kind, date and number tell an act of a supreme
+ * court; the editions of a Plenum without a number differ in the note on the edition only.
+ */
 export function actKey(title: string): string {
+  const act = /^(\S+) .{0,200}?от (\d\d\.\d\d\.\d{4}) N ([^\s"<>,]+)/.exec(title);
+  if (act && SUPREME.test(title.slice(0, 200))) return act.slice(1).join(' ').toLowerCase();
   return title.replace(/\s*\((?:ред\.|с изм\.|вместе с)[^()]*(?:\([^()]*\)[^()]*)*\)/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 

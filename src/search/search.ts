@@ -68,6 +68,8 @@ export interface Hit {
 export interface FormCount {
   form: string;
   documents: number;
+  /** Set on the first form of a `prefix*` that stands for more words than were searched. */
+  more?: true;
 }
 
 export interface BankResult {
@@ -94,8 +96,13 @@ export interface BankResult {
 /** Documents shown in `closest` when a search finds nothing. */
 export const CLOSEST = 3;
 
-/** Upper bound of forms a single `prefix*` may expand to. */
+/** Forms a single `prefix*` stands for at most, in a bank: the most used ones. */
 const MAX_WILDCARD_FORMS = 300;
+/** Documents of all its forms together: "пре*" has 23 million in one bank of courts, a minute of reading. */
+const MAX_WILDCARD_DOCUMENTS = 3_000_000;
+/** The same for a beginning of two or three letters, which says little about the word meant. */
+const SHORT_WILDCARD = 3;
+const MAX_SHORT_DOCUMENTS = 500_000;
 /** Upper bound of dictionary words scanned for the forms of one word under morphology (most are other words). */
 const MAX_STEM_FORMS = 20000;
 
@@ -244,16 +251,17 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   for (const group of req.groups) {
     const forms: FormCount[] = [];
     const keys = new Map<string, Buffer>();
+    let more = false;
     for (const raw of group) {
       const word = normalize(raw);
       if (word.endsWith('*')) {
         const prefix = encodeKey(word.slice(0, -1));
         if (!prefix || prefix.length < 2) throw new Error(`"${raw}": a wildcard needs at least 2 leading characters made of letters or digits`);
-        for (const k of words.keysWithPrefix(prefix, MAX_WILDCARD_FORMS)) {
-          if (isWordKey(k.key)) keys.set(decodeKey(k.key), k.key);
-        }
-        for (const k of delta?.keysWithPrefix(prefix, MAX_WILDCARD_FORMS) ?? []) {
-          if (k.documents > 0 && isWordKey(k.key)) keys.set(decodeKey(k.key), k.key);
+        const room = word.length - 1 > SHORT_WILDCARD ? MAX_WILDCARD_DOCUMENTS : MAX_SHORT_DOCUMENTS;
+        for (const index of [words, delta]) {
+          const used = mostUsed(index?.keysWithPrefix(prefix, MAX_STEM_FORMS) ?? [], room);
+          for (const k of used.keys) if (k.documents > 0) keys.set(decodeKey(k.key), k.key);
+          more ||= used.more;
         }
       } else {
         const key = encodeKey(word);
@@ -294,6 +302,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
       for (const id of p.ids) ids.add(id);
     }
     forms.sort((a, b) => b.documents - a.documents);
+    if (more && forms.length) forms[0].more = true;
     groupForms.push(forms);
     groupKeys.push([...keys.values()]);
     groupIds.push(ids);
@@ -507,17 +516,24 @@ export function warmBank(bank: Bank): void {
   }
 }
 
+/** Of the words with a beginning the most used: by the alphabet "дет*" would end before "дети". */
+function mostUsed(found: { key: Buffer; documents: number }[], room = Infinity): { keys: { key: Buffer; documents: number }[]; more: boolean } {
+  const all = found.filter((k) => isWordKey(k.key)).sort((a, b) => b.documents - a.documents);
+  let n = 0;
+  for (let sum = 0; n < all.length && n < MAX_WILDCARD_FORMS; n++) {
+    sum += all[n].documents;
+    if (n && sum > room) break;
+  }
+  return { keys: all.slice(0, n), more: n < all.length };
+}
+
 /** Word forms in the bank's dictionary that start with `prefix`, most frequent first. */
 export function expandPrefix(bank: Bank, prefix: string, limit: number): FormCount[] {
   const key = encodeKey(normalize(prefix));
   if (!key || key.length < 2) throw new Error('Give at least 2 leading letters or digits');
-  return indexOf(bank)
-    .words()
-    .keysWithPrefix(key, MAX_WILDCARD_FORMS)
-    .filter((k) => isWordKey(k.key))
-    .map((k) => ({ form: decodeKey(k.key), documents: k.documents }))
-    .sort((a, b) => b.documents - a.documents)
-    .slice(0, limit);
+  return mostUsed(indexOf(bank).words().keysWithPrefix(key, MAX_STEM_FORMS))
+    .keys.slice(0, limit)
+    .map((k) => ({ form: decodeKey(k.key), documents: k.documents }));
 }
 
 function union(a: number[], b: number[]): number[] {

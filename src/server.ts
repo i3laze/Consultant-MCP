@@ -11,9 +11,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
 import { unpackDate } from './format/dates.js';
-import { higherCourts } from './index/highercourts.js';
+import type { Card } from './base/bank.js';
+import { actKey, higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
-import { indexOf } from './search/bankindex.js';
+import { fold, indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { type CodeCondition, hasConditions, listValues } from './search/requisites.js';
 import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans,
@@ -21,21 +22,21 @@ import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phra
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
 import { aroundMatches, passages, snippets } from './search/snippet.js';
-import { bankGroup, GROUP_NAMES } from './bankgroups.js';
+import { bankGroup, bankRank, GROUP_NAMES } from './bankgroups.js';
 import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
-import { changedParagraphs, changeHistory, type EditionChanges } from './index/changes.js';
+import { changedParagraphs, changeHistory, parseScope, type EditionChanges } from './index/changes.js';
 import { editions, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
-import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
+import { bankTitle, formerLabels, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
 import { outline, unitRange, type Unit } from './outline.js';
 import { contentsOf, notesOf } from './index/annotations.js';
 import { attachmentsOf, type Attachment } from './index/attachments.js';
 import { fileText } from './format/filetext.js';
-import { FACETS, FACET_FIELDS, findRubrics, rubricatorOf, type Facet, type Rubric } from './index/rubricator.js';
+import { FACETS, FACET_FIELDS, findRubrics, looserTexts, rubricatorOf, type Facet, type Rubric } from './index/rubricator.js';
 import {
   changelog,
   FEEDBACK_REPO,
@@ -279,6 +280,25 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, wi
   for (let i = 0; i < top.length; i++) hits[i] = top[i];
 }
 
+/** Statuses of a document other than plainly in force, by the code of its card. */
+const STATUS_WORDS: Record<number, string> = {
+  1: 'no longer in force: repealed or overturned',
+  3: 'not yet in force',
+  33: 'no longer applied: its time or purpose has passed',
+  37: 'changed or overturned in part',
+  61: 'not applied: lost force in fact or declared unlawful by a court',
+};
+const REASON_CHARS = 300;
+
+/** Status of a document that is not simply in force, and what took the force away. */
+function statusOf(c: Card): { status?: string; status_reason?: string } {
+  const status = STATUS_WORDS[c.statusCode ?? 0];
+  if (!status) return {};
+  // The reason of a change in part stands in the notes only.
+  const reason = c.statusReason || (c.statusCode === 37 ? (c.notes.split('\n').find((l) => /измен|отмен/i.test(l)) ?? '') : '');
+  return { status, ...(reason ? { status_reason: reason.length > REASON_CHARS ? `${reason.slice(0, REASON_CHARS)} …` : reason } : {}) };
+}
+
 /** Updates come about monthly; a database older than this missed at least two of them. */
 const STALE_DAYS = 70;
 
@@ -304,7 +324,7 @@ function staleWarning(base: Base): string | undefined {
   if (!asOf) return undefined;
   const days = Math.floor((Date.now() - Date.parse(`${asOf}T00:00:00`)) / 86_400_000);
   if (days <= STALE_DAYS) return undefined;
-  return `The database ${base.root} is current as of ${asOf} (${days} days ago): acts adopted or changed since then are missing. Tell the user and suggest installing the ConsultantPlus update.`;
+  return `Current as of ${asOf} (${days} days ago), later acts are missing: tell the user once and suggest the ConsultantPlus update.`;
 }
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
@@ -432,15 +452,24 @@ part(
       bank: bankArg,
       id: idArg,
       contains: z.array(z.string().min(1)).min(1).max(8).describe('Substrings that must all occur in the paragraph; of a long paragraph the places around them are shown, […] = cut'),
+      from_paragraph: z.number().int().min(0).default(0),
       limit: z.number().int().min(1).max(200).default(20),
       context: z.number().int().min(0).max(5).default(0).describe('Neighbouring paragraphs to include on each side'),
     },
   },
-  guarded(({ bank, id, contains, limit, context }: { bank: string; id: number; contains: string[]; limit: number; context: number }) => {
+  guarded(({ bank, id, contains, from_paragraph, limit, context }: { bank: string; id: number; contains: string[]; from_paragraph: number; limit: number; context: number }) => {
     const b = resolveBank(bank);
-    const hits = b.grep(id, contains, limit);
+    const hits = b.grep(id, contains, limit, 0, from_paragraph);
     const notes = safeNotes(b, id);
     const all = b.paragraphs(id);
+    const last = hits[hits.length - 1];
+    const next = hits.length >= limit && (last.through ?? last.index) + 1 < all.length ? (last.through ?? last.index) + 1 : undefined;
+    // Changes to come and doubts of the editors stand in their notes, not in the text.
+    const lows = contains.map((c) => c.toLowerCase());
+    const inNotes = [...notes]
+      .filter(([i, note]) => i >= from_paragraph && (next === undefined || i < next) && lows.every((c) => note.toLowerCase().includes(c)))
+      .slice(0, limit)
+      .map(([index, note]) => ({ index, note: aroundMatches(note, contains) ?? note, url: urlOf(b, id, Math.min(index, all.length - 1)) }));
     // With context the matches near each other make one passage, or the same paragraphs would come several times.
     const around = (): Record<string, unknown>[] =>
       passages(hits, context, all.length).map(({ from, to, matches }) => {
@@ -455,13 +484,14 @@ part(
       id,
       ...endedEdition(b, id, b.card(id)),
       found: hits.length,
-      limit_reached: hits.length >= limit,
+      ...(next === undefined ? {} : { next_paragraph: next, note: 'more may follow: repeat with from_paragraph = next_paragraph' }),
       ...(context ? { passages: around() } : {}),
       paragraphs: context ? undefined : hits.map((h) => {
         const note = notes.get(h.index);
         const cut = aroundMatches(h.text, contains);
         return { ...h, ...(cut ? { text: cut, whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
       }),
+      ...(inNotes.length ? { in_editors_notes: inNotes } : {}),
     };
   }),
 );
@@ -496,7 +526,7 @@ part(
         .describe('words = all title words anywhere in the title; phrase = adjacent, in order («базовой величины» without «базовой арендной величины»)'),
       distance: z.number().int().min(2).max(1000).default(20).describe('Window in words for mode=near'),
       all_editions: z.boolean().default(false).describe('Also return superseded and future editions'),
-      in_force: z.boolean().default(false).describe('Leave out repealed acts and acts not yet in force (documents without a status, e.g. court practice, stay)'),
+      in_force: z.boolean().default(false).describe('Leave out repealed acts, those not yet in force or no longer applied, and decisions overturned as a whole'),
       fragments: z.number().int().min(1).max(5).default(1).describe('How many matching paragraphs to show per document'),
       morphology: z.boolean().default(true).describe('Match other inflected forms of words written alone; false = exact forms only'),
       sort: z.enum(['relevance', 'date']).default('relevance'),
@@ -542,6 +572,8 @@ part(
     if (!a.banks?.length) for (const b of base.installedBanks()) { const p = b.problem(); if (p) skipped[b.name] = p; }
     // One list of word groups per alternative query; a title-only search has the title as its one "alternative".
     const shown = alternatives.length ? alternatives : titles.length ? titles.map((t) => t.groups) : [[]];
+    /** "alternative/group" of the words with * that stand for more forms than were searched. */
+    const cutForms = new Set<string>();
     const formTotals: Map<string, number>[][] = shown.map((gs) => gs.map(() => new Map()));
     // Only the hits that can be shown are kept, not the millions a common word finds; total counts them all.
     const hits: Hit[] = [];
@@ -583,6 +615,7 @@ part(
       r.groups.forEach((gs, alt) => {
         if (gs.length !== formTotals[alt]?.length) return;
         gs.forEach((forms, g) => {
+          if (forms.some((f) => f.more)) cutForms.add(`${alt}/${g}`);
           for (const f of forms) formTotals[alt][g].set(f.form, (formTotals[alt][g].get(f.form) ?? 0) + f.documents);
         });
       });
@@ -632,6 +665,8 @@ part(
         out.date ??= card.date;
         out.title = card.title;
         if (card.editionFrom) out.edition_from = card.editionFrom;
+        // The day an act waited for may have come since the update.
+        if (h.notInForce || card.statusCode !== 3) Object.assign(out, statusOf(card));
         Object.assign(out, endedEdition(bank, h.id, card, !a.all_editions));
         const rubrics = cardRubrics(bank, h.id);
         if (rubrics.outcome.length) out.outcome = rubrics.outcome.map(ownName);
@@ -665,7 +700,7 @@ part(
     for (; taken < hits.length && results.length < a.limit; taken++) {
       const r = present(hits[taken], true);
       // The same title and date in another bank is the same document: the first one names the others.
-      const key = `${r.date}\n${r.title}`;
+      const key = `${r.date}\n${r.bank === 'LAW' || isCourtBank(String(r.bank)) ? actKey(String(r.title)) : r.title}`;
       const known = r.title ? copies.get(key) : undefined;
       const others = (known?.also_in ?? []) as { bank: unknown; id: unknown }[];
       if (known && known.bank !== r.bank && !others.some((o) => o.bank === r.bank)) {
@@ -720,6 +755,12 @@ part(
         withoutFilters.without_only = only;
       }
     }
+    // Court practice names the court in the title only.
+    let authorityNote: string | undefined;
+    if (!hits.length && a.authority && targets.length <= AUTHORITY_BANKS) {
+      const without = targets.filter((b) => searchable(b) && !listValues(b, 'authority', '', 1).length).map((b) => b.name);
+      if (without.length) authorityNote = `No authority is recorded in ${without.join(', ')}: search without it, or with the name of the court in title`;
+    }
     // The same for the words of the query: which one no document has together with the others.
     let withoutWord: Record<string, number> | undefined;
     if (!hits.length && alternatives.length === 1 && !altPhrases[0].length && groups.length > 1 && groups.length <= MAX_WORDS_TRIED) {
@@ -747,7 +788,7 @@ part(
       rubrics: chosen.length
         ? Object.fromEntries(chosen.map(({ facet, rubrics }) => [facet, { matched: rubrics.length, first: rubrics.slice(0, SHOWN_RUBRICS).map(rubricPath) }]))
         : undefined,
-      word_forms: wordForms(shown, forms, hits.length ? 6 : 20),
+      word_forms: wordForms(shown, forms, hits.length ? 4 : 12, cutForms),
       database: a.banks?.length ? undefined : base.root,
       current_as_of: [...searchedBases].map(baseCurrentAsOf).filter(Boolean).join(', ') || undefined,
       warning: [...searchedBases].map(staleWarning).filter(Boolean).join(' ') || undefined,
@@ -760,8 +801,9 @@ part(
       without_filters: withoutFilters,
       without_word: withoutWord,
       higher_courts: higher,
-      results,
-      closest,
+      authority_note: authorityNote,
+      results: results.map(untitled),
+      closest: closest?.map(untitled),
     };
   }),
 );
@@ -793,7 +835,9 @@ part(
   },
   guarded(({ field, contains, bank, limit }: { field: 'kind' | 'authority' | 'number'; contains: string; bank: string; limit: number }) => {
     const b = bank ? resolveBank(bank) : largestBank();
-    return { bank: b.name, field, values: Object.fromEntries(listValues(b, field, contains, limit).map((v) => [v.value, v.documents])) };
+    const found = listValues(b, field, contains, limit);
+    const none = !found.length && (!contains || !listValues(b, field, '', 1).length);
+    return { bank: b.name, field, values: Object.fromEntries(found.map((v) => [v.value, v.documents])), ...(none ? { note: `${b.name} does not record this field: do not search by it there` } : {}) };
   }),
 );
 
@@ -811,10 +855,16 @@ part(
     const b = bank ? resolveBank(bank) : undefined;
     const all = rubricsOf(b ?? largestBank())?.[facet];
     if (!all?.size) throw new CallError(NO_RUBRICS);
-    const found = text.trim() ? findRubrics(all, text) : [...all.values()].filter((r) => !r.level || facet === 'outcome');
+    const banks = b ? [b] : lib.findBank(largestBank().name)!.base.installedBanks();
+    const look = (words: string) => {
+      const found = words.trim() ? findRubrics(all, words) : [...all.values()].filter((r) => !r.level || facet === 'outcome');
+      return { words, found, own: facet === 'topic' ? ownRubrics(banks, words, found.length > 0) : [] };
+    };
+    let looked = look(text);
+    for (const looser of looserTexts(text)) if (!looked.found.length && !looked.own.length) looked = look(looser);
+    const { found, own } = looked;
     const counts = b && indexOf(b).codeCounts(FACET_FIELDS[facet]);
     const lines = found.map((r) => (counts ? `${rubricPath(r)} [${counts.get(r.code) ?? 0}]` : rubricPath(r)));
-    const own = facet === 'topic' ? ownRubrics(b ? [b] : lib.findBank(largestBank().name)!.base.installedBanks(), text, found.length > 0) : [];
     // One dictionary may serve several banks: a rubric is named once, with the banks that use it.
     const usedIn = new Map<string, string[]>();
     for (const { bank: owner, field, rubrics } of own) {
@@ -829,6 +879,7 @@ part(
       bank: b?.name,
       field: facet,
       total: lines.length,
+      ...(lines.length && looked.words !== text ? { near: `no rubric holds these words as written; found by "${looked.words}"` } : {}),
       rubrics: lines.slice(0, limit),
       note: counts ? 'In brackets: documents that carry this very rubric, those of the rubrics below it not included; one document may carry several.' : undefined,
     };
@@ -836,8 +887,17 @@ part(
 );
 
 const NO_RUBRICS = 'this database has no classifier (SYSTEM\\RUBRICATOR.CFG), so topic, dispute and outcome cannot be used: search by words';
+/** Banks looked at for whether they record the authority at all. */
+const AUTHORITY_BANKS = 12;
+/** The link holds the title: once is enough. */
+const untitled = (r: Record<string, unknown>): Record<string, unknown> => {
+  if (!r.link) return r;
+  const { title: _, ...rest } = r;
+  return rest;
+};
 /** Rubrics named in an answer, as a check that the words were understood. */
 const SHOWN_RUBRICS = 12;
+const NEAR_RUBRICS = 6;
 /** Topics shown in a card; a code carries hundreds. */
 const MAX_CARD_TOPICS = 40;
 
@@ -852,7 +912,12 @@ function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { fa
     if (!text) continue;
     const all = targets.length ? rubricsOf(targets[0])?.[facet] : undefined;
     if (!all?.size) throw new CallError(NO_RUBRICS);
-    const common = findRubrics(all, text);
+    const named = findRubrics(all, text);
+    // The exact name of a result or a category means that one, not every rubric with these words in it:
+    // "Сведения включены в РНП" stands in "Отказано во включении сведений в РНП" as well.
+    const bare = (name: string): string => fold(name.replace(/^\d+(\.\d+)*\.?\s+/, ''));
+    const exact = facet !== 'topic' && /\s/.test(text) ? named.filter((r) => r.path.some((name) => bare(name) === fold(text))) : [];
+    const common = exact.length ? exact : named;
     const condition: CodeCondition = { fields: FACET_FIELDS[facet], codes: common.map((r) => r.code) };
     const rubrics = [...common];
     if (facet === 'topic') {
@@ -863,7 +928,14 @@ function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { fa
       }
     }
     if (!rubrics.length) {
-      throw new CallError(`${facet} "${text}": no rubric holds all these words. Use fewer words, or see the rubrics with vocabulary field=${facet}`);
+      const near = new Set<string>();
+      for (const looser of looserTexts(text)) {
+        if (near.size) break;
+        for (const r of findRubrics(all, looser)) near.add(rubricPath(r));
+        if (facet === 'topic') for (const o of ownRubrics(targets, looser, near.size > 0)) for (const r of o.rubrics) near.add(rubricPath(r));
+      }
+      const some = [...near].slice(0, NEAR_RUBRICS);
+      throw new CallError(`${facet} "${text}": no rubric holds all these words. ${some.length ? `Near: ${some.join('; ')}. Search by the number or the words of one of them` : `Use fewer words, or see the rubrics with vocabulary field=${facet}`}`);
     }
     out.push({ facet, rubrics, condition });
   }
@@ -913,7 +985,7 @@ const ownName = (path: string): string => path.split(' > ').pop()!;
  * The words as they were searched: for each one that stood for several forms, the most used of them; a form that is
  * in no index is named as such. A word searched as written and found needs no line.
  */
-function wordForms(shown: string[][][], forms: [string, number][][][], most: number): Record<string, string> | undefined {
+function wordForms(shown: string[][][], forms: [string, number][][][], most: number, cut: ReadonlySet<string>): Record<string, string> | undefined {
   const out: Record<string, string> = {};
   shown.forEach((groups, alt) =>
     groups.forEach((group, g) => {
@@ -922,6 +994,7 @@ function wordForms(shown: string[][][], forms: [string, number][][][], most: num
       const absent = all.filter(([, n]) => n === 0).map(([f]) => f);
       const parts: string[] = [];
       if (found.length > 1) parts.push(`${found.slice(0, most).join(', ')}${found.length > most ? `, … ${found.length} forms in all` : ''}`);
+      if (cut.has(`${alt}/${g}`)) parts.push('only the most used words were searched, others may be missed: write more of the word before *');
       if (absent.length) parts.push(`not in the index: ${absent.join(', ')}`);
       if (parts.length) out[group.join('|')] = parts.join('; ');
     }),
@@ -933,10 +1006,10 @@ function wordForms(shown: string[][][], forms: [string, number][][][], most: num
 function higherCourtsOf(base: Base, cases: Hit[], shown: Record<string, unknown>[]): Record<string, unknown> | undefined {
   if (!cases.length || !shown.some((r) => isCourtBank(String(r.bank)))) return undefined;
   const found = higherCourts(base, cases, baseCurrentAsOf(base) ?? today());
-  const inResults = new Set(shown.map((r) => `${r.bank}/${r.id}`));
+  const inResults = new Set(shown.flatMap((r) => [`${r.bank}/${r.id}`, actKey(String(r.title))]));
   const view = (acts: typeof found.recent): Record<string, unknown>[] =>
     acts
-      .filter((a) => !inResults.has(`${a.bank.name}/${a.id}`))
+      .filter((a) => !inResults.has(`${a.bank.name}/${a.id}`) && !inResults.has(actKey(a.title)))
       .map((a) => {
         const url = urlOf(a.bank, a.id);
         return { bank: a.bank.name, id: a.id, cited_by: a.cases, ...(url ? { link: markdownLink(a.title, url) } : { title: a.title }) };
@@ -1047,6 +1120,7 @@ function cardView(b: Bank, id: number) {
     topics: c.topics.length ? c.topics : cardTopics(b, id),
     ...(dispute.length ? { dispute } : {}),
     ...(outcome.length ? { outcome } : {}),
+    ...statusOf(c),
     notes: c.notes,
     publication: c.publication,
     has_text: c.hasText,
@@ -1365,7 +1439,7 @@ function brief(b: Bank, id: number, label?: number | null): Record<string, unkno
   const root = lib.findBank(b.name)?.base.root;
   const url = root ? labelUrl(root, b.name, id, label, LINK_PORT) : undefined;
   if (url) out.link = markdownLink(title, url);
-  return out;
+  return untitled(out);
 }
 
 part(
@@ -1376,7 +1450,7 @@ part(
       id: idArg,
       direction: z.enum(['outgoing', 'incoming']),
       paragraph: z.number().int().min(0).optional().describe('Only links from (outgoing) or to (incoming) this paragraph'),
-      from_banks: z.array(z.string()).max(40).optional().describe('incoming only: limit the linking documents to these banks'),
+      from_banks: z.array(z.string()).max(40).optional().describe('incoming only: limit the linking documents to these banks or groups of banks, as in search'),
       limit: z.number().int().min(1).max(100).default(25),
       offset: z.number().int().min(0).default(0),
     },
@@ -1425,23 +1499,34 @@ part(
       return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + page.length}`, documents: page };
     }
 
-    let label: number | undefined;
+    let labels: number[] | undefined;
+    const former = formerLabels(b, a.id);
     if (a.paragraph !== undefined) {
       const l = labelOfParagraph(b, a.id, a.paragraph);
       if (l === null) throw new Error(`Paragraph ${a.paragraph} of this document cannot be addressed by links`);
-      label = l;
+      labels = [l, ...[...former].filter(([, now]) => now === l).map(([old]) => old)];
     }
-    const from = a.from_banks?.map((n) => resolveBank(n));
-    const found = incomingLinks(base, b, a.id, { from, label, places: a.paragraph === undefined });
+    const from = a.from_banks && resolveBanks(a.from_banks, base);
+    const found = incomingLinks(base, b, a.id, { from, labels, places: a.paragraph === undefined });
     const perBank: Record<string, number> = {};
-    const flat: { bank: Bank; id: number }[] = [];
+    const lists: { bank: Bank; ids: number[] }[] = [];
     const cited = new Map<number, number>();
     for (const f of found) {
       const src = base.bank(f.bank);
       if (!src || !f.ids.length) continue;
       perBank[f.bank] = f.ids.length;
-      for (let i = f.ids.length - 1; i >= 0; i--) flat.push({ bank: src, id: f.ids[i] });
-      for (const p of f.places ?? []) if (p.label !== null) cited.set(p.label, (cited.get(p.label) ?? 0) + p.documents);
+      lists.push({ bank: src, ids: f.ids });
+      for (const p of f.places ?? []) {
+        const l = p.label === null ? null : (former.get(p.label) ?? p.label);
+        if (l !== null) cited.set(l, (cited.get(l) ?? 0) + p.documents);
+      }
+    }
+    // The newest of every bank in turn, the banks by weight: one bank with thousands does not hide the others.
+    lists.sort((x, y) => bankRank(x.bank.name) - bankRank(y.bank.name) || y.ids.length - x.ids.length);
+    const total = lists.reduce((n, l) => n + l.ids.length, 0);
+    const flat: { bank: Bank; id: number }[] = [];
+    for (let round = 1; flat.length < Math.min(total, a.offset + a.limit); round++) {
+      for (const l of lists) if (round <= l.ids.length) flat.push({ bank: l.bank, id: l.ids[l.ids.length - round] });
     }
     let mostCited: unknown[] | undefined;
     if (cited.size) {
@@ -1458,7 +1543,7 @@ part(
     const page = flat.slice(a.offset, a.offset + a.limit).map((d) => brief(d.bank, d.id));
     return {
       ...head,
-      total: flat.length,
+      total,
       per_bank: perBank,
       ...(mostCited?.length ? { most_cited_paragraphs: mostCited } : {}),
       showing: `${a.offset + 1}..${a.offset + page.length}`,
@@ -1476,31 +1561,40 @@ const isoDate = z.string().regex(/^\d{4}-\d\d-\d\d$/);
 /** Comparing the texts of editions: 20-80 ms each, a code has hundreds. */
 const HISTORY_TIME = 12_000;
 const HISTORY_EDITIONS = 40;
-/** Characters of changed text in one answer, of one paragraph, and paragraphs of one article. */
+/** Characters of changed text in one answer (of one edition only: more), of one paragraph, and paragraphs of one article. */
 const HISTORY_CHARS = 10_000;
-const CHANGED_CHARS = 350;
+const ONE_EDITION_CHARS = 25_000;
+const CHANGED_CHARS = 700;
+const ONE_PARAGRAPH_CHARS = 3000;
 const CHANGED_PARAGRAPHS = 6;
-/** Articles named per edition. */
+/** Articles named per edition; of a single edition all are. */
 const CHANGED_ARTICLES = 80;
 
 async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { article?: string; since?: string; until?: string }): Promise<Record<string, unknown>> {
-  const history = await changeHistory(b, chain.editions, { ...q, timeLimit: HISTORY_TIME, maxEntries: HISTORY_EDITIONS });
-  if (q.article && history.compared && !history.seen) {
-    throw new CallError(`no article ${q.article} in the editions compared${history.stoppedAt ? ` (back to ${history.stoppedAt})` : ''}. See read what=outline`);
+  const scope = q.article ? parseScope(q.article) : undefined;
+  if (scope && !scope.chapter && !scope.articles?.length) throw new CallError(`"${q.article}" is no number of an article or chapter`);
+  const history = await changeHistory(b, chain.editions, { scope, since: q.since, until: q.until, timeLimit: HISTORY_TIME, maxEntries: HISTORY_EDITIONS });
+  if (scope && history.compared && !history.seen) {
+    throw new CallError(`no ${q.article} in the editions compared${history.stoppedAt ? ` (back to ${history.stoppedAt})` : ''}. See read what=outline`);
   }
-  let room = HISTORY_CHARS;
-  const texts = (c: EditionChanges['changes'][number]): Record<string, unknown> => {
-    const pairs = changedParagraphs(c, CHANGED_CHARS);
+  const single = history.entries.length === 1;
+  let room = single ? ONE_EDITION_CHARS : HISTORY_CHARS;
+  let left = false;
+  type Change = EditionChanges['changes'][number];
+  const texts = (c: Change): Record<string, unknown> => {
+    const pairs = changedParagraphs(c, single ? ONE_PARAGRAPH_CHARS : CHANGED_CHARS);
     const shown: typeof pairs = [];
     for (const p of pairs) {
       const size = (p.was?.length ?? 0) + (p.now?.length ?? 0);
-      if (shown.length >= CHANGED_PARAGRAPHS || size > room) break;
+      if ((!single && shown.length >= CHANGED_PARAGRAPHS) || size > room) break;
       room -= size;
       shown.push(p);
     }
+    left ||= pairs.length > shown.length || (!single && shown.some((p) => p.cut));
     return { ...(shown.length ? { paragraphs: shown } : {}), ...(pairs.length > shown.length ? { paragraphs_left_out: pairs.length - shown.length } : {}) };
   };
-  const entry = ({ edition: e, previousId, changes }: EditionChanges): Record<string, unknown> => {
+  const kindOf = (c: Change): Record<string, unknown> => (c.kind === 'changed' ? {} : { article_was: c.kind });
+  const entry = ({ edition: e, previousId, changes, acts: headingActs }: EditionChanges): Record<string, unknown> => {
     const acts = [...new Set(changes.flatMap((c) => c.acts))];
     const head = {
       id: e.id,
@@ -1508,18 +1602,24 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
       valid_from: e.from,
       edition_date: e.editionDate,
       ...(e.place === 'future' ? { place: e.place } : {}),
-      ...(acts.length ? { amended_by: acts } : {}),
+      // The notes of the article may name no act: then those that made this edition of the whole act.
+      ...(acts.length ? { amended_by: acts } : headingActs.length ? { edition_made_by: headingActs } : {}),
     };
-    const url = urlOf(b, e.id);
-    const whole = changes.length === 1 && (q.article || !changes[0].number) ? changes[0] : undefined;
-    if (whole) return { ...head, ...(whole.kind === 'changed' ? {} : { article: whole.kind }), ...texts(whole), url };
+    const first = changes.length === 1 ? changes[0].now[0]?.at : undefined;
+    const url = urlOf(b, e.id, first);
+    if (changes.length === 1 && (scope?.articles?.length === 1 || !changes[0].number)) return { ...head, ...kindOf(changes[0]), ...texts(changes[0]), url };
+    if (scope) return { ...head, articles: changes.map((c) => ({ article: c.number, ...kindOf(c), ...texts(c) })), url };
     const lists: Record<string, unknown> = {};
+    const most = single ? Infinity : CHANGED_ARTICLES;
     for (const kind of ['changed', 'added', 'repealed', 'removed'] as const) {
       const numbers = changes.filter((c) => c.kind === kind).map((c) => c.number);
-      if (numbers.length) lists[kind] = numbers.length > CHANGED_ARTICLES ? `${numbers.slice(0, CHANGED_ARTICLES).join(', ')} … ${numbers.length} in all` : numbers.join(', ');
+      if (numbers.length > most) left = true;
+      if (numbers.length) lists[kind] = numbers.length > most ? `${numbers.slice(0, most).join(', ')} … ${numbers.length} in all` : numbers.join(', ');
     }
     return { ...head, articles: lists, url };
   };
+  const changes = history.entries.map(entry);
+  const unfinished = history.stoppedAt && `Editions valid from ${history.stoppedAt} and earlier are NOT compared yet: call again with until=${history.stoppedAt} for them.`;
   return {
     bank: b.name,
     title: b.card(id).title,
@@ -1530,8 +1630,10 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
     until: q.until,
     editions_compared: history.compared,
     ...(chain.complete ? {} : { note: 'only this document is known: the bank has no index of editions, so nothing could be compared' }),
-    ...(history.stoppedAt ? { unfinished: `Not compared: editions valid from ${history.stoppedAt} and earlier. Call again with until=${history.stoppedAt} for them.` } : {}),
-    changes: history.entries.map(entry),
+    ...(unfinished ? { unfinished } : {}),
+    ...(left ? { left_out: 'Some changes are not shown. For all of one edition call with since and until = its valid_from; article takes a number, several, or a chapter.' } : {}),
+    // An empty list reads as "never changed".
+    ...(changes.length || !history.compared ? { changes } : { result: unfinished ? 'no change in the editions compared so far; earlier ones are open' : 'the text is the same in all editions compared' }),
   };
 }
 
@@ -1543,7 +1645,7 @@ part(
       id: idArg,
       on_date: isoDate.optional().describe('Date to resolve the edition in force for, YYYY-MM-DD'),
       all: z.boolean().default(false).describe('List every edition; an act may have hundreds'),
-      article: z.string().max(20).optional().describe('Number of an article, "95" or "7.30.1": when and how its text changed, newest first'),
+      article: z.string().max(200).optional().describe('When and how the text changed, newest first: number of an article ("95", "7.30.1"), several ("81, 193"), a chapter ("глава 26.2"), a point of an act without articles ("3.2")'),
       since: isoDate.optional().describe('What changed in the act in editions valid from this date on, article by article; with article, only that one'),
       until: isoDate.optional().describe('With article or since: only editions valid from this date or earlier'),
     },
@@ -1551,7 +1653,7 @@ part(
   guarded(async (a: { bank: string; id: number; on_date?: string; all: boolean; article?: string; since?: string; until?: string }) => {
     const b = resolveBank(a.bank);
     const chain = editions(b, a.id, a.on_date);
-    const article = a.article?.trim().replace(/^(статья|ст\.?)\s*/i, '');
+    const article = a.article?.trim();
     if (article || a.since) return changesAnswer(b, a.id, chain, { article: article || undefined, since: a.since, until: a.until });
     if (a.until) throw new CallError('until goes with article or since');
     // Those around the date, the current one, the changes to come and the one asked about.
@@ -1620,7 +1722,7 @@ server.registerTool(
       'Current editions only unless all_editions. Nothing found: other_banks, closest, title_matches, without_filters, without_word say what is in the way. skipped_banks: damaged, not searched - tell the user. ' +
       'The title of a court decision is an editors\' digest and may be wrong: check the reason in the text. ' +
       'Results carry snippet, paragraph and link: cite every act you name with it; files = attached files (read attachments); also_in = its copies. ' +
-      'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law; in_force_today = this edition has ended: read and cite that id instead. ' +
+      'edition_from = date this edition took effect; not_in_force = not current law, or an overturned decision: status, status_reason say why; in_force_today = this edition has ended: read and cite that id instead. ' +
       'current_as_of: mention it when recent law matters; a warning goes to the user once. ' +
       'Then: read (text, article, outline), card, editions, links.',
     inputSchema: parts.get('search')!.schema.shape,
@@ -1639,7 +1741,7 @@ server.registerTool(
       'article = one article (Статья) by number, or a chapter, section, § (unit), from its heading to the next unit; numbers as written: "101", "101-1", "IV"; ' +
       'outline = the table of contents, one line "<paragraph> <heading>"; use it for a long act, then article or text; ' +
       'text = paragraphs in pages from from_paragraph (next_paragraph continues); ' +
-      'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; ' +
+      'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; in_editors_notes = found in the notes of the editors; ' +
       'a table cell is a paragraph of its own, so two neighbouring paragraphs holding the substrings only together (a table row: item and rate) are a hit too, with `through` = the second index; ' +
       'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits; truncated: go on from next_paragraph. ' +
       'attachments = files attached to the document (forms, tables, scans; card lists their names): link downloads the file, number = text of that one (DOCX, XLSX, RTF, HTML). ' +
@@ -1654,7 +1756,7 @@ server.registerTool(
       unit: z.enum(UNITS).optional().describe('article: unit to read, default article'),
       occurrence: z.number().int().min(1).max(20).optional().describe('article: which match when the number occurs several times'),
       depth: z.enum(UNITS).optional().describe('outline: smallest unit to list; omitted = the contents of the database'),
-      from_paragraph: z.number().int().min(0).optional().describe('text: first paragraph; outline: headings from this paragraph on'),
+      from_paragraph: z.number().int().min(0).optional().describe('text, find: first paragraph; outline: headings from this paragraph on'),
       contains: z.array(z.string().min(1)).min(1).max(8).optional().describe('find: substrings that must all occur in a paragraph'),
       context: z.number().int().min(0).max(5).optional().describe('find: neighbouring paragraphs on each side; near matches then come as one passage'),
       items: parts.get('read_fragments')!.schema.shape.items.optional().describe('fragments: places to read'),
@@ -1705,8 +1807,8 @@ server.registerTool(
       'on a date (today by default); of a long list those around the date, the current and the future ones. Each edition is a separate document id. Use it before quoting a norm and to find the text that applied on the date of the facts. ' +
       'place: current, superseded or future (counted on today); in_force_on_date is counted on on_date. A future edition is a change already adopted ' +
       'but not yet in force (принятые, но не вступившие в силу изменения): it answers "what changes next year". No future edition = no such change in the database. ' +
-      'What changed (история изменений статьи, что изменилось за год): article = when and how one article changed, was / now; since = which articles changed in the editions valid from that date, ' +
-      'coming ones included; both = that article since then. The texts of the editions are compared; amended_by names the amending acts. unfinished says how to go on.',
+      'What changed (история изменений статьи, что изменилось за год): article = when and how an article, several, a chapter or a point changed, was / now, only the changed words of a long paragraph; since = which articles changed in the editions valid from that date, ' +
+      'coming ones included; both = that article since then. The texts of the editions are compared; amended_by names the amending acts. edition_made_by = acts that made the whole edition, when the article does not name its own. unfinished = earlier editions still open: go on as it says.',
     inputSchema: parts.get('get_editions')!.schema.shape,
     annotations: READ_ONLY,
   },

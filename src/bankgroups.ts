@@ -31,6 +31,17 @@ export function isCourtBank(name: string): boolean {
   return COURTS.test(name);
 }
 
+/** Order in which documents that cite a norm are worth reading: acts, supreme courts, letters and commentary, courts, forms. */
+export function bankRank(name: string): number {
+  if (name === 'LAW') return 0;
+  if (name === 'ARB') return 1;
+  if (bankGroup('формы')!.test(name)) return 9;
+  if (bankGroup('кассация')!.test(name)) return 3;
+  if (isCourtBank(name)) return 5;
+  if (/^(QUEST|KOR|PBI|PPN|PKBO|CJI|PFSVR|PAS)$/.test(name)) return 2;
+  return 6;
+}
+
 const normal = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 
 /** Which bank codes the group of this name holds; undefined when it names no group. */

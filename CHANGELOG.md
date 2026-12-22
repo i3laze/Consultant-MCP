@@ -12,13 +12,19 @@ write only significant changes, as a chat using the server would notice them, no
   competition authority) for court practice, `topic` («средний заработок» or the number «3.12.4.1») for any document. They
   combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
   The exact name of a rubric in quotes leaves out its neighbours: `dispute` = «"поставка" неустойка» without electricity
-  supply and state procurement. `outcome` is the result of the whole case, not of one claim.
-- `editions` tells what changed: `article` = when and how one article changed, paragraph by paragraph (`was` / `now`), with
-  the amending acts; `since` = the articles changed, added and repealed in every edition from that date on, coming ones
-  included. «Что изменилось в КоАП за год» is one call.
+  supply and state procurement; the exact name of an outcome needs no quotes. `outcome` is the result of the whole case, not of one claim.
+- `editions` tells what changed: `article` = when and how the text changed (`was` / `now`), with the amending acts: one
+  article, several («81, 193»), a chapter («глава 26.2») or a point of an act without articles («3.2»). Of a long paragraph
+  every changed place is shown. `since` = the articles changed, added and repealed in every edition from that date on,
+  coming ones included. «Что изменилось в КоАП за год» is one call. `unfinished` = earlier editions are still open.
 - `topic` also takes the subjects that single banks keep: keywords of УФАС cases («антидемпинговые меры»), accounts («план
   счетов 60») and business operations, kinds of contracts, stages of bills. `vocabulary` names the banks that have them.
-- `links` names the kinds of links as the database does: «explains» was shown as «ratifies».
+  When no rubric holds the words, `vocabulary` shows those with near forms («списание» finds «списанной»).
+- `search` and `card` say in `status` and `status_reason` when a decision was overturned or changed in part, or an act lost
+  force in fact, and by what: 13,000 decisions of УФАС that a court declared unlawful were shown as valid. `in_force=true`
+  leaves them out.
+- `links` names the kinds of links as the database does: «explains» was shown as «ratifies». Incoming links come from
+  every bank in turn, the more important first; `from_banks` takes groups; links to a paragraph that got a new label are found.
 - `banks` of a search takes groups: «кассация», «арбитражная кассация», «кассация общей юрисдикции», «апелляция»,
   «суды общей юрисдикции», «высшие суды», «формы» (forms and business papers).
 - The database marks as current the edition of the day of its update. When that one has ended since, `search`, `read` and
@@ -35,10 +41,12 @@ write only significant changes, as a chat using the server would notice them, no
   snippet of an amending act. A supreme court in `title` is found by its full and its short name (ВАС, ВС, КС).
 - `read what=fragments` says when a fragment was cut: `truncated` and `next_paragraph`. `read what=find` with `context`
   gives `passages`: near matches together, no paragraph twice.
+- `read what=find` also looks in the notes of the editors (`in_editors_notes`) and goes on from `next_paragraph`.
 - `read what=article` finds articles with very long names (ст. 7.30.1 КоАП).
+- `*` after a short beginning takes the most used words: «дет*» stopped in the alphabet before «дети» and found nothing.
 - `title` takes alternative phrases in parentheses, as `query` does. Numbers and names are searched as they are written:
   305-ЭС23-2969, купля-продажа, «закупок товаров, работ, услуг».
-- Shorter answers. `search`: `word_forms` is one line per word, `dispute` holds only the categories asked for, links do
+- Shorter answers. `search` and `links` give the title only inside `link`. `search`: `word_forms` is one line per word, `dispute` holds only the categories asked for, links do
   not repeat the digest. `editions` lists those around the date, the current and the future ones (`all` for the rest).
   `read what=find` cuts a long paragraph to the places of the match, marked […].
 - `card` with `items` gives brief cards of up to 20 documents in one call, to compare cases.

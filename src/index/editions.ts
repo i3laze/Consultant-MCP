@@ -135,9 +135,9 @@ export function familyMembers(bank: Bank, family: number): number[] | undefined 
   return [];
 }
 
-/** Today, YYYY-MM-DD. */
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Today by the clock of this computer, YYYY-MM-DD. */
+export function today(now = new Date()): string {
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
 /**

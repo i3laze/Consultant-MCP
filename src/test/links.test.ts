@@ -106,7 +106,7 @@ test('incoming: the index agrees with the outgoing links of the sources', { skip
   }
   const pbi = bank('PBI');
   const [whole] = incomingLinks(base!, law, ACT, { from: [pbi] });
-  const [byLabel] = incomingLinks(base!, law, ACT, { from: [pbi], label: LABEL });
+  const [byLabel] = incomingLinks(base!, law, ACT, { from: [pbi], labels: [LABEL] });
   assert.ok(byLabel.ids.includes(SOURCE));
   assert.ok(byLabel.ids.length <= whole.ids.length);
   for (const id of byLabel.ids) {
