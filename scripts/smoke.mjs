@@ -151,6 +151,10 @@ await call('search', { topic: 'средний заработок', query: 'ко�
 await call('search', { topic: 'неттакойтемы' }, isError);
 await call('search', { topic: 'антидемпинговые меры', banks: ['PAS'], limit: 1 }, (t) => total(t) > 100);
 await call('list_values', { field: 'topic', contains: 'списание дебиторской задолженности' }, (t) => t.includes('"near"') && t.includes('29.3.4.'));
+// A term in any form of its words: the acts that define it, each with its paragraph.
+await call('vocabulary', { field: 'term', text: 'маломерные суда', limit: 6 }, (t) => t.includes('"term": "Маломерное судно"') && t.includes('не должна превышать двадцать метров'));
+await call('vocabulary', { field: 'term', text: 'бенефициарный владелец' }, (t) => t.includes('N 115-ФЗ') && t.includes('N 54-ФЗ') && !t.includes('"definition": null'));
+await call('vocabulary', { field: 'term', text: 'неттакоготермина' }, (t) => t.includes('"total": 0') && t.includes('search'));
 // A short beginning stands for the most used words, not for the first of the alphabet.
 await call('search', { query: '"близкие родственники" супруга внуки дет*', title: 'уголовно-процессуальный кодекс', banks: ['LAW'], mode: 'paragraph', limit: 3 }, (t) => total(t) >= 2);
 // The exact name of an outcome is that one only; a decision a court declared unlawful says so.

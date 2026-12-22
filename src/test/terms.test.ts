@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { actRank, definitionIn, isGlossary, pickTerms } from '../index/terms.js';
+
+const entry = (value: string, ...ids: number[]) => ({ value, ids });
+
+test('a term is found in any number, case and order of the words', () => {
+  const all = [entry('Владелец бенефициарный', 1, 2), entry('Основное средство', 3), entry('Ледник'), entry('Парусное маломерное судно', 4), entry('Маломерное судно', 5), entry('Маломерное судно', 6)];
+  assert.deepEqual(pickTerms(all, 'бенефициарный владелец').exact, [{ name: 'Владелец бенефициарный', ids: [1, 2] }]);
+  assert.deepEqual(pickTerms(all, 'основные средства').exact.map((t) => t.name), ['Основное средство']);
+  const boats = pickTerms(all, 'маломерные суда');
+  assert.deepEqual([boats.exact, boats.others.map((t) => t.name)], [[{ name: 'Маломерное судно', ids: [5, 6] }], ['Парусное маломерное судно']]);
+  assert.deepEqual(pickTerms(all, '  '), { exact: [], others: [] });
+});
+
+test('the defining paragraph is told from those that only use the term', () => {
+  const text = ['Управление маломерным судном без документов', '5) маломерное судно - судно длиной до 20 метров;'];
+  assert.equal(definitionIn(text, 'Маломерное судно'), 1);
+  assert.equal(definitionIn(['Примечание. Под маломерным судном в настоящем Кодексе следует понимать судно'], 'Маломерное судно'), 0);
+  assert.equal(definitionIn(['1. Амортизируемым имуществом в целях настоящей главы признаются имущество и права'], 'Амортизируемое имущество'), 0);
+  assert.equal(definitionIn(['Инвентарным объектом основных средств признается объект со всеми приспособлениями'], 'Основное средство'), undefined);
+  const child = ['1. Под устройством детей понимается помещение их под надзор', '1. Ребенком признается лицо, не достигшее возраста восемнадцати лет'];
+  assert.equal(definitionIn(child, 'Ребенок'), 1);
+  assert.equal(definitionIn(['Под термином "близкие родственники" понимаются супруг и дети'], 'Близкие родственники'), 0);
+  assert.equal(definitionIn(['Не признаются доходом суммы', 'Маломерное судно подлежит учету'], 'Маломерное судно'), undefined);
+});
+
+test('codes and laws go before orders; glossaries of regions are no acts', () => {
+  const rank = ['"Уголовно-процессуальный кодекс Российской Федерации" от 18.12.2001', 'Федеральный закон от 28.12.2009 N 381-ФЗ', 'Приказ Минфина России'].map(actRank);
+  assert.deepEqual(rank, [0, 1, 3]);
+  assert.ok(isGlossary('Юридический словарь. Термины ИБ Москва Проф'));
+});

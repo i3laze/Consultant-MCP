@@ -20,6 +20,8 @@ write only significant changes, as a chat using the server would notice them, no
 - `topic` also takes the subjects that single banks keep: keywords of УФАС cases («антидемпинговые меры»), accounts («план
   счетов 60») and business operations, kinds of contracts, stages of bills. `vocabulary` names the banks that have them.
   When no rubric holds the words, `vocabulary` shows those with near forms («списание» finds «списанной»).
+- `vocabulary field=term` = which laws define a term and how: «близкие родственники» in КоАП and УПК side by side. Any form and
+  order of the words; codes and laws first, in the edition of today. The list is that of the editors and not complete.
 - `search` and `card` say in `status` and `status_reason` when a decision was overturned or changed in part, or an act lost
   force in fact, and by what: 13,000 decisions of УФАС that a court declared unlawful were shown as valid. `in_force=true`
   leaves them out.

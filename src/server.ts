@@ -28,6 +28,7 @@ import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
 import { changedParagraphs, changeHistory, parseScope, type EditionChanges } from './index/changes.js';
+import { actRank, definitionIn, findTerms, isGlossary, type Term } from './index/terms.js';
 import { editions, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
 import { bankTitle, formerLabels, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
@@ -838,6 +839,80 @@ part(
     const found = listValues(b, field, contains, limit);
     const none = !found.length && (!contains || !listValues(b, field, '', 1).length);
     return { bank: b.name, field, values: Object.fromEntries(found.map((v) => [v.value, v.documents])), ...(none ? { note: `${b.name} does not record this field: do not search by it there` } : {}) };
+  }),
+);
+
+/** The bank with the dictionary of terms. */
+const TERM_BANK = 'LAW';
+/** Acts looked at for the most weighty ones, terms shown with their acts, names of the longer terms. */
+const TERM_ACTS = 300;
+const TERMS_SHOWN = 3;
+const TERM_NAMES = 20;
+const DEFINITION_CHARS = 700;
+
+part(
+  'list_terms',
+  {
+    inputSchema: {
+      text: z.string().min(2),
+      limit: z.number().int().min(1).max(50).default(8),
+    },
+  },
+  guarded(({ text, limit }: { text: string; limit: number }) => {
+    const b = lib.findBank(TERM_BANK)?.bank;
+    if (!b || b.problem()) throw new CallError(`the dictionary of terms is in the bank ${TERM_BANK} (Russia), which is not installed`);
+    const { exact, others } = findTerms(b, text);
+    const { hidden, nonCurrent, notInForce } = indexOf(b).requisites();
+    const describe = (t: Term): Record<string, unknown> => {
+      const ids = t.ids.filter((id) => !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id)).sort((x, y) => y - x);
+      const acts = ids
+        .slice(0, TERM_ACTS)
+        .map((id) => ({ id, card: b.card(id) }))
+        .filter(({ card }) => !isGlossary(card.title))
+        .sort((x, y) => actRank(x.card.title) - actRank(y.card.title) || (y.card.date ?? '').localeCompare(x.card.date ?? ''));
+      return {
+        term: t.name,
+        acts_total: acts.length,
+        acts: acts.slice(0, limit).map(({ id: listed, card }) => {
+          // The edition the database calls current may have ended since its update.
+          const id = card.editionTo && card.editionTo < today() ? (editions(b, listed).inForceId ?? listed) : listed;
+          const paragraphs = b.paragraphs(id);
+          const at = definitionIn(paragraphs, t.name);
+          let words = at === undefined ? undefined : paragraphs[at];
+          // A definition by a list goes on in the next paragraphs.
+          for (let k = (at ?? 0) + 1; words && /:\s*$|;\s*$/.test(words) && words.includes(':') && words.length < DEFINITION_CHARS && k < paragraphs.length; k++) words += ` ${paragraphs[k].trim()}`;
+          const url = urlOf(b, id, at);
+          return {
+            bank: b.name,
+            id,
+            ...(url ? { link: markdownLink(id === listed ? card.title : b.card(id).title, url) } : { title: card.title }),
+            ...(words === undefined
+              ? { definition: null }
+              : { paragraph: at, definition: words.length > DEFINITION_CHARS ? `${words.slice(0, DEFINITION_CHARS)} …` : words }),
+          };
+        }),
+      };
+    };
+    const shown: Term[] = [];
+    const terms: Record<string, unknown>[] = [];
+    for (const t of (exact.length ? exact : others).slice(0, TERM_NAMES)) {
+      if (terms.length >= TERMS_SHOWN) break;
+      shown.push(t);
+      const described = describe(t);
+      // Some terms are left with repealed acts only.
+      if (described.acts_total) terms.push(described);
+    }
+    const names = [...exact, ...others].filter((t) => !shown.includes(t)).map((t) => t.name);
+    return {
+      bank: b.name,
+      field: 'term',
+      total: exact.length + others.length,
+      note: terms.length
+        ? 'Acts in force that define the term, by the dictionary of the editors, which is not complete: other acts may define it too (search). definition null = the act has one, the paragraph was not recognised: read what=find.'
+        : 'No act in force defines such a term by the dictionary of the editors: look for the definition with search, e.g. the words with "понимается" or in the title of the act.',
+      terms,
+      ...(names.length ? { other_terms: names.length > TERM_NAMES ? `${names.slice(0, TERM_NAMES).join('; ')} … ${names.length} in all` : names.join('; ') } : {}),
+    };
   }),
 );
 
@@ -1864,18 +1939,21 @@ server.registerTool(
       'field=word: words starting with text (e.g. "возмещ"), to choose word forms or check a spelling exists. ' +
       'field=kind / authority / number: existing values containing text (empty = the most used), to learn how a kind or an authority is named before filtering by it. ' +
       'field=topic / dispute / outcome (Russia): rubrics of the classifier holding the words of text or under that number (empty = the top level), for the search parameters of the same name; with bank, also the number of documents. ' +
+      'field=term (Russia): which laws define a term and how ("близкие родственники", "маломерное судно"), to compare what one word means in different acts; for the rule itself use search. ' +
       'topic also has the subjects some banks keep for themselves: keywords of cases of the competition authority (УФАС), accounts and business operations of bookkeeping advice, kinds of contracts, stages of bills.',
     inputSchema: {
-      field: z.enum(['word', 'kind', 'authority', 'number', ...FACETS]),
-      text: z.string().default('').describe('word: beginning of the word (2+ letters); topic / dispute / outcome: words or number of a rubric; others: text the value contains'),
+      field: z.enum(['word', 'term', 'kind', 'authority', 'number', ...FACETS]),
+      text: z.string().default('').describe('word: beginning of the word (2+ letters); term: its words, any form and order; topic / dispute / outcome: words or number of a rubric; others: text the value contains'),
       bank: z.string().default('').describe('Bank to look in; the largest bank of the first database when omitted (rubrics: no counts then)'),
       limit: z.number().int().min(1).max(300).optional(),
     },
     annotations: READ_ONLY,
   },
-  (a: { field: 'word' | 'kind' | 'authority' | 'number' | Facet; text: string; bank: string; limit?: number }) =>
+  (a: { field: 'word' | 'term' | 'kind' | 'authority' | 'number' | Facet; text: string; bank: string; limit?: number }) =>
     (FACETS as readonly string[]).includes(a.field)
       ? runPart('list_rubrics', { facet: a.field, text: a.text, bank: a.bank, limit: a.limit })
+      : a.field === 'term'
+      ? runPart('list_terms', { text: a.text, limit: a.limit === undefined ? undefined : Math.min(a.limit, 50) })
       : a.field === 'word'
       ? runPart('expand_word', { prefix: a.text, bank: a.bank, limit: a.limit })
       : runPart('list_values', { field: a.field, contains: a.text, bank: a.bank, limit: a.limit === undefined ? undefined : Math.min(a.limit, 200) }),

@@ -1,0 +1,123 @@
+/**
+ * Terms with the acts that define them: a dictionary the editors keep in the bank LAW (NX1 field 72, 53,000 terms).
+ *
+ * It names the acts, not the paragraph, and not every act that defines a term is there. It is read from the disk on
+ * every call (0.5 s): kept in memory it would take 70 MB for a question asked now and then.
+ */
+import type { Bank } from '../base/bank.js';
+import { DataFile } from '../format/file.js';
+import { wordMatcher, wordsOf } from './rubricator.js';
+import { stringEntries } from './strings.js';
+
+const F_TERM = 72;
+
+export interface Term {
+  name: string;
+  ids: number[];
+}
+
+type Matcher = (word: string) => boolean;
+
+/** Words of the law whose plural has another stem: [singular, plural]. */
+const IRREGULAR = [
+  [/^СУДН(О|А|У|ОМ|Е)$/, /^СУД(А|ОВ|АМ|АМИ|АХ)$/],
+  [/^РЕБЕН(ОК|КА|КУ|КОМ|КЕ)$/, /^ДЕТ(И|ЕЙ|ЯМ|ЬМИ|ЯХ)$/],
+  [/^ЧЕЛОВЕК(А|У|ОМ|Е)?$/, /^ЛЮД(И|ЕЙ|ЯМ|ЬМИ|ЯХ)$/],
+];
+
+function formsOf(word: string): Matcher {
+  const regular = wordMatcher(word);
+  const pair = IRREGULAR.find((forms) => forms.some((f) => f.test(word)));
+  return pair ? (w) => pair.some((f) => f.test(w)) : regular;
+}
+
+/** Whether every matcher has a word of its own. */
+function covers(words: string[], matchers: Matcher[]): boolean {
+  const free = [...words];
+  return matchers.every((m) => {
+    const k = free.findIndex(m);
+    if (k < 0) return false;
+    free.splice(k, 1);
+    return true;
+  });
+}
+
+/** Terms that hold all the words, in any form and order; those of these words alone first, then the shorter ones. */
+export function pickTerms(entries: Iterable<{ value: string; ids: number[] }>, text: string): { exact: Term[]; others: Term[] } {
+  const matchers = wordsOf(text).map(formsOf);
+  const found = new Map<string, Set<number>>();
+  if (!matchers.length) return { exact: [], others: [] };
+  for (const { value, ids } of entries) {
+    const known = found.get(value);
+    if (!known && !covers(wordsOf(value), matchers)) continue;
+    const all = known ?? new Set<number>();
+    for (const id of ids) all.add(id);
+    found.set(value, all);
+  }
+  const terms = [...found].map(([name, ids]) => ({ name, ids: [...ids] }));
+  const size = (t: Term): number => wordsOf(t.name).length;
+  terms.sort((a, b) => size(a) - size(b) || b.ids.length - a.ids.length);
+  return { exact: terms.filter((t) => size(t) === matchers.length), others: terms.filter((t) => size(t) !== matchers.length) };
+}
+
+export function findTerms(bank: Bank, text: string): { exact: Term[]; others: Term[] } {
+  const file = new DataFile(bank.file('NX1'));
+  try {
+    return pickTerms(stringEntries(file, F_TERM), text);
+  } finally {
+    file.close();
+  }
+}
+
+/** Codes and laws first: a definition in an order is of that order. */
+export function actRank(title: string): number {
+  if (/^"?[^"]{0,60}кодекс/i.test(title)) return 0;
+  if (/^(Федеральный|Закон РФ|Конституция|"Конституция)/i.test(title)) return 1;
+  if (/^(Постановление (Правительства|Пленума)|Указ|Договор|Решение (Совета|Коллегии))/i.test(title)) return 2;
+  return 3;
+}
+
+/** Glossaries of regional banks: lists of terms, not acts. */
+export const isGlossary = (title: string): boolean => /^"?Юридический словарь/i.test(title);
+
+/** A term is looked for among this many words of a paragraph. */
+const FIRST_WORDS = 40;
+/** The verb of a definition stands this near to the term. */
+const VERB_WITHIN = 160;
+
+/** "Амортизируемым имуществом признается": what is defined stands in the instrumental case ("детей", "родителей" are the genitive). */
+const INSTRUMENTAL = /^(?!(?:дет|люд)ей$|.*телей$).*(?:[ыиоеа]м|[ыиая]ми|[оеё]й|ою|ею|ью)$/i;
+
+/** How much a paragraph looks like the definition of the term: 0 = not at all. */
+function definitionScore(paragraph: string, matchers: Matcher[]): number {
+  const words = [...paragraph.matchAll(/[\p{L}\d]+/gu)].slice(0, FIRST_WORDS);
+  const n = matchers.length;
+  let best = 0;
+  for (let i = 0; i + n <= words.length; i++) {
+    if (!covers(words.slice(i, i + n).map((w) => w[0].toUpperCase().replace(/Ё/g, 'Е')), matchers)) continue;
+    const last = words[i + n - 1];
+    const before = paragraph.slice(0, words[i].index);
+    const after = paragraph.slice(last.index + last[0].length);
+    const near = after.slice(0, VERB_WITHIN);
+    // "5) term (short name) - text", also in quotes.
+    if (/^[\s"«(]*(?:(?:ст\. ?)?[\d.]+\)?|[а-я]\))?[\s"«]*$/i.test(before) && /^["»]?\s*(?:\([^)]*\)\s*)?[-–—]\s/.test(after)) return 3;
+    const instrumental = words.slice(i, i + n).every((w) => INSTRUMENTAL.test(w[0]));
+    // "Under children's placement is understood" defines the placement: the term itself has to be in the case.
+    const under = /(^|\s)под\s+(?:(термином|понятием|словом|словами)\s+)?["«]?$/i.exec(before);
+    if (under && (instrumental || under[2]) && /понима|подразумева/i.test(paragraph.slice(last.index))) return 3;
+    if (i <= 8 && instrumental && /(?<!не )(?:понима|призна)[ею]тся/i.test(near)) best = Math.max(best, 2);
+  }
+  return best;
+}
+
+/** The paragraph that defines the term, or undefined when none looks like it: a likely one is worse than none. */
+export function definitionIn(paragraphs: string[], term: string): number | undefined {
+  const matchers = wordsOf(term).map(formsOf);
+  let found: number | undefined;
+  let best = 0;
+  for (let i = 0; i < paragraphs.length && best < 3; i++) {
+    const score = definitionScore(paragraphs[i], matchers);
+    if (score > best) [found, best] = [i, score];
+  }
+  return found;
+}

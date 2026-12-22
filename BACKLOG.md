@@ -64,10 +64,6 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A condition that leaves out an outcome - c081. Every result shows its outcomes, all of them.
 - The warning about an old database only once - e874, a4d1, 1420, 2b03, 55fb. The server cannot tell one chat from another;
   it is one short line now.
-- A dictionary of terms (field 72 of LAW) as vocabulary field=term - asked of a test chat, six questions. Useful in two, both
-  about how different laws define one term, and incomplete in both; search answers the rest better. If users ask for it:
-  any number and order of words, the edition of today, codes first, no regional glossaries (86-93 thousand, 108444),
-  "not found" instead of a likely paragraph, and a note that the list may be incomplete.
 - A digest that names the wrong outcome or swaps the parties - 1420. Errors of the database; the description of search warns.
 - A fine apart from a warning in `outcome`, the sum of a fine - 2b03. The classifier has no such rubrics.
 - Staged entry into force and rulings of the Constitutional Court in the changes of an act - 55fb. They stand in the text and

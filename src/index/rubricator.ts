@@ -80,12 +80,12 @@ export function parseRubricator(b: Buffer): Rubricator {
   return out;
 }
 
-const wordsOf = (s: string): string[] => s.toUpperCase().replace(/Ё/g, 'Е').match(/[\p{L}\d]+/gu) ?? [];
+export const wordsOf = (s: string): string[] => s.toUpperCase().replace(/Ё/g, 'Е').match(/[\p{L}\d]+/gu) ?? [];
 /** "3.12.4.1. Неустойка" -> "3.12.4.1" */
 const numberOf = (name: string): string | undefined => /^(\d+(?:\.\d+)*)\.?\s/.exec(name)?.[1];
 
 /** Whether a word is another form of the given one. */
-function wordMatcher(word: string): (w: string) => boolean {
+export function wordMatcher(word: string): (w: string) => boolean {
   const wordStems = stems(word);
   const alternates = alternateStems(word, wordStems);
   const known = new Map<string, boolean>();
