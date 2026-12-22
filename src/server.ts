@@ -15,7 +15,7 @@ import { higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
 import { indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
-import { hasConditions, listValues } from './search/requisites.js';
+import { type CodeCondition, hasConditions, listValues } from './search/requisites.js';
 import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans,
   courtNames, tidyQuery, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
 import { type BankJob } from './search/job.js';
@@ -25,7 +25,9 @@ import { bankGroup, GROUP_NAMES } from './bankgroups.js';
 import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
-import { editions, today } from './index/editions.js';
+import { bankSubjects } from './index/bankcodes.js';
+import { changedParagraphs, changeHistory, type EditionChanges } from './index/changes.js';
+import { editions, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
@@ -477,7 +479,7 @@ part(
         .describe('Participant of a court case: company or person ("Агропромгаз", "Иванов Петр"), optionally with the role ("Агропромгаз ответчик"), or an ИНН / ОГРН. All words, in the form written in the case (nominative); * = any ending. Many cases list no participants: also try the name in query. Results show the participant with the role in party; found by ИНН / ОГРН without it = the case mentions the company, role not recorded'),
       kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see vocabulary'),
       authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see vocabulary'),
-      topic: z.string().optional().describe('Subject in the classifier of the database, words or number of a rubric: "средний заработок", "3.12.4.1"; includes the rubrics below it. For any kind of document, also when its text does not use the words. See vocabulary'),
+      topic: z.string().optional().describe('Subject in the classifier of the database, words or number of a rubric: "средний заработок", "3.12.4.1"; keyword of УФАС cases, account ("план счетов 60"); includes the rubrics below it. For any kind of document, also when its text does not use the words. See vocabulary'),
       dispute: z.string().optional().describe('Court cases: category of the dispute, words of the rubric and the ones above it: "поставка неустойка", "незаконным увольнения прогул", "неосновательное обогащение". A word also finds rubrics that only contain it (поставка: электроэнергии, для госнужд...); the exact name of a rubric in quotes leaves them out: "\"поставка\" неустойка". rubrics in the answer shows what was taken. See vocabulary'),
       outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. It is the result for the claimant, whoever that is (tax office, bankruptcy manager...), and of the whole case as the editors marked it: name the kind of claim in dispute; with several claims it may belong to another one than dispute names, and удовлетворены полностью also stands on claims granted for a smaller sum or period: check the text (read find "частично", "в остальной части"). All results: vocabulary field=outcome'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD. For courts of general jurisdiction date is often the day the reasoned text was made, some days after the date in the title; cite the one in the title'),
@@ -524,7 +526,7 @@ part(
     const base = pickBase(a.database);
     const targets = a.banks?.length ? resolveBanks(a.banks, base) : base.installedBanks().filter((b) => !b.problem());
     const chosen = chosenRubrics(targets, a);
-    const codes = chosen.map(({ facet, rubrics }) => ({ fields: FACET_FIELDS[facet], codes: rubrics.map((r) => r.code) }));
+    const codes = chosen.map((c) => c.condition);
     const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to, codes };
     if (!groups.length && !titles.length && !hasConditions(conditions)) {
       throw new CallError('Give at least one of: query, title, number, party, kind, authority, topic, dispute, outcome, date_from, date_to');
@@ -712,7 +714,7 @@ part(
         for (const name of dropped) {
           if (outOfTime()) break;
           const without = { ...conditions, ...(name === 'date_from' ? { dateFrom: undefined } : name === 'date_to' ? { dateTo: undefined } : { [name]: undefined }) };
-          without.codes = chosen.filter((c) => c.facet !== name).map(({ facet, rubrics }) => ({ fields: FACET_FIELDS[facet], codes: rubrics.map((r) => r.code) }));
+          without.codes = chosen.filter((c) => c.facet !== name).map((c) => c.condition);
           only[name] = (await count({ conditions: without })).documents;
         }
         withoutFilters.without_only = only;
@@ -811,11 +813,23 @@ part(
     if (!all?.size) throw new CallError(NO_RUBRICS);
     const found = text.trim() ? findRubrics(all, text) : [...all.values()].filter((r) => !r.level || facet === 'outcome');
     const counts = b && indexOf(b).codeCounts(FACET_FIELDS[facet]);
+    const lines = found.map((r) => (counts ? `${rubricPath(r)} [${counts.get(r.code) ?? 0}]` : rubricPath(r)));
+    const own = facet === 'topic' ? ownRubrics(b ? [b] : lib.findBank(largestBank().name)!.base.installedBanks(), text, found.length > 0) : [];
+    // One dictionary may serve several banks: a rubric is named once, with the banks that use it.
+    const usedIn = new Map<string, string[]>();
+    for (const { bank: owner, field, rubrics } of own) {
+      const documents = b && indexOf(b).codeCounts([field]);
+      for (const r of rubrics) {
+        if (documents) lines.push(`${rubricPath(r)} [${documents.get(r.code) ?? 0}]`);
+        else usedIn.set(rubricPath(r), [...(usedIn.get(rubricPath(r)) ?? []), owner.name]);
+      }
+    }
+    for (const [name, banks] of usedIn) lines.push(`${name} (only in ${[...new Set(banks)].join(', ')})`);
     return {
       bank: b?.name,
       field: facet,
-      total: found.length,
-      rubrics: found.slice(0, limit).map((r) => (counts ? `${rubricPath(r)} [${counts.get(r.code) ?? 0}]` : rubricPath(r))),
+      total: lines.length,
+      rubrics: lines.slice(0, limit),
       note: counts ? 'In brackets: documents that carry this very rubric, those of the rubrics below it not included; one document may carry several.' : undefined,
     };
   }),
@@ -831,18 +845,47 @@ const rubricPath = (r: Rubric): string => r.path.join(' > ');
 const rubricsOf = (b: Bank) => rubricatorOf(b.baseDir);
 
 /** The rubrics the topic, dispute and outcome of a search mean. */
-function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { facet: Facet; rubrics: Rubric[] }[] {
-  const out: { facet: Facet; rubrics: Rubric[] }[] = [];
+function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { facet: Facet; rubrics: Rubric[]; condition: CodeCondition }[] {
+  const out: { facet: Facet; rubrics: Rubric[]; condition: CodeCondition }[] = [];
   for (const facet of FACETS) {
     const text = a[facet]?.trim();
     if (!text) continue;
     const all = targets.length ? rubricsOf(targets[0])?.[facet] : undefined;
     if (!all?.size) throw new CallError(NO_RUBRICS);
-    const rubrics = findRubrics(all, text);
+    const common = findRubrics(all, text);
+    const condition: CodeCondition = { fields: FACET_FIELDS[facet], codes: common.map((r) => r.code) };
+    const rubrics = [...common];
+    if (facet === 'topic') {
+      const paths = new Set(common.map(rubricPath));
+      for (const { bank, field, rubrics: own } of ownRubrics(targets, text, common.length > 0)) {
+        ((condition.own ??= {})[bank.name] ??= []).push({ fields: [field], codes: own.map((r) => r.code) });
+        for (const r of own) if (!paths.has(rubricPath(r))) rubrics.push(r) && paths.add(rubricPath(r));
+      }
+    }
     if (!rubrics.length) {
       throw new CallError(`${facet} "${text}": no rubric holds all these words. Use fewer words, or see the rubrics with vocabulary field=${facet}`);
     }
-    out.push({ facet, rubrics });
+    out.push({ facet, rubrics, condition });
+  }
+  return out;
+}
+
+/**
+ * Rubrics of the banks' own dictionaries that hold the words; without words the top levels of those that are trees.
+ * Numbers ("3.12.4.1") are those of the common classifier when it has them: every dictionary counts from 1.
+ */
+function ownRubrics(banks: Bank[], text: string, inCommon: boolean): { bank: Bank; field: number; rubrics: Rubric[] }[] {
+  if (inCommon && /(^|\s)\d+(\.\d+)+\.?(\s|$)/.test(text)) return [];
+  const out: { bank: Bank; field: number; rubrics: Rubric[] }[] = [];
+  const known = new Map<string, Rubric[]>();
+  for (const bank of banks) {
+    for (const { field, rubrics, tree } of bankSubjects(bank)) {
+      const [first] = rubrics.values();
+      const key = `${first.code} ${first.name} ${rubrics.size}`;
+      let found = known.get(key);
+      if (!found) known.set(key, (found = text.trim() ? findRubrics(rubrics, text) : tree ? [...rubrics.values()].filter((r) => !r.level) : []));
+      if (found.length) out.push({ bank, field, rubrics: found });
+    }
   }
   return out;
 }
@@ -933,12 +976,17 @@ function namesOf(rubrics: Map<number, Rubric>, codes: number[]): string[] {
   return paths.filter((p) => !paths.some((other) => other.startsWith(`${p} > `)));
 }
 
-/** Subjects of a document: they stand in the index only, so its pages are read through (about 0.1 s). */
+/** Subjects of a document. The common ones stand in the index only, so its pages are read through (about 0.1 s). */
 function cardTopics(b: Bank, id: number): string[] {
   const topics = rubricsOf(b)?.topic;
   if (!topics?.size || !b.hasFile('NX1')) return [];
   try {
-    const names = namesOf(topics, indexOf(b).codesOf(FACET_FIELDS.topic, id));
+    const fields = b.cardFields(id);
+    const own = bankSubjects(b).flatMap(({ field, rubrics }) => {
+      const v = fields.get(field);
+      return namesOf(rubrics, Array.from({ length: (v?.length ?? 0) >> 1 }, (_, k) => v!.readUInt16LE(k * 2)));
+    });
+    const names = [...own, ...namesOf(topics, indexOf(b).codesOf(FACET_FIELDS.topic, id))];
     return names.length > MAX_CARD_TOPICS ? [...names.slice(0, MAX_CARD_TOPICS), `… ${names.length} in all`] : names;
   } catch {
     return [];
@@ -1424,19 +1472,88 @@ const SHORT_CHAIN = 12;
 /** Otherwise this many on each side of the one in force on the date. */
 const NEAR_EDITIONS = 3;
 
+const isoDate = z.string().regex(/^\d{4}-\d\d-\d\d$/);
+/** Comparing the texts of editions: 20-80 ms each, a code has hundreds. */
+const HISTORY_TIME = 12_000;
+const HISTORY_EDITIONS = 40;
+/** Characters of changed text in one answer, of one paragraph, and paragraphs of one article. */
+const HISTORY_CHARS = 10_000;
+const CHANGED_CHARS = 350;
+const CHANGED_PARAGRAPHS = 6;
+/** Articles named per edition. */
+const CHANGED_ARTICLES = 80;
+
+async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { article?: string; since?: string; until?: string }): Promise<Record<string, unknown>> {
+  const history = await changeHistory(b, chain.editions, { ...q, timeLimit: HISTORY_TIME, maxEntries: HISTORY_EDITIONS });
+  if (q.article && history.compared && !history.seen) {
+    throw new CallError(`no article ${q.article} in the editions compared${history.stoppedAt ? ` (back to ${history.stoppedAt})` : ''}. See read what=outline`);
+  }
+  let room = HISTORY_CHARS;
+  const texts = (c: EditionChanges['changes'][number]): Record<string, unknown> => {
+    const pairs = changedParagraphs(c, CHANGED_CHARS);
+    const shown: typeof pairs = [];
+    for (const p of pairs) {
+      const size = (p.was?.length ?? 0) + (p.now?.length ?? 0);
+      if (shown.length >= CHANGED_PARAGRAPHS || size > room) break;
+      room -= size;
+      shown.push(p);
+    }
+    return { ...(shown.length ? { paragraphs: shown } : {}), ...(pairs.length > shown.length ? { paragraphs_left_out: pairs.length - shown.length } : {}) };
+  };
+  const entry = ({ edition: e, previousId, changes }: EditionChanges): Record<string, unknown> => {
+    const acts = [...new Set(changes.flatMap((c) => c.acts))];
+    const head = {
+      id: e.id,
+      previous_id: previousId,
+      valid_from: e.from,
+      edition_date: e.editionDate,
+      ...(e.place === 'future' ? { place: e.place } : {}),
+      ...(acts.length ? { amended_by: acts } : {}),
+    };
+    const url = urlOf(b, e.id);
+    const whole = changes.length === 1 && (q.article || !changes[0].number) ? changes[0] : undefined;
+    if (whole) return { ...head, ...(whole.kind === 'changed' ? {} : { article: whole.kind }), ...texts(whole), url };
+    const lists: Record<string, unknown> = {};
+    for (const kind of ['changed', 'added', 'repealed', 'removed'] as const) {
+      const numbers = changes.filter((c) => c.kind === kind).map((c) => c.number);
+      if (numbers.length) lists[kind] = numbers.length > CHANGED_ARTICLES ? `${numbers.slice(0, CHANGED_ARTICLES).join(', ')} … ${numbers.length} in all` : numbers.join(', ');
+    }
+    return { ...head, articles: lists, url };
+  };
+  return {
+    bank: b.name,
+    title: b.card(id).title,
+    status: chain.status,
+    current_id: chain.currentId,
+    article: q.article,
+    since: q.since,
+    until: q.until,
+    editions_compared: history.compared,
+    ...(chain.complete ? {} : { note: 'only this document is known: the bank has no index of editions, so nothing could be compared' }),
+    ...(history.stoppedAt ? { unfinished: `Not compared: editions valid from ${history.stoppedAt} and earlier. Call again with until=${history.stoppedAt} for them.` } : {}),
+    changes: history.entries.map(entry),
+  };
+}
+
 part(
   'get_editions',
   {
     inputSchema: {
       bank: bankArg,
       id: idArg,
-      on_date: z.string().regex(/^\d{4}-\d\d-\d\d$/).optional().describe('Date to resolve the edition in force for, YYYY-MM-DD'),
+      on_date: isoDate.optional().describe('Date to resolve the edition in force for, YYYY-MM-DD'),
       all: z.boolean().default(false).describe('List every edition; an act may have hundreds'),
+      article: z.string().max(20).optional().describe('Number of an article, "95" or "7.30.1": when and how its text changed, newest first'),
+      since: isoDate.optional().describe('What changed in the act in editions valid from this date on, article by article; with article, only that one'),
+      until: isoDate.optional().describe('With article or since: only editions valid from this date or earlier'),
     },
   },
-  guarded((a: { bank: string; id: number; on_date?: string; all: boolean }) => {
+  guarded(async (a: { bank: string; id: number; on_date?: string; all: boolean; article?: string; since?: string; until?: string }) => {
     const b = resolveBank(a.bank);
     const chain = editions(b, a.id, a.on_date);
+    const article = a.article?.trim().replace(/^(статья|ст\.?)\s*/i, '');
+    if (article || a.since) return changesAnswer(b, a.id, chain, { article: article || undefined, since: a.since, until: a.until });
+    if (a.until) throw new CallError('until goes with article or since');
     // Those around the date, the current one, the changes to come and the one asked about.
     const at = chain.editions.findIndex((e) => e.id === chain.inForceId);
     const listed =
@@ -1587,7 +1704,9 @@ server.registerTool(
       'Editions (редакции) of the act a document belongs to, oldest first, with the period each was in force, and which edition is in force ' +
       'on a date (today by default); of a long list those around the date, the current and the future ones. Each edition is a separate document id. Use it before quoting a norm and to find the text that applied on the date of the facts. ' +
       'place: current, superseded or future (counted on today); in_force_on_date is counted on on_date. A future edition is a change already adopted ' +
-      'but not yet in force (принятые, но не вступившие в силу изменения): it answers "what changes next year". No future edition = no such change in the database.',
+      'but not yet in force (принятые, но не вступившие в силу изменения): it answers "what changes next year". No future edition = no such change in the database. ' +
+      'What changed (история изменений статьи, что изменилось за год): article = when and how one article changed, was / now; since = which articles changed in the editions valid from that date, ' +
+      'coming ones included; both = that article since then. The texts of the editions are compared; amended_by names the amending acts. unfinished says how to go on.',
     inputSchema: parts.get('get_editions')!.schema.shape,
     annotations: READ_ONLY,
   },
@@ -1642,7 +1761,8 @@ server.registerTool(
       'How words and requisites are written in a bank, with document counts, to build a search. ' +
       'field=word: words starting with text (e.g. "возмещ"), to choose word forms or check a spelling exists. ' +
       'field=kind / authority / number: existing values containing text (empty = the most used), to learn how a kind or an authority is named before filtering by it. ' +
-      'field=topic / dispute / outcome (Russia): rubrics of the classifier holding the words of text or under that number (empty = the top level), for the search parameters of the same name; with bank, also the number of documents.',
+      'field=topic / dispute / outcome (Russia): rubrics of the classifier holding the words of text or under that number (empty = the top level), for the search parameters of the same name; with bank, also the number of documents. ' +
+      'topic also has the subjects some banks keep for themselves: keywords of cases of the competition authority (УФАС), accounts and business operations of bookkeeping advice, kinds of contracts, stages of bills.',
     inputSchema: {
       field: z.enum(['word', 'kind', 'authority', 'number', ...FACETS]),
       text: z.string().default('').describe('word: beginning of the word (2+ letters); topic / dispute / outcome: words or number of a rubric; others: text the value contains'),

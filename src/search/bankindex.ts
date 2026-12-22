@@ -295,6 +295,13 @@ export class BankIndex {
     return out;
   }
 
+  /** The first codes in use of a field; empty when the bank does not have it. */
+  someCodes(field: number, count: number): number[] {
+    const out = new Set<number>();
+    for (const { code } of this.codePostings([field])) if (out.add(code).size >= count) break;
+    return [...out];
+  }
+
   /** Codes of one document, for a field the card does not hold. */
   codesOf(fields: readonly number[], id: number): number[] {
     const out = new Set<number>();

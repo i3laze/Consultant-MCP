@@ -38,17 +38,17 @@ export type Rubricator = Record<Facet, Map<number, Rubric>>;
 
 const cp866 = new TextDecoder('ibm866');
 
-export function parseRubricator(b: Buffer): Rubricator {
+/** Every dictionary of a file of this format; `type` = byte 2 of its head (in <BANK>.KUB: 2 = subjects). */
+export function parseDictionaries(b: Buffer): { type: number; rubrics: Rubric[] }[] {
   if (b.toString('latin1', 0, 2) !== 'RC') throw new Error('not a rubricator file');
-  const out: Rubricator = { topic: new Map(), dispute: new Map(), outcome: new Map() };
-  const dictionaries: { facet: Facet; depth: number; rubrics: Rubric[] }[] = [];
+  const out: { type: number; rubrics: Rubric[] }[] = [];
   const table = b.readUInt32LE(TABLE_AT);
   for (let i = 0; i < b.readUInt16LE(COUNT_AT); i++) {
-    const at = b.readUInt32LE(table + i * 4) + 10;
-    const [, count, codes, levels, , names, , parents] = Array.from({ length: 8 }, (_, k) => b.readUInt32LE(at + k * 4));
+    const head = b.readUInt32LE(table + i * 4);
+    const at = head + 10;
+    const [, counts, codes, levels, , names, , parents] = Array.from({ length: 8 }, (_, k) => b.readUInt32LE(at + k * 4));
+    const count = counts & 0xffff;
     if (!count) continue;
-    const facet = FACETS.find((f) => FACET_ROOTS[f].includes(b.readUInt16LE(codes)));
-    if (!facet) continue;
     const rubrics: Rubric[] = [];
     for (let k = 0; k < count; k++) {
       const name = b.readUInt32LE(names + k * 4);
@@ -61,7 +61,17 @@ export function parseRubricator(b: Buffer): Rubricator {
         path: parent !== NONE && parent < k ? [...rubrics[parent].path, text] : [text],
       });
     }
-    dictionaries.push({ facet, depth: Math.max(...rubrics.map((r) => r.level)), rubrics });
+    out.push({ type: b[head + 2], rubrics });
+  }
+  return out;
+}
+
+export function parseRubricator(b: Buffer): Rubricator {
+  const out: Rubricator = { topic: new Map(), dispute: new Map(), outcome: new Map() };
+  const dictionaries: { facet: Facet; depth: number; rubrics: Rubric[] }[] = [];
+  for (const { rubrics } of parseDictionaries(b)) {
+    const facet = FACETS.find((f) => FACET_ROOTS[f].includes(rubrics[0].code));
+    if (facet) dictionaries.push({ facet, depth: Math.max(...rubrics.map((r) => r.level)), rubrics });
   }
   // The categories come three times: as a tree, as its top level and as a flat list. The trees go first and hold every code.
   for (const { facet, rubrics } of dictionaries.sort((x, y) => y.depth - x.depth)) {

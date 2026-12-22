@@ -13,6 +13,12 @@ write only significant changes, as a chat using the server would notice them, no
   combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
   The exact name of a rubric in quotes leaves out its neighbours: `dispute` = «"поставка" неустойка» without electricity
   supply and state procurement. `outcome` is the result of the whole case, not of one claim.
+- `editions` tells what changed: `article` = when and how one article changed, paragraph by paragraph (`was` / `now`), with
+  the amending acts; `since` = the articles changed, added and repealed in every edition from that date on, coming ones
+  included. «Что изменилось в КоАП за год» is one call.
+- `topic` also takes the subjects that single banks keep: keywords of УФАС cases («антидемпинговые меры»), accounts («план
+  счетов 60») and business operations, kinds of contracts, stages of bills. `vocabulary` names the banks that have them.
+- `links` names the kinds of links as the database does: «explains» was shown as «ratifies».
 - `banks` of a search takes groups: «кассация», «арбитражная кассация», «кассация общей юрисдикции», «апелляция»,
   «суды общей юрисдикции», «высшие суды», «формы» (forms and business papers).
 - The database marks as current the edition of the day of its update. When that one has ended since, `search`, `read` and

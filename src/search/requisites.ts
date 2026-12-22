@@ -3,6 +3,13 @@ import { fold, indexOf, type RequisiteField } from './bankindex.js';
 import { IdSet, type IdFilter } from './idset.js';
 import { parseParty } from './parties.js';
 
+export interface CodeCondition {
+  fields: readonly number[];
+  codes: number[];
+  /** Codes of the banks' own dictionaries, by bank name: they count as well. */
+  own?: Record<string, { fields: readonly number[]; codes: number[] }[]>;
+}
+
 export interface RequisiteQuery {
   /** Document number, compared as a whole value (case-insensitive). */
   number?: string;
@@ -16,7 +23,7 @@ export interface RequisiteQuery {
   dateFrom?: string;
   dateTo?: string;
   /** Classification codes: a document must carry one of the codes of every entry, in one of its NX1 fields. */
-  codes?: { fields: readonly number[]; codes: number[] }[];
+  codes?: CodeCondition[];
 }
 
 export function hasConditions(q: RequisiteQuery): boolean {
@@ -50,7 +57,11 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
   if (q.kind) byValue('kind', q.kind, false);
   if (q.authority) byValue('authority', q.authority, false);
 
-  for (const c of q.codes ?? []) sets.push(idx.codeIds(c.fields, c.codes));
+  for (const c of q.codes ?? []) {
+    const ids = idx.codeIds(c.fields, c.codes);
+    for (const own of c.own?.[bank.name] ?? []) for (const id of idx.codeIds(own.fields, own.codes)) ids.add(id);
+    sets.push(ids);
+  }
 
   if (q.dateFrom || q.dateTo) {
     const from = q.dateFrom ? packDate(q.dateFrom) : 0;

@@ -149,6 +149,11 @@ await call('search', { party: 'Норильский никель', limit: 1 }, (
 await call('search', { dispute: 'поставка неустойка', outcome: 'отказано', limit: 1 }, (t) => total(t) > 1000);
 await call('search', { topic: 'средний заработок', query: 'командировка', limit: 1 }, (t) => total(t) > 10);
 await call('search', { topic: 'неттакойтемы' }, isError);
+await call('search', { topic: 'антидемпинговые меры', banks: ['PAS'], limit: 1 }, (t) => total(t) > 100);
+await call('list_values', { field: 'topic', contains: 'план счетов 60' }, (t) => t.includes('Расчеты с поставщиками') && t.includes('KOR'));
+await call('get_editions', { bank: 'LAW', id: 536617, article: '196', since: '2013-01-01' }, (t) => t.includes('N 167-ФЗ') && t.includes('"was"'));
+await call('get_editions', { bank: 'LAW', id: 541179, since: '2026-09-01', until: '2026-10-01' }, (t) => t.includes('"added": "14.69, 14.70, 14.71, 23.99"'));
+await call('get_editions', { bank: 'LAW', id: 541179, article: '999', since: '2026-09-01' }, isError);
 // The exact rubric in quotes, a group of courts, brief cards of several cases.
 await call('search', { dispute: '"поставка" неустойка', banks: ['арбитражная кассация'], limit: 1 }, (t) => total(t) > 1000 && !t.includes('электроэнерг') && !/"(RAPS|KSOJ|MARB)/.test(t));
 await call('search', { query: 'неустойка', banks: ['нет такой группы'] }, isError);

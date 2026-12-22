@@ -53,17 +53,33 @@ const KEY_LENGTH = 13;
 export const WHOLE_DOCUMENT = 0xffffffff;
 
 /**
- * Link kind codes seen in the Belarus base, named after the wording around
- * such links in the texts (a handful of samples each, so treat the names as
- * working labels). Other codes are passed through as numbers.
+ * Kinds of links, read from the linking document. The names are those of the database (dictionaries of <BANK>.KUB,
+ * type 3); the comments give its three-letter codes. Technical kinds are left out. 19827 is a technical one there: such
+ * links stand in the notes "(в ред. ...)" and lead to the amending act.
  */
 export const LINK_KINDS: Record<number, string> = {
-  0x41ec: 'mentions',
-  0x2a81: 'pursuant to',
-  0x4d73: 'amended by',
-  0x29b5: 'changes or repeals a provision of',
-  0x4a51: 'changes or repeals',
-  0x4cee: 'ratifies',
+  16876: 'mentions', // НУЛ
+  16608: 'mentions', // НЛП
+  16610: 'mentions', // НЛС
+  21376: 'mentions', // СПЧ, in court decisions
+  16594: 'mentions a future edition of', // НЛБ
+  10881: 'additional information in', // ИНА
+  10882: 'additional information in', // ИНБ
+  10883: 'additional information in', // ИНВ
+  10896: 'additional information in', // ИНП
+  10898: 'additional information in', // ИНС
+  17416: 'additional information in', // ОБЗ
+  19867: 'recommended information in', // РЕК
+  21493: 'court decision', // СУД
+  19694: 'explains', // РАЗ
+  10677: 'amends', // ИЗА
+  10678: 'amends', // ИЗБ, a later edition not yet in force
+  10679: 'amends', // ИЗВ
+  3779: 'amends', // ВИД
+  3782: 'amends', // ВИЗ, not yet in the text
+  19025: 'repeals', // ПОТ
+  5857: 'copy of', // ДБИ
+  19827: 'amended by', // РДД
 };
 
 // ---------------------------------------------------------------------------
