@@ -112,7 +112,7 @@ function noBase(): string {
 function resolveBank(name: string): Bank {
   if (!lib.bases.length) throw new CallError(noBase());
   const hit = lib.findBank(name);
-  if (!hit) throw new CallError(`Unknown bank "${name}". Call databases for the available names.`);
+  if (!hit) throw new CallError(`Unknown bank "${name}". Call databases with banks=names for the names.`);
   const problem = hit.bank.problem();
   if (problem) throw new Error(`Bank ${hit.bank.name} cannot be read: ${problem}`);
   return hit.bank;
@@ -124,12 +124,12 @@ function resolveBanks(names: string[], base: Base): Bank[] {
   for (const name of names) {
     const group = lib.findBank(name) ? undefined : bankGroup(name);
     if (!group) {
-      if (/[а-яё]/i.test(name)) throw new CallError(`Unknown group of banks "${name}". Groups: ${GROUP_NAMES.join(', ')}; or names of banks, see databases.`);
+      if (/[а-яё]/i.test(name)) throw new CallError(`Unknown group of banks "${name}". Groups: ${GROUP_NAMES.join(', ')}; or names of banks: databases with banks=names.`);
       out.add(resolveBank(name));
       continue;
     }
     const found = base.installedBanks().filter((b) => group.test(b.name) && !b.problem());
-    if (!found.length) throw new CallError(`${base.root} has no banks of the group "${name}". Call databases for the available names.`);
+    if (!found.length) throw new CallError(`${base.root} has no banks of the group "${name}". Call databases with banks=names for the names.`);
     for (const b of found) out.add(b);
   }
   return [...out];
