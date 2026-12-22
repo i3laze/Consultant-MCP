@@ -28,7 +28,10 @@ export interface Section {
  */
 export function readSections(file: DataFile): Section[] {
   const head = file.readUpTo(0, HEAD_BYTES);
-  const pointers = find(head, 0x143);
+  // Files up to 4 GB keep uint32 pointers in 0x143; bigger ones (court banks' NX2: 4-15 GB) uint64 pointers in 0x20a.
+  const narrow = find(head, 0x143);
+  const pointers = narrow ?? find(head, 0x20a);
+  const width = narrow ? 4 : 8;
   const table = find(head, 0x8069);
   if (!pointers || !table) throw new Error(`${file.path}: not an index file`);
   const fields = findAll(table.body, 0x8070).map((d) => {
@@ -36,11 +39,11 @@ export function readSections(file: DataFile): Section[] {
     if (!id) throw new Error(`${file.path}: field descriptor without id`);
     return id.body.readUInt16LE(0);
   });
-  if (fields.length * 4 !== pointers.body.length) throw new Error(`${file.path}: field table mismatch`);
+  if (fields.length * width !== pointers.body.length) throw new Error(`${file.path}: field table mismatch`);
 
   const out: Section[] = [];
   for (const [i, field] of fields.entries()) {
-    const pointer = pointers.body.readUInt32LE(i * 4);
+    const pointer = width === 4 ? pointers.body.readUInt32LE(i * 4) : Number(pointers.body.readBigUInt64LE(i * 8));
     if (!pointer) continue;
     const desc = file.read(pointer, 16);
     if (desc.readUInt16LE(0) !== 0x149) throw new Error(`${file.path}: bad descriptor for field ${field}`);

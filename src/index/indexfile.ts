@@ -8,7 +8,8 @@ import { HEADER, find, findAll } from '../format/records.js';
  * File header (top-level records, in order):
  *   0x8142  file description; child 0x812e holds the owning bank's number (0x131)
  *   0x8069  one 0x8070 descriptor per field (0x71 = field id, 0x7d = key length)
- *   0x143   one uint32 pointer per descriptor to that field's metadata (0 = no data)
+ *   0x143   one uint32 pointer per descriptor to that field's metadata (0 = no data);
+ *   0x20a   the same as uint64, in a file over 4 GB
  *   0xf9    padding, then the pages
  *
  * Field metadata at the pointer:
@@ -74,13 +75,14 @@ export class IndexFile {
     let bankNumber: number | null = null;
     let descriptors: Buffer | undefined;
     let pointers: Buffer | undefined;
+    let width = 4;
     const size = this.file.size;
     for (let p = 0; p + HEADER <= size && !(descriptors && pointers); ) {
       const head = this.file.read(p, HEADER);
       const tag = head.readUInt16LE(0);
       const len = head.readUInt32LE(2);
       if (len < HEADER || tag === PAGE) break;
-      if (tag === 0x8142 || tag === 0x8069 || tag === 0x143) {
+      if (tag === 0x8142 || tag === 0x8069 || tag === 0x143 || tag === 0x20a) {
         if (len > MAX_HEADER_RECORD) throw new Error(`${this.file.path}: header record is too large`);
         const body = this.file.read(p + HEADER, len - HEADER);
         if (tag === 0x8142) {
@@ -88,17 +90,21 @@ export class IndexFile {
           const number = own && find(own.body, 0x131);
           if (number && number.body.length >= 2) bankNumber = number.body.readUInt16LE(0);
         } else if (tag === 0x8069) descriptors = body;
-        else pointers = body;
+        else {
+          // uint32 pointers (0x143), or uint64 ones (0x20a) in a file over 4 GB
+          pointers = body;
+          width = tag === 0x20a ? 8 : 4;
+        }
       }
       p += len;
     }
     if (!descriptors || !pointers) throw new Error(`${this.file.path}: not an index file (no field table)`);
     const list = findAll(descriptors, 0x8070);
-    if (pointers.length !== list.length * 4) throw new Error(`${this.file.path}: field table and pointers disagree`);
+    if (pointers.length !== list.length * width) throw new Error(`${this.file.path}: field table and pointers disagree`);
     const fields = list.map((d, i) => ({
       id: find(d.body, 0x71)?.body.readUInt16LE(0) ?? -1,
       keyLength: find(d.body, 0x7d)?.body[0] ?? 0,
-      pointer: pointers.readUInt32LE(i * 4),
+      pointer: width === 4 ? pointers.readUInt32LE(i * 4) : Number(pointers.readBigUInt64LE(i * 8)),
     }));
     this.loaded = { stamp, bankNumber, fields, sections: new Map() };
     return this.loaded;

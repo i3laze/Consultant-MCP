@@ -10,6 +10,8 @@ write only significant changes, as a chat using the server would notice them, no
 - A search by document number over the whole Russian database no longer runs the server out of memory: the
   numbers of court cases (one per document, millions per bank) were all kept in memory; they are now read through
   and dropped.
+- The biggest court banks are searchable: words in MARB, SOCN, MOB and PAS (index files over 4 GB were not
+  recognised), case numbers in ARB, MARB and SOCN (the number field stopped at a value with very many documents).
 
 ## 0.13.8 (2026-12-21)
 

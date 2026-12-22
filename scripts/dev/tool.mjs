@@ -12,7 +12,7 @@ const transport = new StdioClientTransport({
 const client = new Client({ name: 'dev', version: '0' });
 await client.connect(transport);
 const t0 = performance.now();
-const r = await client.callTool({ name, arguments: JSON.parse(json) });
+const r = await client.callTool({ name, arguments: JSON.parse(json) }, undefined, { timeout: 600_000 });
 const text = r.content.map((c) => c.text).join('\n');
 console.log(`${r.isError ? 'ERROR ' : ''}${Math.round(performance.now() - t0)} ms, ${text.length} chars`);
 console.log(text.slice(0, Number(max)));

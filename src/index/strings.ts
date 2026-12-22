@@ -30,6 +30,12 @@ export function* stringEntries(file: DataFile, field: number): Generator<{ value
     const head = file.readUpTo(p, 26);
     const len = head.length === 26 ? head.readUInt32LE(2) : 0;
     const end = p + len;
+    // 0x813b blocks between pages carry the rest of the id list of a value with very many documents (court
+    // banks: ARB, MARB, SOCN); the value and its first ids are on the page before. Skipped: the rest is lost.
+    if (head.length === 26 && head.readUInt16LE(0) === OVERFLOW && len >= 26 && end <= section.end) {
+      p = end;
+      continue;
+    }
     if (head.length < 26 || head.readUInt16LE(0) !== PAGE || len < 26 || end > section.end) {
       throw new Error(`${file.path}: field ${field} is not a string section`);
     }
@@ -54,6 +60,9 @@ export function* stringEntries(file: DataFile, field: number): Generator<{ value
     p = end;
   }
 }
+
+/** A block continuing a page's last id list (see stringEntries). */
+const OVERFLOW = 0x813b;
 
 const RUSSIAN = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
 
