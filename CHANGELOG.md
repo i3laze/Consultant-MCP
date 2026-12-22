@@ -5,6 +5,15 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.3.0 (2026-12-22)
+
+- `search` finds by the classifier of the database, without guessing words: `dispute` (category of a court case,
+  «поставка неустойка») and `outcome` («удовлетворены частично», «отказано», «новое рассмотрение»; also decisions of the
+  competition authority) for court practice, `topic` («средний заработок» or the number «3.12.4.1») for any document. They
+  combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
+- `card` shows `dispute`, `outcome` and `topics`; search results of court practice show `outcome`.
+- `vocabulary` lists the rubrics (field=topic / dispute / outcome), with `bank` also how many documents carry each.
+
 ## 1.2.0 (2026-12-22)
 
 - `read` shows the notes of the database's editors, which were missing before: Constitutional Court rulings on a norm,

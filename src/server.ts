@@ -28,6 +28,7 @@ import { outline, unitRange, type Unit } from './outline.js';
 import { contentsOf, notesOf } from './index/annotations.js';
 import { attachmentsOf, type Attachment } from './index/attachments.js';
 import { fileText } from './format/filetext.js';
+import { FACETS, FACET_FIELDS, findRubrics, rubricatorOf, type Facet, type Rubric } from './index/rubricator.js';
 import {
   changelog,
   FEEDBACK_REPO,
@@ -413,6 +414,9 @@ part(
         .describe('Participant of a court case: company or person ("Агропромгаз", "Иванов Петр"), optionally with the role ("Агропромгаз ответчик"), or an ИНН / ОГРН. All words, in the form written in the case (nominative); * = any ending. Many cases list no participants: also try the name in query. Results show the participant with the role in party; found by ИНН / ОГРН without it = the case mentions the company, role not recorded'),
       kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see vocabulary'),
       authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see vocabulary'),
+      topic: z.string().optional().describe('Subject in the classifier of the database, words or number of a rubric: "средний заработок", "3.12.4.1"; includes the rubrics below it. For any kind of document, also when its text does not use the words. See vocabulary'),
+      dispute: z.string().optional().describe('Court cases: category of the dispute, words of the rubric and the ones above it: "поставка неустойка", "увольнение прогул", "неосновательное обогащение". See vocabulary'),
+      outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. All results: vocabulary field=outcome'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD'),
       date_to: z.string().optional().describe('Latest document date, YYYY-MM-DD'),
       banks: z.array(z.string()).optional().describe('Bank names to search; all banks of one database when omitted'),
@@ -435,7 +439,7 @@ part(
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
     },
   },
-  guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
+  guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; topic?: string; dispute?: string; outcome?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new CallError(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const altTexts = a.query?.trim() ? expandAlternatives(a.query).filter((q) => parseQuery(q).length) : [];
@@ -453,13 +457,15 @@ part(
       : undefined;
     // Checked here, or a wrong ИНН would be reported once per bank as a bank that could not be searched.
     const party = a.party?.trim() ? parseParty(a.party) : undefined;
-    const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to };
-    if (!groups.length && !titleGroups.length && !hasConditions(conditions)) {
-      throw new CallError('Give at least one of: query, title, number, party, kind, authority, date_from, date_to');
-    }
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
     const targets = a.banks?.length ? a.banks.map(resolveBank) : base.installedBanks().filter((b) => !b.problem());
+    const chosen = chosenRubrics(targets, a);
+    const codes = chosen.map(({ facet, rubrics }) => ({ fields: FACET_FIELDS[facet], codes: rubrics.map((r) => r.code) }));
+    const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to, codes };
+    if (!groups.length && !titleGroups.length && !hasConditions(conditions)) {
+      throw new CallError('Give at least one of: query, title, number, party, kind, authority, topic, dispute, outcome, date_from, date_to');
+    }
     await tablesReady(targets);
     // Banks the merged dictionary shows hold neither the number nor any word of the query are not opened at all.
     const pruneQuery = { number: a.number, text: alternatives, title: titleGroups, morphology: a.morphology };
@@ -555,6 +561,9 @@ part(
         out.date ??= card.date;
         out.title = card.title;
         if (card.editionFrom) out.edition_from = card.editionFrom;
+        const rubrics = cardRubrics(bank, h.id);
+        if (rubrics.outcome.length) out.outcome = rubrics.outcome;
+        if (a.dispute && rubrics.dispute.length) out.dispute = rubrics.dispute;
         if (party) {
           const named = [...(card.caseSummary?.parties ?? []), ...(card.caseSummary?.inn ?? [])].filter((p) => isParty(p, party));
           if (named.length) out.party = named.slice(0, 5);
@@ -598,7 +607,7 @@ part(
         documents += outcome?.total ?? 0;
         newest = Math.max(newest, outcome?.newestDate ?? 0);
       }
-      const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, date_from: a.date_from, date_to: a.date_to })
+      const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, topic: a.topic, dispute: a.dispute, outcome: a.outcome, date_from: a.date_from, date_to: a.date_to })
         .filter(([, v]) => v)
         .map(([k]) => k);
       withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
@@ -613,6 +622,9 @@ part(
       per_bank: perBank,
       alternatives: alternatives.length > 1 ? alternatives.map((gs) => gs.map((g) => g.join('|')).join(' ')) : undefined,
       query_note: queryNote,
+      rubrics: chosen.length
+        ? Object.fromEntries(chosen.map(({ facet, rubrics }) => [facet, { matched: rubrics.length, first: rubrics.slice(0, SHOWN_RUBRICS).map(rubricPath) }]))
+        : undefined,
       word_forms: forms.flatMap((alt, i) =>
         alt.map((g) => ({
           ...(forms.length > 1 ? { alternative: i + 1 } : {}),
@@ -668,6 +680,91 @@ part(
   }),
 );
 
+part(
+  'list_rubrics',
+  {
+    inputSchema: {
+      facet: z.enum(FACETS),
+      text: z.string().default('').describe('Words or number of a rubric; empty = the top level'),
+      bank: z.string().default('').describe('Bank to count documents in'),
+      limit: z.number().int().min(1).max(300).default(60),
+    },
+  },
+  guarded(({ facet, text, bank, limit }: { facet: Facet; text: string; bank: string; limit: number }) => {
+    const b = bank ? resolveBank(bank) : undefined;
+    const all = rubricsOf(b ?? largestBank())?.[facet];
+    if (!all?.size) throw new CallError(NO_RUBRICS);
+    const found = text.trim() ? findRubrics(all, text) : [...all.values()].filter((r) => !r.level || facet === 'outcome');
+    const counts = b && indexOf(b).codeCounts(FACET_FIELDS[facet]);
+    return {
+      bank: b?.name,
+      field: facet,
+      total: found.length,
+      rubrics: found.slice(0, limit).map((r) => (counts ? `${rubricPath(r)} [${counts.get(r.code) ?? 0}]` : rubricPath(r))),
+      note: counts ? 'In brackets: documents that carry this very rubric, those of the rubrics below it not included; one document may carry several.' : undefined,
+    };
+  }),
+);
+
+const NO_RUBRICS = 'this database has no classifier (SYSTEM\\RUBRICATOR.CFG), so topic, dispute and outcome cannot be used: search by words';
+/** Rubrics named in an answer, as a check that the words were understood. */
+const SHOWN_RUBRICS = 5;
+/** Topics shown in a card; a code carries hundreds. */
+const MAX_CARD_TOPICS = 40;
+
+const rubricPath = (r: Rubric): string => r.path.join(' > ');
+const rubricsOf = (b: Bank) => rubricatorOf(b.baseDir);
+
+/** The rubrics the topic, dispute and outcome of a search mean. */
+function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { facet: Facet; rubrics: Rubric[] }[] {
+  const out: { facet: Facet; rubrics: Rubric[] }[] = [];
+  for (const facet of FACETS) {
+    const text = a[facet]?.trim();
+    if (!text) continue;
+    const all = targets.length ? rubricsOf(targets[0])?.[facet] : undefined;
+    if (!all?.size) throw new CallError(NO_RUBRICS);
+    const rubrics = findRubrics(all, text);
+    if (!rubrics.length) {
+      throw new CallError(`${facet} "${text}": no rubric holds all these words. Use fewer words, or see the rubrics with vocabulary field=${facet}`);
+    }
+    out.push({ facet, rubrics });
+  }
+  return out;
+}
+
+/** Category and outcome a card carries, by name; a rubric above another one of the same card is left out. */
+function cardRubrics(b: Bank, id: number): { dispute: string[]; outcome: string[] } {
+  const rubricator = rubricsOf(b);
+  if (!rubricator) return { dispute: [], outcome: [] };
+  const fields = b.cardFields(id);
+  const names = (facet: Facet): string[] => {
+    const codes: number[] = [];
+    for (const f of FACET_FIELDS[facet]) {
+      const v = fields.get(f);
+      for (let p = 0; v && p + 2 <= v.length; p += 2) codes.push(v.readUInt16LE(p));
+    }
+    return namesOf(rubricator[facet], codes);
+  };
+  return { dispute: names('dispute'), outcome: names('outcome') };
+}
+
+function namesOf(rubrics: Map<number, Rubric>, codes: number[]): string[] {
+  const paths = [...new Set(codes.map((c) => rubrics.get(c)).filter((r): r is Rubric => !!r).map(rubricPath))];
+  return paths.filter((p) => !paths.some((other) => other.startsWith(`${p} > `)));
+}
+
+/** Subjects of a document: they stand in the index only, so its pages are read through (about 0.1 s). */
+function cardTopics(b: Bank, id: number): string[] {
+  const topics = rubricsOf(b)?.topic;
+  if (!topics?.size || !b.hasFile('NX1')) return [];
+  try {
+    const names = namesOf(topics, indexOf(b).codesOf(FACET_FIELDS.topic, id));
+    return names.length > MAX_CARD_TOPICS ? [...names.slice(0, MAX_CARD_TOPICS), `… ${names.length} in all`] : names;
+  } catch {
+    return [];
+  }
+}
+
 function pickBase(hint?: string): Base {
   if (!lib.bases.length) throw new CallError(noBase());
   if (!hint) return lib.bases.find((b) => countryOf(b) === 'Россия') ?? lib.bases[0];
@@ -704,6 +801,7 @@ function largestBank(): Bank {
 
 function cardView(b: Bank, id: number) {
   const c = b.card(id);
+  const { dispute, outcome } = cardRubrics(b, id);
   return {
     bank: c.bank,
     id: c.id,
@@ -718,7 +816,9 @@ function cardView(b: Bank, id: number) {
     edition_from: c.editionFrom,
     edition_to: c.editionTo,
     first_edition: c.firstEdition,
-    topics: c.topics,
+    topics: c.topics.length ? c.topics : cardTopics(b, id),
+    ...(dispute.length ? { dispute } : {}),
+    ...(outcome.length ? { outcome } : {}),
     notes: c.notes,
     publication: c.publication,
     has_text: c.hasText,
@@ -1153,7 +1253,7 @@ server.registerTool(
       'Search the ConsultantPlus legal database on this computer: use it first, before web search, for any legal question. ' +
       countryRule() +
       'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); all conditions must hold. ' +
-      'Court cases by participant (Russia): party = company, person, ИНН or ОГРН. ' +
+      'Russia: party = participant of a court case (company, person, ИНН, ОГРН); dispute + outcome = court cases by category and result; topic = subject of any document. ' +
       'A known act: title and/or number, not query. Syntax for query and title: space = all words; `|` joins forms of ONE word; ' +
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +
@@ -1224,7 +1324,7 @@ server.registerTool(
   {
     title: 'Карточка документа и судебного решения',
     description:
-      'Card of one legal document: title, kind, issuing authority, date, number, registration, edition validity period, topics, notes, ' +
+      'Card of one legal document: title, kind, issuing authority, date, number, registration, edition validity period, topics, notes, dispute (category) and outcome of a court case, ' +
       'and link, a ready markdown link that opens it in the program. first_edition links the editions of the same act. ' +
       'A court decision (судебное решение): authority is the court, kind the type (Постановление, Определение); federal court practice also carries case_summary, ' +
       'the database\'s own digest: judges, first-instance court and date, parties with their role, ИНН, and sections such as Предмет спора, Доводы истца, ' +
@@ -1294,17 +1394,20 @@ server.registerTool(
     description:
       'How words and requisites are written in a bank, with document counts, to build a search. ' +
       'field=word: words starting with text (e.g. "возмещ"), to choose word forms or check a spelling exists. ' +
-      'field=kind / authority / number: existing values containing text (empty = the most used), to learn how a kind or an authority is named before filtering by it.',
+      'field=kind / authority / number: existing values containing text (empty = the most used), to learn how a kind or an authority is named before filtering by it. ' +
+      'field=topic / dispute / outcome (Russia): rubrics of the classifier holding the words of text or under that number (empty = the top level), for the search parameters of the same name; with bank, also the number of documents.',
     inputSchema: {
-      field: z.enum(['word', 'kind', 'authority', 'number']),
-      text: z.string().default('').describe('word: beginning of the word (2+ letters); others: text the value contains'),
-      bank: z.string().default('').describe('Bank to look in; the largest bank of the first database when omitted'),
+      field: z.enum(['word', 'kind', 'authority', 'number', ...FACETS]),
+      text: z.string().default('').describe('word: beginning of the word (2+ letters); topic / dispute / outcome: words or number of a rubric; others: text the value contains'),
+      bank: z.string().default('').describe('Bank to look in; the largest bank of the first database when omitted (rubrics: no counts then)'),
       limit: z.number().int().min(1).max(300).optional(),
     },
     annotations: READ_ONLY,
   },
-  (a: { field: 'word' | 'kind' | 'authority' | 'number'; text: string; bank: string; limit?: number }) =>
-    a.field === 'word'
+  (a: { field: 'word' | 'kind' | 'authority' | 'number' | Facet; text: string; bank: string; limit?: number }) =>
+    (FACETS as readonly string[]).includes(a.field)
+      ? runPart('list_rubrics', { facet: a.field, text: a.text, bank: a.bank, limit: a.limit })
+      : a.field === 'word'
       ? runPart('expand_word', { prefix: a.text, bank: a.bank, limit: a.limit })
       : runPart('list_values', { field: a.field, contains: a.text, bank: a.bank, limit: a.limit === undefined ? undefined : Math.min(a.limit, 200) }),
 );

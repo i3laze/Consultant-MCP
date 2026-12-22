@@ -15,10 +15,12 @@ export interface RequisiteQuery {
   /** Inclusive ISO dates bounding the document date. */
   dateFrom?: string;
   dateTo?: string;
+  /** Classification codes: a document must carry one of the codes of every entry, in one of its NX1 fields. */
+  codes?: { fields: readonly number[]; codes: number[] }[];
 }
 
 export function hasConditions(q: RequisiteQuery): boolean {
-  return Boolean(q.number || q.party || q.kind || q.authority || q.dateFrom || q.dateTo);
+  return Boolean(q.number || q.party || q.kind || q.authority || q.dateFrom || q.dateTo || q.codes?.length);
 }
 
 /** ISO date -> the database's packed form (see format/dates.ts). */
@@ -47,6 +49,8 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
   if (q.party) sets.push(idx.parties.find(parseParty(q.party)));
   if (q.kind) byValue('kind', q.kind, false);
   if (q.authority) byValue('authority', q.authority, false);
+
+  for (const c of q.codes ?? []) sets.push(idx.codeIds(c.fields, c.codes));
 
   if (q.dateFrom || q.dateTo) {
     const from = q.dateFrom ? packDate(q.dateFrom) : 0;

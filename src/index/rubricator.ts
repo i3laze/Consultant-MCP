@@ -1,0 +1,146 @@
+/**
+ * Names of the classification codes: SYSTEM\RUBRICATOR.CFG, next to the BASE folder.
+ *
+ * Header: "RC=", u16 count of dictionaries at 0x31, u32 at 0x33 = offset of the table of their offsets (u32 each).
+ * At a dictionary's offset + 10, eight u32: name | count | codes | levels | - | names | - | parents, the last ones being
+ * offsets of arrays with one entry per rubric: u16 code, u8 level, u32 offset of the name, u16 index of the parent
+ * (0xffff = none), a parent before its children. A name is u16 length, u8 255 - length, CP866 text, 0.
+ *
+ * The codes stand in the cards and in NX1 as u16, by field:
+ *   73        subject of any document (NX1 only)
+ *   196       kind of dispute; 210 dispute category, courts of general jurisdiction; 211 the same, commercial courts
+ *   193, 269  outcome of a court case; of a case of the competition authority (FAS)
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { alternateForm, alternateStems, sameLexeme, stems } from '../search/morph.js';
+
+export const FACETS = ['topic', 'dispute', 'outcome'] as const;
+export type Facet = (typeof FACETS)[number];
+
+export const FACET_FIELDS: Record<Facet, readonly number[]> = { topic: [73], dispute: [210, 211, 196], outcome: [193, 269] };
+/** First code of the dictionaries of each facet. The kinds of dispute (196) are the top level of both categories. */
+const FACET_ROOTS: Record<Facet, readonly number[]> = { topic: [30001], dispute: [10001, 50001], outcome: [40000, 60000] };
+
+const COUNT_AT = 0x31;
+const TABLE_AT = 0x33;
+const NONE = 0xffff;
+
+export interface Rubric {
+  code: number;
+  level: number;
+  name: string;
+  /** Names from the top level down, this one included. */
+  path: string[];
+}
+
+export type Rubricator = Record<Facet, Map<number, Rubric>>;
+
+const cp866 = new TextDecoder('ibm866');
+
+export function parseRubricator(b: Buffer): Rubricator {
+  if (b.toString('latin1', 0, 2) !== 'RC') throw new Error('not a rubricator file');
+  const out: Rubricator = { topic: new Map(), dispute: new Map(), outcome: new Map() };
+  const dictionaries: { facet: Facet; depth: number; rubrics: Rubric[] }[] = [];
+  const table = b.readUInt32LE(TABLE_AT);
+  for (let i = 0; i < b.readUInt16LE(COUNT_AT); i++) {
+    const at = b.readUInt32LE(table + i * 4) + 10;
+    const [, count, codes, levels, , names, , parents] = Array.from({ length: 8 }, (_, k) => b.readUInt32LE(at + k * 4));
+    if (!count) continue;
+    const facet = FACETS.find((f) => FACET_ROOTS[f].includes(b.readUInt16LE(codes)));
+    if (!facet) continue;
+    const rubrics: Rubric[] = [];
+    for (let k = 0; k < count; k++) {
+      const name = b.readUInt32LE(names + k * 4);
+      const text = cp866.decode(b.subarray(name + 3, name + 3 + b.readUInt16LE(name))).replace(/\s+/g, ' ').trim();
+      const parent = b.readUInt16LE(parents + k * 2);
+      rubrics.push({
+        code: b.readUInt16LE(codes + k * 2),
+        level: b[levels + k],
+        name: text,
+        path: parent !== NONE && parent < k ? [...rubrics[parent].path, text] : [text],
+      });
+    }
+    dictionaries.push({ facet, depth: Math.max(...rubrics.map((r) => r.level)), rubrics });
+  }
+  // The categories come three times: as a tree, as its top level and as a flat list. The trees go first and hold every code.
+  for (const { facet, rubrics } of dictionaries.sort((x, y) => y.depth - x.depth)) {
+    for (const r of rubrics) if (!out[facet].has(r.code)) out[facet].set(r.code, r);
+  }
+  return out;
+}
+
+const wordsOf = (s: string): string[] => s.toUpperCase().replace(/Ё/g, 'Е').match(/[\p{L}\d]+/gu) ?? [];
+/** "3.12.4.1. Неустойка" -> "3.12.4.1" */
+const numberOf = (name: string): string | undefined => /^(\d+(?:\.\d+)*)\.?\s/.exec(name)?.[1];
+
+/**
+ * Rubrics whose path holds every word of `text`, in any inflected form, so that a rubric brings all below it.
+ * A trailing `*` matches any ending; a dotted number ("3.12.4") is the number of a rubric. In the order of the tree.
+ */
+export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[] {
+  /** One per word: whether the name of a rubric holds it. */
+  const tests: ((name: string, words: string[]) => boolean)[] = [];
+  for (const token of text.split(/\s+/).filter(Boolean)) {
+    if (/^\d+(\.\d+)+\.?$/.test(token)) {
+      const number = token.replace(/\.$/, '');
+      tests.push((name) => numberOf(name) === number);
+      continue;
+    }
+    const parts = wordsOf(token);
+    parts.forEach((word, i) => {
+      if (i === parts.length - 1 && token.endsWith('*')) {
+        tests.push((_, words) => words.some((w) => w.startsWith(word)));
+        return;
+      }
+      const wordStems = stems(word);
+      const alternates = alternateStems(word, wordStems);
+      const known = new Map<string, boolean>();
+      const matches = (w: string): boolean => {
+        let ok = known.get(w);
+        if (ok === undefined) known.set(w, (ok = sameLexeme(word, w, wordStems) || alternateForm(w, alternates)));
+        return ok;
+      };
+      tests.push((_, words) => words.some(matches));
+    });
+  }
+  if (!tests.length) return [];
+  // The names above are shared by many rubrics: each is looked at once.
+  const holds = new Map<string, boolean[]>();
+  const heldBy = (name: string): boolean[] => {
+    let held = holds.get(name);
+    if (!held) {
+      const words = wordsOf(name);
+      holds.set(name, (held = tests.map((t) => t(name, words))));
+    }
+    return held;
+  };
+  return [...rubrics.values()].filter((r) => {
+    const held = r.path.map(heldBy);
+    return tests.every((_, i) => held.some((h) => h[i]));
+  });
+}
+
+const loaded = new Map<string, { stamp: string; rubricator: Rubricator | undefined }>();
+
+/** The rubricator of the installation whose BASE folder is `baseDir`; undefined when it has none that can be read. */
+export function rubricatorOf(baseDir: string): Rubricator | undefined {
+  const file = path.join(path.dirname(baseDir), 'SYSTEM', 'RUBRICATOR.CFG');
+  let stamp = '';
+  try {
+    const st = fs.statSync(file);
+    stamp = `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return undefined;
+  }
+  const known = loaded.get(file);
+  if (known?.stamp === stamp) return known.rubricator;
+  let rubricator: Rubricator | undefined;
+  try {
+    rubricator = parseRubricator(fs.readFileSync(file));
+  } catch (e) {
+    process.stderr.write(`consultant-mcp: ${file}: ${(e as Error).message}\n`);
+  }
+  loaded.set(file, { stamp, rubricator });
+  return rubricator;
+}

@@ -14,16 +14,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
 - Not decoded: NX3 122 (7-byte keys, with DT3 122: probably similar documents). The end of KUB is a zip closed with a
   password and stays closed; the names of card codes before it are plain.
-- Rubrics, decoded and not used yet: SYSTEM\RUBRICATOR.CFG (4.6 MB, plain). u32 at 0x81 + 4i = offset of dictionary i
-  (8 of them); at that offset + 10 eight u32: name, count, codes (u16), levels (u8), -, names (u32 each), -, parents
-  (u16 index, 0xffff = root); every array is followed by one more byte. A name = u16 length (with the final 0),
-  u8 255 - length, CP866 text, 0.
-  Dictionary 0 (60000..) outcome of FAS cases, field 269; 1 (40000..) outcome of a court case, field 193; 2 kind of
-  dispute, field 196; 3 (10001..19636) dispute categories of courts of general jurisdiction, field 210; 5 (50001..58517)
-  the same of commercial courts, field 211; 4 and 6 repeat 3 and 5 as flat lists; 7 (30001..32787) subjects of the
-  whole database, field 73. Fields 193, 196, 210, 211 and 269 are in the card (u16 codes) and in NX1; 73 is only in
-  NX1. Checked on all banks: every code of field 73 is named (127 banks of 132, 101,751 keys), the card codes
-  on a sample of 150 documents a bank as well. IVRD, KGL, ORNN, PRSOJ and PRSSP have an empty field 73.
+- Rubrics (src/index/rubricator.ts): the codes of fields 193, 196, 210, 211 and 269 stand in the card and in NX1, those
+  of field 73 only in NX1. Every code of field 73 is named (127 banks of 132; IVRD, KGL, ORNN, PRSOJ and PRSSP have
+  none); on ACN the index and the cards agree on field 193 for all documents. Field 61 of acts holds a few codes of
+  dispute categories, a third of them without a name: not used.
 - Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file).
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),

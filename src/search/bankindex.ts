@@ -1,6 +1,7 @@
 import type { Bank } from '../base/bank.js';
 import { DataFile } from '../format/file.js';
 import { readCodeSection } from '../index/codes.js';
+import { IndexFile, readPostings } from '../index/indexfile.js';
 import { IdSet } from './idset.js';
 import { DeltaIndex } from '../index/delta.js';
 import { PostingIndex } from '../index/postings.js';
@@ -199,6 +200,59 @@ export class BankIndex {
     }
     for (const e of this.entries(field)) if (test(fold(e.value))) for (const id of e.ids) ids.add(id);
     return ids;
+  }
+
+  /**
+   * Postings of the 2-byte codes of NX1 fields, page by page; with `codes`, only pages that can hold one of them.
+   * A code with many documents comes several times. A field the bank does not have gives nothing.
+   */
+  private *codePostings(fields: readonly number[], codes?: ReadonlySet<number>): Generator<{ code: number; ids: number[] }> {
+    const file = new IndexFile(this.nx1.path);
+    try {
+      const present = file.fields();
+      for (const field of fields) {
+        const section = present.includes(field) ? file.section(field) : undefined;
+        if (!section) continue;
+        // Pages ascend and each names its lowest key, 0 when it only goes on with the key of the page before.
+        const lows = section.pages.map((p) => p.lowKey ?? 0);
+        const wanted = codes && [...codes];
+        for (let k = 0, low = 0; k < section.pages.length; k++) {
+          low = lows[k] || low;
+          const high = lows.find((v, i) => i > k && v > 0) ?? 0xffff;
+          if (wanted && !wanted.some((c) => c >= low && c <= high)) continue;
+          const body = file.pageBody(section, k);
+          for (let i = 0; i < body.length; ) {
+            const { ids, next } = readPostings(body, i);
+            const code = body.readUInt16LE(next);
+            i = next + 2;
+            if (!codes || codes.has(code)) yield { code, ids };
+          }
+        }
+      }
+    } finally {
+      file.close();
+    }
+  }
+
+  /** Documents carrying any of the codes in any of the fields. */
+  codeIds(fields: readonly number[], codes: readonly number[]): IdSet {
+    const out = new IdSet();
+    for (const p of this.codePostings(fields, new Set(codes))) for (const id of p.ids) out.add(id);
+    return out;
+  }
+
+  /** Number of documents of every code of the fields. */
+  codeCounts(fields: readonly number[]): Map<number, number> {
+    const out = new Map<number, number>();
+    for (const { code, ids } of this.codePostings(fields)) out.set(code, (out.get(code) ?? 0) + ids.length);
+    return out;
+  }
+
+  /** Codes of one document, for a field the card does not hold. */
+  codesOf(fields: readonly number[], id: number): number[] {
+    const out = new Set<number>();
+    for (const { code, ids } of this.codePostings(fields)) if (ids.includes(id)) out.add(code);
+    return [...out];
   }
 
   private cachedValues(field: RequisiteField): { value: string; folded: string; ids: number[] }[] | undefined {

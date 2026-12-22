@@ -123,6 +123,17 @@ await call('search', { morphology: false, query: 'защите прав потр
 await call('search', { query: 'неттакогослова' }, (t) => total(t) === 0);
 // A party of a case, by name.
 await call('search', { party: 'Норильский никель', limit: 1 }, (t) => total(t) > 100);
+// By category and outcome of a dispute, and by subject; each condition narrows.
+{
+  const all = total(await call('search', { dispute: 'поставка неустойка', banks: ['ACN'], limit: 1 }, (t) => t.includes('"rubrics"') && t.includes('"dispute"')));
+  await call('search', { dispute: 'поставка неустойка', outcome: 'частично', banks: ['ACN'], limit: 1 }, (t) => total(t) > 0 && total(t) < all && t.includes('Исковые требования удовлетворены частично'));
+}
+await call('search', { dispute: 'поставка неустойка', outcome: 'отказано', limit: 1 }, (t) => total(t) > 1000);
+await call('search', { topic: 'средний заработок', query: 'командировка', limit: 1 }, (t) => total(t) > 10);
+await call('search', { topic: 'неттакойтемы' }, isError);
+await call('list_values', { field: 'dispute', contains: 'неустойка поставка', bank: 'ACN' }, (t) => /О взыскании неустойки \(пени, штрафа\) \[[1-9]/.test(t));
+await call('list_values', { field: 'topic' }, (t) => t.includes('ГРАЖДАНСКОЕ ПРАВО'));
+await call('get_card', { bank: 'LAW', id: 62474 }, (t) => t.includes('6.2.8.5. Средний заработок'));
 await call('search', { query: 'а-б' }, isError);
 await call('search', {}, isError);
 await call('search', { query: 'штраф', database: 'nosuch' }, isError);
