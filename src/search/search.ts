@@ -100,6 +100,37 @@ const MAX_STEM_FORMS = 20000;
 /** Double quotes of every kind a user or a chat may type; they mark a phrase. */
 const QUOTES = /["«»“”„]/g;
 
+/**
+ * A query as people write it, made of words the index holds. Letters and digits are separate words there, one after
+ * another: «305-ЭС23-2969» becomes «"305 ЭС 23 2969"», «товаров,» loses its comma, a lone dash or № is dropped.
+ */
+export function tidyQuery(query: string): string {
+  let quoted = false;
+  let depth = 0;
+  const partsOf = (word: string): string[] => {
+    // «*слово» is a mistake to be told about, not to be searched as «слово».
+    if (/^\*|\*[\p{L}\p{N}*]/u.test(word)) return [word];
+    return word.match(/(?:\p{L}+|\p{N}+)\*?/gu) ?? [];
+  };
+  return query.replace(/["«»“”„()]|[^\s"«»“”„()]+/g, (token) => {
+    if (token === '(' || token === ')') {
+      depth += token === '(' ? 1 : -1;
+      return token;
+    }
+    if (/["«»“”„]/.test(token)) {
+      quoted = !quoted;
+      return token;
+    }
+    const words = token.split('|').map(partsOf);
+    if (words.every((p) => p.length < 2)) return words.map((p) => p[0] ?? '').join('|');
+    if (quoted) return words.length === 1 ? words[0].join(' ') : token;
+    const phrases = words.filter((p) => p.length).map((p) => (p.length > 1 ? `"${p.join(' ')}"` : p[0]));
+    if (words.length === 1) return phrases[0];
+    // «купля-продажа|мена»: alternatives of which one is a phrase; inside parentheses they cannot be nested.
+    return depth > 0 ? token : phrases.map((p) => `(${p})`).join('|');
+  });
+}
+
 /** Parse `word word|alt "..."`-style input: spaces separate groups, `|` separates alternatives; quotes are dropped. */
 export function parseQuery(query: string): string[][] {
   return query
@@ -166,7 +197,7 @@ export function validateQuery(groups: string[][]): void {
     const wildcard = word.endsWith('*');
     const key = encodeKey(wildcard ? word.slice(0, -1) : word);
     if (!key || key.length === 0) {
-      throw new Error(`"${raw}": only letters and digits can be searched; a hyphenated word is indexed as separate words, so write its parts as separate words`);
+      throw new Error(`"${raw}" cannot be searched: a word is letters and digits, with \`*\` only at its end; alternatives with \`|\` inside parentheses are single words`);
     }
     if (wildcard && key.length < 2) throw new Error(`"${raw}": a wildcard needs at least 2 leading characters`);
   }

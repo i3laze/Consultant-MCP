@@ -111,7 +111,7 @@ for (const mode of ['document', 'paragraph', 'near', 'phrase']) {
   if (!ok) failures++;
   console.log(`\n== ${ok ? 'ok  ' : 'FAIL'} narrower modes find fewer documents ${JSON.stringify(found)}`);
 }
-await call('search', { query: 'возмещение убытков', mode: 'paragraph', banks: ['LAW'], limit: 1 }, (t) => total(t) > found.paragraph && t.includes('ВОЗМЕЩЕНИЯ') && t.includes('УБЫТКАМИ'));
+await call('search', { query: 'возмещение убытков', mode: 'paragraph', banks: ['LAW'], limit: 1 }, (t) => total(t) > found.paragraph && t.includes('ВОЗМЕЩЕНИЯ') && t.includes('УБЫТКИ') && t.includes('forms in all'));
 // Alternative phrases in parentheses, and a note when | joins different words (feedback d5b5).
 await call('search', { title: 'о собраниях митингах', query: 'пикетирование (одним участником)|(группой граждан)', mode: 'paragraph', limit: 1 }, (t) => total(t) > 0 && t.includes('"alternatives"'));
 await call('search', { title: 'о собраниях митингах', query: 'пикетирование одним участником|одним лицом', mode: 'paragraph', limit: 1 }, (t) => t.includes('"query_note"'));
@@ -123,6 +123,18 @@ await call('search', { title: 'трудовой кодекс', date_from: '2036-
 await call('search', { query: 'возмещение убытков', mode: 'phrase', kind: 'федеральный закон', date_from: '2020-01-01', banks: ['LAW'], limit: 1 }, (t) => total(t) > 0);
 await call('search', { morphology: false, query: 'защите прав потребителей', mode: 'phrase', banks: ['LAW'], in_force: true, fragments: 3, limit: 1 }, (t) => total(t) > 100);
 await call('search', { query: 'неттакогослова' }, (t) => total(t) === 0);
+// Alternative titles, a case number, a name with commas (feedback f386, f8a3, e34a).
+await call('search', { title: '(письмо минтруда)|(письмо роструда)', query: 'командировк*', limit: 1 }, (t) => total(t) > 50);
+await call('search', { query: '305-ЭС23-2969', banks: ['ARB'], limit: 1 }, (t) => total(t) > 0);
+await call('search', { title: '"О контрактной системе в сфере закупок товаров, работ, услуг"', banks: ['LAW'], limit: 1 }, (t) => t.includes('N 44-ФЗ'));
+// The edition of the day of the update may have ended: the answer names the one in force today.
+{
+  const t = await call('search', { title: 'кодекс административных правонарушениях', number: '195-ФЗ', banks: ['LAW'], limit: 1 }, (x) => x.includes('N 195-ФЗ'));
+  const ended = /"edition_to": "(\d{4}-\d\d-\d\d)"/.exec(t);
+  if (ended && !t.includes('"in_force_today"')) { failures++; console.log('\n== FAIL an ended edition without the one in force today'); }
+  await call('get_editions', { bank: 'LAW', id: firstId(t) }, (x) => x.includes('"left_out"') && x.includes('"place": "current"') && x.length < 6000);
+  await call('read_article', { bank: 'LAW', id: firstId(t), number: '7.30.1' }, (x) => x.includes('Статья 7.30.1'));
+}
 // A party of a case, by name.
 await call('search', { party: 'Норильский никель', limit: 1 }, (t) => total(t) > 100);
 // By category and outcome of a dispute, and by subject; each condition narrows.
@@ -141,7 +153,7 @@ await call('get_card', { bank: 'ACN' }, isError);
 await call('list_values', { field: 'dispute', contains: 'неустойка поставка', bank: 'ACN' }, (t) => /О взыскании неустойки \(пени, штрафа\) \[[1-9]/.test(t));
 await call('list_values', { field: 'topic' }, (t) => t.includes('ГРАЖДАНСКОЕ ПРАВО'));
 await call('get_card', { bank: 'LAW', id: 62474 }, (t) => t.includes('6.2.8.5. Средний заработок'));
-await call('search', { query: 'а-б' }, isError);
+await call('search', { query: 'сл*во' }, isError);
 await call('search', {}, isError);
 await call('search', { query: 'штраф', database: 'nosuch' }, isError);
 await call('search', { query: 'убытков', database: 'Россия', banks: ['LAW'], limit: 2 }, (t) => /"link": "\[.+\]\(http:\/\/127\.0\.0\.1:47816\/LAW\/\d+/.test(t));
@@ -197,7 +209,7 @@ await call('feedback', { content: 'no topic' }, isError);
 const saved = await call('feedback', { topic: 'Проверка обратной связи', content: '# Consultant-MCP feedback - smoke\n\n**Verdict:** works.' }, (t) => t.includes('"written": true')
   && t.includes('```markdown\n# Consultant-MCP feedback - smoke\n') && !/Generated[^\n]*[A-Z]:\\/.test(t) && /\/issues\/new\?template=feedback\.yml&title=[^)\s]+\)[^\n]*$/.test(t));
 const savedName = /"filename": "([^"]+)"/.exec(saved)?.[1] ?? '';
-await call('feedback', { content: 'One more thing.', append_to: savedName }, (t) => t.includes('"appended": true'));
+await call('feedback', { content: 'One more thing.', append_to: savedName }, (t) => t.includes('"appended": true') && t.includes('One more thing.') && t.split('````').length + t.split('```').length > 2 && t.length > 900);
 await call('feedback', { content: 'x', append_to: '..\\..\\evil.md' }, isError);
 {
   const text = savedName ? fs.readFileSync(path.join(feedbackTmp, savedName), 'utf8') : '';

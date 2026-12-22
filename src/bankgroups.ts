@@ -1,5 +1,5 @@
 /**
- * Groups of court banks that `banks` of a search takes instead of names. The codes are those of the product
+ * Groups of banks that `banks` of a search takes instead of names. The codes are those of the product
  * and the same in every installation; a group brings the banks of it that are installed.
  */
 interface Group {
@@ -21,6 +21,7 @@ const GROUPS: Group[] = [
   // SOCN.. = courts of the regions, by cassation district; SOAS = appeal courts; SARB = Saint Petersburg; OFS = military.
   { names: ['суды общей юрисдикции', 'сою'], banks: new RegExp(`^(${GENERAL_CASSATION}|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR)$`) },
   { names: ['высшие суды', 'верховный суд'], banks: /^ARB$/ },
+  { names: ['формы', 'формы документов', 'бланки'], banks: /^(PAP|FKR\w+)$/ },
 ];
 
 const normal = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();

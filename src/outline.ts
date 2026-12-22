@@ -29,6 +29,8 @@ const PATTERNS: [Unit, RegExp][] = [
   ['article', new RegExp(`^Статья ${NUMBER}\\.?(?:\\s|$)`)],
 ];
 
+const LONG_ARTICLE = new RegExp(`^Статья ${NUMBER}\\.\\s+[А-ЯЁ]`);
+
 function match(text: string): { unit: Unit; number: string } | undefined {
   for (const [unit, re] of PATTERNS) {
     const m = re.exec(text);
@@ -42,7 +44,10 @@ export function outline(paragraphs: string[]): Heading[] {
   const out: Heading[] = [];
   for (let i = 0; i < paragraphs.length; i++) {
     const line = paragraphs[i].trim();
-    if (!line || line.length > 400) continue;
+    if (!line) continue;
+    // Prose may begin like a heading («Статья 5 Закона …»). A long line is one only when a name follows the number:
+    // ст. 7.30.1 КоАП has a name of over 400 characters.
+    if (line.length > 400 && !(line.length <= 2000 && LONG_ARTICLE.test(line))) continue;
     const m = match(line);
     if (!m) continue;
     let text = line;

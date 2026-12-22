@@ -13,15 +13,23 @@ write only significant changes, as a chat using the server would notice them, no
   combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
   The exact name of a rubric in quotes leaves out its neighbours: `dispute` = «"поставка" неустойка» without electricity
   supply and state procurement. `outcome` is the result of the whole case, not of one claim.
-- `banks` of a search takes groups of courts: «кассация», «арбитражная кассация», «кассация общей юрисдикции»,
-  «апелляция», «суды общей юрисдикции», «высшие суды».
+- `banks` of a search takes groups: «кассация», «арбитражная кассация», «кассация общей юрисдикции», «апелляция»,
+  «суды общей юрисдикции», «высшие суды», «формы» (forms and business papers).
+- The database marks as current the edition of the day of its update. When that one has ended since, `search`, `read` and
+  `card` say so: `edition_to` and `in_force_today` with the id and link of the edition to read and cite.
+- `read what=article` finds articles with very long names (ст. 7.30.1 КоАП).
+- `title` takes alternative phrases in parentheses, as `query` does. Numbers and names are searched as they are written:
+  305-ЭС23-2969, купля-продажа, «закупок товаров, работ, услуг».
+- Shorter answers. `search`: `word_forms` is one line per word, `dispute` holds only the categories asked for, links do
+  not repeat the digest. `editions` lists those around the date, the current and the future ones (`all` for the rest).
+  `read what=find` cuts a long paragraph to the places of the match, marked […].
 - `card` with `items` gives brief cards of up to 20 documents in one call, to compare cases.
 - `card` shows `dispute`, `outcome` and `topics`; search results of court practice show `outcome`.
 - `vocabulary` lists the rubrics (field=topic / dispute / outcome), with `bank` also how many documents carry each.
 - `databases` answers with the country, the date and the number of banks instead of a list of 13,000 characters.
   `banks=names` lists the banks with what each holds (there were only codes before), `banks=counts` adds documents and dates.
 - `feedback` ends with a message for the user: the whole report as a markdown block to copy, then a short link to a new
-  GitHub issue to paste it into. Installations that save reports as files get it too. Repeat it unchanged.
+  GitHub issue to paste it into, also after an addition (`append_to`). Installations that save reports as files get it too. Repeat it unchanged.
   The single word «feedback» or «фидбек» after the server was used is enough: call the tool, do not ask what is meant.
 
 ## 1.2.0 (2026-12-22)

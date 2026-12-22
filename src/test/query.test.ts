@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandAlternatives, MAX_ALTERNATIVES, parseQuery, phraseSpans, suspiciousAlternatives } from '../search/search.js';
+import { expandAlternatives, MAX_ALTERNATIVES, parseQuery, phraseSpans, suspiciousAlternatives, tidyQuery } from '../search/search.js';
 
 // Pure functions: no database needed.
 
@@ -38,4 +38,16 @@ test('quoted words become a phrase span; quotes never reach the word list', () =
 test('| between different words is flagged, forms of one word are not', () => {
   assert.deepEqual(suspiciousAlternatives(parseQuery('пикетирование одним гражданином|одним лицом')), ['гражданином|одним']);
   assert.deepEqual(suspiciousAlternatives(parseQuery('убыток|убытков возмещение*')), []);
+});
+
+test('numbers with hyphens and names with commas become words of the index', () => {
+  assert.equal(tidyQuery('неустойка 305-ЭС23-2969'), 'неустойка "305 ЭС 23 2969"');
+  assert.equal(tidyQuery('"закупок товаров, работ, услуг"'), '"закупок товаров работ услуг"');
+  assert.equal(tidyQuery('"14-6/ООГ-1756"'), '"14 6 ООГ 1756"');
+  assert.equal(tidyQuery('закон № 44-ФЗ - убытк*, договор'), 'закон  "44 ФЗ"  убытк* договор');
+  assert.equal(tidyQuery('купля-продажа|мена'), '("купля продажа")|(мена)');
+});
+
+test('what the index understands is left alone, and so is a misplaced star', () => {
+  for (const q of ['процент* (предварительной оплаты)|(предоплаты) поставк*', 'день|дня «срок договора»', '(а б) | (в)', '*слово', 'сл*во']) assert.equal(tidyQuery(q), q);
 });

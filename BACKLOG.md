@@ -29,6 +29,15 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- Reading a decision from its end - 94c0, e34a. The end is boilerplate: in the decisions compared the reasoning stands in
+  the middle, and the last 2,500 characters repeat the limits of cassation and the operative part. «Выводы суда» of the
+  card is in nearly every court decision (about 440 characters); what it leaves out is found with `read what=find`.
+- One word found in several documents by one call, the number of attachments in search results - f8a3, f386. The answers
+  were complete without them; `card` with `items` compares, `card` names the files.
+- Links to paragraphs in `read what=text` - f386. They would lengthen every answer; `find` and `article` give them.
+- A mark that a letter rests on a repealed act - f386. No field of the card tells it.
+- Showing only rubrics whose own name holds all the words of `dispute` - 94c0. Tried: «поставка неустойка» then gave only
+  a leasing category. The example in the description was replaced instead.
 - Counts of the paragraph and document modes when a phrase finds nothing - 2300. Two more full searches; the
   document count comes free (`documents_with_all_words`), the paragraph count would need its own pass.
 - A tool for the current value of a reference figure (базовая величина) - d984. Too narrow: the справка

@@ -197,6 +197,18 @@ export function writeFeedback(topic: string, content: string, appendTo: string |
   return { written: true, save_as: target, filename: name, bytes: Buffer.byteLength(text, 'utf8'), appended: false };
 }
 
+/** A saved report with its additions, without the lines the server wrote: what the user gets to copy after an addition. */
+export function savedReport(file: string): { topic: string; content: string } {
+  const content = fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => !l.startsWith(PROVENANCE_MARK) && !l.startsWith('> Added by `feedback`') && !l.startsWith('> Environment: '))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+  const heading = /^#\s+(.*)$/m.exec(content)?.[1] ?? '';
+  return { topic: heading.replace(/^Consultant-MCP feedback\s*-\s*/i, '').trim() || 'отчёт', content };
+}
+
 export interface LocalIdentity {
   home: string;
   user: string;

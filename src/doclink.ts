@@ -135,6 +135,8 @@ function addressableLabel(bank: Bank, id: number, paragraph: number): number | u
 
 /** Markdown link with the document title as its text. */
 export function markdownLink(title: string, url: string): string {
-  const text = title.replace(/\s+/g, ' ').replace(/[[\]]/g, (c) => `\\${c}`).trim();
+  // The digest that follows the name of a court decision is not part of the name.
+  const name = title.replace(/\s+/g, ' ').replace(/(.{20,}?) (?:Требование|Категория спора|Обстоятельства|Нарушение|Вопрос|Жалоба)[а-я ]*: .*$/, '$1');
+  const text = name.replace(/[[\]]/g, (c) => `\\${c}`).trim();
   return `[${text.length > 160 ? `${text.slice(0, 157)}...` : text}](${url})`;
 }

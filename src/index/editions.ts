@@ -135,7 +135,8 @@ export function familyMembers(bank: Bank, family: number): number[] | undefined 
   return [];
 }
 
-function today(): string {
+/** Today, YYYY-MM-DD. */
+export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
@@ -196,6 +197,18 @@ export function editions(bank: Bank, id: number, onDate: string = today()): Edit
   }
   list.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0));
 
+  // The places in the cards are those of the day of the last update. When the current edition has ended since then, the
+  // one that has come into force is current.
+  const now = today();
+  const ended = (e: Edition): boolean => e.to !== null && !e.openEnded && e.to < now;
+  const coded = list.filter((e) => e.current).pop();
+  if (coded && ended(coded)) {
+    const next = list.filter((e) => e.place === 'future' && e.from !== null && e.from <= now && !ended(e)).pop();
+    if (next) {
+      for (const e of list) if (e === coded || (e.place === 'future' && ended(e))) Object.assign(e, { place: 'superseded', current: false });
+      Object.assign(next, { place: 'current', current: true });
+    }
+  }
   const current = list.filter((e) => e.current).pop() ?? null;
   const statusCode = (current ?? list.find((e) => e.id === id))?.statusCode ?? null;
 

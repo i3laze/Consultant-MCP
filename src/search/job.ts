@@ -1,5 +1,5 @@
 import type { Bank } from '../base/bank.js';
-import type { IdFilter } from './idset.js';
+import { IdSet, type IdFilter } from './idset.js';
 import { requisiteFilter, type RequisiteQuery } from './requisites.js';
 import { searchBank, type FormCount, type Hit, type Mode, type SearchRequest } from './search.js';
 import { TopHits, type Keep } from './tophits.js';
@@ -10,8 +10,8 @@ export interface BankJob {
   alternatives: string[][][];
   /** Quoted runs of every alternative (see phraseSpans). */
   altPhrases: [number, number][][];
-  titleGroups: string[][];
-  titlePhrases: [number, number][];
+  /** Alternative titles: word groups and quoted runs of each; empty for a search without title words. */
+  titles: { groups: string[][]; phrases: [number, number][] }[];
   titleMode: 'words' | 'phrase';
   mode: Mode;
   distance: number;
@@ -44,23 +44,32 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
   const out: BankOutcome = { total: 0, hits: [], groups: [], closest: [], withAllWords: 0, titleTotal: 0, titleForms: [], newestDate: 0 };
   let filter: IdFilter | undefined = requisiteFilter(bank, job.conditions);
 
-  if (job.titleGroups.length) {
-    const alone = !job.alternatives.length;
-    const title = searchBank(bank, {
-      ...common,
-      groups: job.titleGroups,
-      mode: job.titleMode === 'phrase' ? 'phrase' : 'document',
-      distance: 0,
-      scope: 'title',
-      phrases: job.titlePhrases,
-      filter,
-      keep: alone ? job.keep : { best: 0, newest: 0 },
-      collectIds: !alone,
-    });
-    out.titleTotal = title.total;
-    out.titleForms = title.groups.flat().filter((f) => f.documents).map((f) => f.form);
-    if (alone) return { ...out, total: title.total, hits: title.hits, groups: [title.groups], newestDate: title.newestDate };
-    filter = title.ids;
+  if (job.titles.length) {
+    const requests = job.titles.map(
+      (t): SearchRequest => ({
+        ...common,
+        groups: t.groups,
+        mode: job.titleMode === 'phrase' ? 'phrase' : 'document',
+        distance: 0,
+        scope: 'title',
+        phrases: t.phrases,
+        filter,
+      }),
+    );
+    const formsOf = (groups: FormCount[][][]): string[] => groups.flat(2).filter((f) => f.documents).map((f) => f.form);
+    if (!job.alternatives.length) {
+      const { total, hits, groups, newestDate } = searchAny(bank, requests, job.keep);
+      return { ...out, total, hits, groups, newestDate, titleTotal: total, titleForms: formsOf(groups) };
+    }
+    const found = requests.map((r) => searchBank(bank, { ...r, keep: { best: 0, newest: 0 }, collectIds: true }));
+    let ids = found[0].ids!;
+    if (found.length > 1) {
+      ids = IdSet.of(ids);
+      for (const f of found.slice(1)) for (const id of f.ids!) ids.add(id);
+    }
+    out.titleTotal = ids.size;
+    out.titleForms = formsOf(found.map((f) => f.groups));
+    filter = ids;
   }
 
   const textRequest = (alt: number): SearchRequest => ({
@@ -71,10 +80,16 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
     phrases: job.altPhrases[alt],
     filter,
   });
-  if (job.alternatives.length <= 1) {
-    const r = searchBank(bank, { ...textRequest(0), keep: job.keep });
+  return { ...out, ...searchAny(bank, (job.alternatives.length ? job.alternatives : [[]]).map((_, alt) => textRequest(alt)), job.keep) };
+}
+
+type Found = Pick<BankOutcome, 'total' | 'hits' | 'groups' | 'closest' | 'withAllWords' | 'newestDate'>;
+
+/** Documents that any of the requests finds. */
+function searchAny(bank: Bank, requests: SearchRequest[], keep: Keep): Found {
+  if (requests.length === 1) {
+    const r = searchBank(bank, { ...requests[0], keep });
     return {
-      ...out,
       total: r.total,
       hits: r.hits,
       groups: [r.groups],
@@ -85,9 +100,10 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
   }
 
   // A document found by several alternatives counts once, with its best score.
+  const out: Pick<Found, 'groups' | 'closest' | 'withAllWords'> = { groups: [], closest: [], withAllWords: 0 };
   const best = new Map<number, Hit>();
-  for (let alt = 0; alt < job.alternatives.length; alt++) {
-    const r = searchBank(bank, textRequest(alt));
+  for (let alt = 0; alt < requests.length; alt++) {
+    const r = searchBank(bank, requests[alt]);
     out.groups.push(r.groups);
     // Several alternatives may hold the same documents: the largest is a lower bound of their union.
     out.withAllWords = Math.max(out.withAllWords, r.withAllWords);
@@ -99,7 +115,7 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
       best.set(h.id, h);
     }
   }
-  const top = new TopHits(job.keep);
+  const top = new TopHits(keep);
   for (const h of best.values()) top.add(h);
   return { ...out, total: top.total, hits: top.list(), newestDate: top.newestDate };
 }

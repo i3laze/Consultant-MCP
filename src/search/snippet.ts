@@ -1,3 +1,31 @@
+/** Longest paragraph shown whole by a search inside a document. */
+const WHOLE_PARAGRAPH = 2000;
+/** Characters kept on each side of a match in a longer one. */
+const AROUND = 300;
+/** Most places shown of one paragraph. */
+const MAX_PLACES = 4;
+
+/** A long paragraph cut to the places where the needles stand; undefined when it is short enough to be shown whole. */
+export function aroundMatches(text: string, needles: string[]): string | undefined {
+  if (text.length <= WHOLE_PARAGRAPH) return undefined;
+  const low = text.toLowerCase();
+  const places: [number, number][] = [];
+  for (const needle of needles.map((n) => n.toLowerCase())) {
+    for (let at = low.indexOf(needle), n = 0; at >= 0 && n < MAX_PLACES; at = low.indexOf(needle, at + needle.length), n++) {
+      places.push([Math.max(0, at - AROUND), Math.min(text.length, at + needle.length + AROUND)]);
+    }
+  }
+  places.sort((a, b) => a[0] - b[0]);
+  const joined: [number, number][] = [];
+  for (const p of places) {
+    const last = joined[joined.length - 1];
+    if (last && p[0] <= last[1]) last[1] = Math.max(last[1], p[1]);
+    else joined.push([...p]);
+  }
+  const shown = joined.map(([a, b]) => text.slice(a, b).trim()).join(' […] ');
+  return `${joined[0]?.[0] ? '[…] ' : ''}${shown}${(joined[joined.length - 1]?.[1] ?? 0) < text.length ? ' […]' : ''}`;
+}
+
 const LETTER = 'А-ЯA-Z0-9';
 
 export interface Snippet {

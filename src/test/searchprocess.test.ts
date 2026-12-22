@@ -22,8 +22,7 @@ function jobFor(query: string, extra: Partial<BankJob> = {}): BankJob {
   return {
     alternatives: [parseQuery(query)],
     altPhrases: [phraseSpans(query)],
-    titleGroups: [],
-    titlePhrases: [],
+    titles: [],
     titleMode: 'words',
     mode: 'document',
     distance: 20,
@@ -64,7 +63,8 @@ test('the search process answers as the search itself, and is started again when
       jobFor('договор аренды'),
       jobFor('"договор аренды"', { mode: 'paragraph' }),
       jobFor('', { alternatives: ['срок договора', 'срок действия'].map(parseQuery), altPhrases: [[], []] }),
-      jobFor('', { alternatives: [], altPhrases: [], titleGroups: parseQuery('о порядке') }),
+      jobFor('', { alternatives: [], altPhrases: [], titles: [{ groups: parseQuery('о порядке'), phrases: [] }] }),
+      jobFor('договор', { titles: ['о порядке', 'об утверждении'].map((t) => ({ groups: parseQuery(t), phrases: [] })) }),
     ];
     for (const job of jobs) {
       const answers = await client.search(banks, job);
