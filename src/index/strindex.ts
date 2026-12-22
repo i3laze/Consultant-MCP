@@ -9,6 +9,8 @@ import { loadTable, saveTable } from './tablecache.js';
 const OVERFLOW = 0x813b;
 /** Data record of a page whose entries are whole string values. */
 const VALUES = 0x141;
+/** Up to this many pages the least key of each is read too, to find where the values end. */
+const SMALL_SECTION = 64;
 /** Bytes read to find a page's first key; a page whose first id list is longer is read whole. */
 const FIRST_ENTRY_BYTES = 4096;
 
@@ -25,6 +27,10 @@ interface Table {
  * instead of read through. Pages ascend by their first key and keys descend inside a page, so the pages that can
  * hold a key range are found by binary search over the first keys. The page table is built once (one small read
  * per page) and kept on disk beside the other page tables.
+ *
+ * After the values, a section of document numbers holds a second list, of parts of numbers ("000698"), whose ids are
+ * not document ids (KSOJF: up to 647414 in a bank of 10 000 documents). It starts again from the least keys, which
+ * the values never do: the table ends there.
  */
 export class StringSection {
   private table: Table | undefined;
@@ -38,7 +44,8 @@ export class StringSection {
   ) {}
 
   private pages(): Table {
-    const stamp = `${this.file.stamp()}@${this.start}`;
+    // "v2" tells these tables from cached ones of another make-up (with the parts of numbers, or with pages missing).
+    const stamp = `${this.file.stamp()}@${this.start}v2`;
     if (this.table?.stamp === stamp) return this.table;
     const stored = loadTable(this.file.path, this.cacheTag, stamp);
     if (stored) return (this.table = { stamp, ...stored });
@@ -54,56 +61,41 @@ export class StringSection {
       }
       if (tag === PAGE && head.readUInt16LE(18) === VALUES) {
         const key = firstKey(this.file, p, len);
-        if (key) {
-          offsets.push(p);
-          lengths.push(len);
-          firstKeys.push(key);
-        }
+        // The list after the values: in the merged dictionary its pages have another layout, with no key to read.
+        if (!key || (firstKeys.length && Buffer.compare(key, firstKeys[firstKeys.length - 1]) < 0)) break;
+        offsets.push(p);
+        lengths.push(len);
+        firstKeys.push(key);
       }
       p += len;
+    }
+    // In a section of a few pages the parts of numbers may start with a page whose greatest key is above the values.
+    if (firstKeys.length <= SMALL_SECTION) {
+      for (let n = 1; n < firstKeys.length; n++) {
+        let least: Buffer | undefined;
+        for (const e of pageEntries(this.file.read(offsets[n], lengths[n]))) least = e.key;
+        if (least && Buffer.compare(least, firstKeys[n - 1]) < 0) {
+          for (const list of [offsets, lengths, firstKeys]) list.length = n;
+          break;
+        }
+      }
     }
     this.table = { stamp, offsets: Float64Array.from(offsets), lengths: Uint32Array.from(lengths), firstKeys: PackedKeys.pack(firstKeys) };
     saveTable(this.file.path, this.cacheTag, stamp, this.table);
     return this.table;
   }
 
-  /**
-   * Runs of pages in ascending order of first key. A section may hold several such runs one after another
-   * (BELAW's numbers: 24 pages, then 10 more starting again from the least keys), each searched on its own.
-   */
-  private runs(t: Table): [number, number][] {
-    if (this.runsOf === t) return this.runList;
-    const out: [number, number][] = [];
-    let from = 0;
-    for (let n = 1; n <= t.firstKeys.length; n++) {
-      if (n === t.firstKeys.length || Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(n - 1)) < 0) {
-        out.push([from, n]);
-        from = n;
-      }
-    }
-    this.runsOf = t;
-    this.runList = out;
-    return out;
-  }
-
-  private runsOf: Table | undefined;
-  private runList: [number, number][] = [];
-
   /** Entries whose key lies in [low, high] (byte order), in no particular order. */
   *range(low: Buffer, high: Buffer): Generator<{ key: Buffer; ids: number[] }> {
     const t = this.pages();
-    for (const [from, to] of this.runs(t)) yield* this.rangeInRun(t, from, to, low, high);
-  }
-
-  private *rangeInRun(t: Table, from: number, to: number, low: Buffer, high: Buffer): Generator<{ key: Buffer; ids: number[] }> {
-    let lo = from;
-    let hi = to;
+    let lo = 0;
+    let hi = t.firstKeys.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (Buffer.compare(t.firstKeys.at(mid), low) < 0) lo = mid + 1;
       else hi = mid;
     }
-    for (let n = lo; n < to; n++) {
+    for (let n = lo; n < t.firstKeys.length; n++) {
       const buf = this.file.read(t.offsets[n], t.lengths[n]);
       let least: Buffer | undefined;
       for (const e of pageEntries(buf)) {
@@ -121,14 +113,13 @@ function firstKey(file: DataFile, at: number, len: number): Buffer | undefined {
   for (const size of [Math.min(len, FIRST_ENTRY_BYTES), len]) {
     const buf = file.read(at, size);
     try {
+      // An id list longer than the bytes read ends in an error or past the buffer: then the page is read whole.
       const i = readList(buf, 18 + HEADER, []);
-      if (buf[i] !== 0) return undefined;
-      const stop = buf.indexOf(0, i + 1);
+      const stop = i < size && buf[i] === 0 ? buf.indexOf(0, i + 1) : -1;
       if (stop > i) return Buffer.from(buf.subarray(i + 1, stop));
     } catch {
-      // the first id list runs past the bytes read: read the page whole
+      // read the page whole
     }
-    if (size === len) return undefined;
   }
   return undefined;
 }

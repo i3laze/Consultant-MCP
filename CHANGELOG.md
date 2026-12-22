@@ -9,14 +9,18 @@ write only significant changes, as a chat using the server would notice them, no
 
 - A search by document number over the whole Russian database no longer runs the server out of memory, and takes
   a fraction of a second instead of tens of seconds: the number is looked up in the bank's sorted index, in every
-  letter case, instead of reading all numbers. Numbers with `@`, `\`, `:` or brackets (`04-1-02/592@`) are found.
+  letter case, instead of reading all numbers. Numbers with any punctuation are found, such as `04-1-02/592@` and
+  the double case numbers of courts: `8Г-13513/2026[88-16381/2026]`, `7-73/2026(7-1150/2025;)`.
+- A short number (`1`, `99`) no longer brings unrelated documents: only whole numbers of a document match, not parts
+  of longer ones.
 - Banks that the program's merged dictionary (`COMMON\CONS.NX0`) shows hold neither the number nor a word of the
   query are not opened; results are the same, number searches and rare words are faster.
 - The server needs far less memory: with the full Russian database plus Belarus about 0.4 GB after start (was 2.1 GB)
   and about 1.1 GB after a series of heavy searches (was 4 GB). Tables built from the index files are read from disk
   or kept in compact form, and of the millions of documents a common word finds only those that can be shown are held.
 - The first search after a start takes about 2 s instead of about 12 s, and a common word over the whole Russian
-  database about half the time it took.
+  database about half the time it took. Only the first search after a database update takes longer (about 40 s if
+  asked at once): the tables of the changed files are built again.
 - The biggest court banks are searchable: words in MARB, SOCN, MOB and PAS (index files over 4 GB were not
   recognised), case numbers in ARB, MARB and SOCN (the number field stopped at a value with very many documents).
 
