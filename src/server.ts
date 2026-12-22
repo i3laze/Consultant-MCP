@@ -18,6 +18,7 @@ import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phra
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
 import { snippets } from './search/snippet.js';
+import { bankGroup, GROUP_NAMES } from './bankgroups.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { editions } from './index/editions.js';
@@ -116,6 +117,23 @@ function resolveBank(name: string): Bank {
   return hit.bank;
 }
 
+/** Banks by name or by group of courts («кассация»), each once. */
+function resolveBanks(names: string[], base: Base): Bank[] {
+  const out = new Set<Bank>();
+  for (const name of names) {
+    const group = lib.findBank(name) ? undefined : bankGroup(name);
+    if (!group) {
+      if (/[а-яё]/i.test(name)) throw new CallError(`Unknown group of banks "${name}". Groups: ${GROUP_NAMES.join(', ')}; or names of banks, see databases.`);
+      out.add(resolveBank(name));
+      continue;
+    }
+    const found = base.installedBanks().filter((b) => group.test(b.name) && !b.problem());
+    if (!found.length) throw new CallError(`${base.root} has no banks of the group "${name}". Call databases for the available names.`);
+    for (const b of found) out.add(b);
+  }
+  return [...out];
+}
+
 /** What is wrong with the call itself (no such database, bank or condition): true during an update as well. */
 class CallError extends Error {}
 
@@ -188,6 +206,8 @@ function safeTitle(b: Bank): string | undefined {
   }
 }
 
+/** Most documents of one call for brief cards. */
+const MAX_BRIEF_CARDS = 20;
 const bankArg = z.string().describe('Bank name, e.g. BELAW (from search results or databases)');
 const idArg = z.number().int().positive().describe('Document id inside the bank');
 
@@ -332,9 +352,20 @@ part(
 part(
   'get_card',
   {
-    inputSchema: { bank: bankArg, id: idArg },
+    inputSchema: {
+      bank: bankArg.optional(),
+      id: idArg.optional(),
+      items: z
+        .array(z.object({ bank: bankArg, id: idArg }))
+        .min(1)
+        .max(MAX_BRIEF_CARDS)
+        .optional()
+        .describe('Instead of bank and id: several documents, each as a brief card (no topics, judges, ИНН, arguments and evidence), to compare cases in one call'),
+    },
   },
-  guarded(({ bank, id }: { bank: string; id: number }) => {
+  guarded(({ bank, id, items }: { bank?: string; id?: number; items?: { bank: string; id: number }[] }) => {
+    if (items) return { cards: items.map((i) => briefCard(i.bank, i.id)) };
+    if (bank === undefined || id === undefined) throw new CallError('Give bank and id, or items');
     const b = resolveBank(bank);
     const view = cardView(b, id);
     const files = safeAttachments(b, id).map((f) => f.name);
@@ -415,11 +446,11 @@ part(
       kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see vocabulary'),
       authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see vocabulary'),
       topic: z.string().optional().describe('Subject in the classifier of the database, words or number of a rubric: "средний заработок", "3.12.4.1"; includes the rubrics below it. For any kind of document, also when its text does not use the words. See vocabulary'),
-      dispute: z.string().optional().describe('Court cases: category of the dispute, words of the rubric and the ones above it: "поставка неустойка", "увольнение прогул", "неосновательное обогащение". See vocabulary'),
-      outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. All results: vocabulary field=outcome'),
+      dispute: z.string().optional().describe('Court cases: category of the dispute, words of the rubric and the ones above it: "поставка неустойка", "увольнение прогул", "неосновательное обогащение". A word also finds rubrics that only contain it (поставка: электроэнергии, для госнужд...); the exact name of a rubric in quotes leaves them out: "\"поставка\" неустойка". rubrics in the answer shows what was taken. See vocabulary'),
+      outcome: z.string().optional().describe('Court and competition authority cases: result, words of one of: удовлетворены полностью, удовлетворены частично, исковых требований отказано, прекращено, новое рассмотрение, отменено или изменено, привлечено, обвинительный, оправдательный, нарушение выявлено, нарушение не выявлено. It is the result of the whole case: with several claims it may belong to another one than dispute names, check the title or card. All results: vocabulary field=outcome'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD'),
       date_to: z.string().optional().describe('Latest document date, YYYY-MM-DD'),
-      banks: z.array(z.string()).optional().describe('Bank names to search; all banks of one database when omitted'),
+      banks: z.array(z.string()).optional().describe(`Bank names to search, or groups of courts (Russia): ${GROUP_NAMES.join(', ')}. All banks of one database when omitted. Titles of cassation decisions usually state the reason, those of the appeal only the result`),
       database: z
         .string()
         .optional()
@@ -459,7 +490,7 @@ part(
     const party = a.party?.trim() ? parseParty(a.party) : undefined;
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
-    const targets = a.banks?.length ? a.banks.map(resolveBank) : base.installedBanks().filter((b) => !b.problem());
+    const targets = a.banks?.length ? resolveBanks(a.banks, base) : base.installedBanks().filter((b) => !b.problem());
     const chosen = chosenRubrics(targets, a);
     const codes = chosen.map(({ facet, rubrics }) => ({ fields: FACET_FIELDS[facet], codes: rubrics.map((r) => r.code) }));
     const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to, codes };
@@ -708,7 +739,7 @@ part(
 
 const NO_RUBRICS = 'this database has no classifier (SYSTEM\\RUBRICATOR.CFG), so topic, dispute and outcome cannot be used: search by words';
 /** Rubrics named in an answer, as a check that the words were understood. */
-const SHOWN_RUBRICS = 5;
+const SHOWN_RUBRICS = 12;
 /** Topics shown in a card; a code carries hundreds. */
 const MAX_CARD_TOPICS = 40;
 
@@ -824,6 +855,37 @@ function cardView(b: Bank, id: number) {
     has_text: c.hasText,
     ...(c.caseSummary ? { case_summary: c.caseSummary } : {}),
   };
+}
+
+/** Sections of the digest that a comparison of cases needs; the full card has the rest. */
+const BRIEF_SECTIONS = ['Предмет спора', 'Решения нижестоящих судов', 'Решение суда, рассматривающего дело', 'Выводы суда', 'Сумма иска'];
+
+/** The card without what a comparison of documents does not need; a document that cannot be read is an entry with its error. */
+function briefCard(bankName: string, id: number): Record<string, unknown> {
+  try {
+    const b = resolveBank(bankName);
+    const c = b.card(id);
+    const { dispute, outcome } = cardRubrics(b, id);
+    const s = c.caseSummary;
+    const url = urlOf(b, id);
+    const all: Record<string, unknown> = {
+      bank: b.name,
+      id,
+      title: c.title,
+      authority: c.authority.join('; '),
+      date: c.date,
+      edition_from: c.editionFrom,
+      edition_to: c.editionTo,
+      dispute,
+      outcome,
+      parties: s?.parties.filter((p) => !p.endsWith('(Иное лицо)')),
+      ...Object.fromEntries(BRIEF_SECTIONS.map((name) => [name, s?.sections[name]])),
+      link: url && markdownLink(c.title ?? `${b.name} ${id}`, url),
+    };
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => v && (!Array.isArray(v) || v.length)));
+  } catch (e) {
+    return { bank: bankName, id, error: (e as Error).message };
+  }
 }
 
 part(
@@ -1261,10 +1323,11 @@ server.registerTool(
       'Russia: party = participant of a court case (company, person, ИНН, ОГРН); dispute + outcome = court cases by category and result; topic = subject of any document. ' +
       'A known act: title and/or number, not query. Syntax for query and title: space = all words; `|` joins forms of ONE word; ' +
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
-      'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +
+      'A Russian word alone also finds its case, number and tense forms, a changing stem (день / дня) needs both forms with `|`; ' +
       'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
-      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters (the words without the requisites, with newest_date) say where the words are. skipped_banks: damaged banks that were not searched - tell the user. ' +
+      'Current editions only unless all_editions. Nothing found: other_banks, documents_with_all_words + closest, title_matches, without_filters say where the words are. skipped_banks: damaged banks that were not searched - tell the user. ' +
       'A title search puts the act itself first (unless изменени* is asked). ' +
+      'The title of a court decision is an editors\' digest and may be wrong: check the reason in the text. ' +
       'Results carry a snippet, paragraph and link (markdown, to that paragraph): cite every act you name with it. ' +
       'edition_from = date this edition took effect; not_in_force = repealed or not yet in force: not current law. ' +
       'current_as_of: mention it when recent law matters; a warning goes to the user once. ' +
@@ -1333,7 +1396,9 @@ server.registerTool(
       'and link, a ready markdown link that opens it in the program. first_edition links the editions of the same act. ' +
       'A court decision (судебное решение): authority is the court, kind the type (Постановление, Определение); federal court practice also carries case_summary, ' +
       'the database\'s own digest: judges, first-instance court and date, parties with their role, ИНН, and sections such as Предмет спора, Доводы истца, ' +
-      'Доводы ответчика, Выводы суда, Сумма иска. Use it to choose and summarize decisions without reading them whole; quote the decision itself for exact wording.',
+      'Доводы ответчика, Выводы суда, Сумма иска. Use it to choose and summarize decisions without reading them whole; quote the decision itself for exact wording. ' +
+      'items = brief cards of several documents in one call, to compare cases. ' +
+      'The title and the digest are written by editors and may contradict the decision (e.g. name a reduction under ст. 333 ГК РФ that the courts refused), and Сумма иска may differ from the claim as amended: check reasons and amounts in the text (read).',
     inputSchema: parts.get('get_card')!.schema.shape,
     annotations: READ_ONLY,
   },

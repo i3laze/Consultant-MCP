@@ -22,6 +22,12 @@ test('words are looked for in the whole path, in any form; a number brings what 
   assert.deepEqual(codes('размер*'), [2]);
   assert.deepEqual(codes('аренда'), []);
   assert.deepEqual(codes(' « '), []);
+  const supply = tree(['1. Поставка'], ['1. Поставка', 'О неустойке'], ['Поставка электроэнергии'], ['Поставка электроэнергии', 'О неустойке'], ['Дела по ФЗ "О поставке" и другие']);
+  const found = (text: string): number[] => findRubrics(supply, text).map((r) => r.code);
+  assert.deepEqual(found('поставка неустойка'), [1, 3]);
+  assert.deepEqual(found('"поставка" неустойка'), [1], 'a quoted name is the whole name');
+  assert.deepEqual(found('Поставка > «О неустойке»'), [1, 3]);
+  assert.deepEqual(found('дела по фз "о поставке"'), [4], 'quotes inside a copied name');
 });
 
 test('a file that is not a rubricator is refused', () => {

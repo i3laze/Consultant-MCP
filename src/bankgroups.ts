@@ -1,0 +1,34 @@
+/**
+ * Groups of court banks that `banks` of a search takes instead of names. The codes are those of the product
+ * and the same in every installation; a group brings the banks of it that are installed.
+ */
+interface Group {
+  names: string[];
+  banks: RegExp;
+}
+
+/** Cassation courts of the ten districts (commercial courts). */
+const COMMERCIAL_CASSATION = 'ACN|ADV|AMS|APV|ASK|ASZ|AUR|AVS|AVV|AZS';
+/** Cassation courts of general jurisdiction, the military one included. */
+const GENERAL_CASSATION = 'KSOJ\\w+';
+
+const GROUPS: Group[] = [
+  { names: ['кассация'], banks: new RegExp(`^(${COMMERCIAL_CASSATION}|${GENERAL_CASSATION})$`) },
+  { names: ['арбитражная кассация', 'кассация арбитражная'], banks: new RegExp(`^(${COMMERCIAL_CASSATION})$`) },
+  { names: ['кассация общей юрисдикции', 'кассация сою'], banks: new RegExp(`^(${GENERAL_CASSATION})$`) },
+  // The 9th and the 10th appeal courts are in MARB, together with the other courts of Moscow and its region.
+  { names: ['апелляция', 'арбитражная апелляция', 'апелляция арбитражная'], banks: /^(RAPS\d+|MARB)$/ },
+  // SOCN.. = courts of the regions, by cassation district; SOAS = appeal courts; SARB = Saint Petersburg; OFS = military.
+  { names: ['суды общей юрисдикции', 'сою'], banks: new RegExp(`^(${GENERAL_CASSATION}|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR)$`) },
+  { names: ['высшие суды', 'верховный суд'], banks: /^ARB$/ },
+];
+
+const normal = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+
+/** Which bank codes the group of this name holds; undefined when it names no group. */
+export function bankGroup(name: string): RegExp | undefined {
+  const wanted = normal(name);
+  return GROUPS.find((g) => g.names.includes(wanted))?.banks;
+}
+
+export const GROUP_NAMES = GROUPS.map((g) => g.names[0]);

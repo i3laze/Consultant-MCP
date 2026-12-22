@@ -74,14 +74,40 @@ const wordsOf = (s: string): string[] => s.toUpperCase().replace(/Ё/g, 'Е').ma
 /** "3.12.4.1. Неустойка" -> "3.12.4.1" */
 const numberOf = (name: string): string | undefined => /^(\d+(?:\.\d+)*)\.?\s/.exec(name)?.[1];
 
+/** Whether a word is another form of the given one. */
+function wordMatcher(word: string): (w: string) => boolean {
+  const wordStems = stems(word);
+  const alternates = alternateStems(word, wordStems);
+  const known = new Map<string, boolean>();
+  return (w) => {
+    let ok = known.get(w);
+    if (ok === undefined) known.set(w, (ok = sameLexeme(word, w, wordStems) || alternateForm(w, alternates)));
+    return ok;
+  };
+}
+
 /**
  * Rubrics whose path holds every word of `text`, in any inflected form, so that a rubric brings all below it.
  * A trailing `*` matches any ending; a dotted number ("3.12.4") is the number of a rubric. In the order of the tree.
+ * Words in quotes are the whole name of one rubric of the path: «"поставка" неустойка» leaves out "Поставка электроэнергии".
+ * Quotes around words that are no such name (a name copied with the quotes inside it) mean nothing.
  */
 export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[] {
   /** One per word: whether the name of a rubric holds it. */
   const tests: ((name: string, words: string[]) => boolean)[] = [];
-  for (const token of text.split(/\s+/).filter(Boolean)) {
+  const names = new Set([...rubrics.values()].map((r) => r.name));
+  const rest = text.replace(/["«“„]([^"«»“”„]+)["»”]/g, (whole, quoted: string) => {
+    const matchers = wordsOf(quoted).map(wordMatcher);
+    if (!matchers.length) return whole;
+    const isName = (name: string): boolean => {
+      const words = wordsOf(name.replace(/^\d+(\.\d+)*\.?\s+/, ''));
+      return words.length === matchers.length && matchers.every((m, i) => m(words[i]));
+    };
+    if (![...names].some(isName)) return whole;
+    tests.push(isName);
+    return ' ';
+  });
+  for (const token of rest.split(/\s+/).filter(Boolean)) {
     if (/^\d+(\.\d+)+\.?$/.test(token)) {
       const number = token.replace(/\.$/, '');
       tests.push((name) => numberOf(name) === number);
@@ -93,14 +119,7 @@ export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[
         tests.push((_, words) => words.some((w) => w.startsWith(word)));
         return;
       }
-      const wordStems = stems(word);
-      const alternates = alternateStems(word, wordStems);
-      const known = new Map<string, boolean>();
-      const matches = (w: string): boolean => {
-        let ok = known.get(w);
-        if (ok === undefined) known.set(w, (ok = sameLexeme(word, w, wordStems) || alternateForm(w, alternates)));
-        return ok;
-      };
+      const matches = wordMatcher(word);
       tests.push((_, words) => words.some(matches));
     });
   }

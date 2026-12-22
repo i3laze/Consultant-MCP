@@ -131,6 +131,11 @@ await call('search', { party: 'Норильский никель', limit: 1 }, (
 await call('search', { dispute: 'поставка неустойка', outcome: 'отказано', limit: 1 }, (t) => total(t) > 1000);
 await call('search', { topic: 'средний заработок', query: 'командировка', limit: 1 }, (t) => total(t) > 10);
 await call('search', { topic: 'неттакойтемы' }, isError);
+// The exact rubric in quotes, a group of courts, brief cards of several cases.
+await call('search', { dispute: '"поставка" неустойка', banks: ['арбитражная кассация'], limit: 1 }, (t) => total(t) > 1000 && !t.includes('электроэнерг') && !/"(RAPS|KSOJ|MARB)/.test(t));
+await call('search', { query: 'неустойка', banks: ['нет такой группы'] }, isError);
+await call('get_card', { items: [{ bank: 'ACN', id: 168298 }, { bank: 'ADV', id: 144129 }, { bank: 'ACN', id: 999999999 }] }, (t) => t.includes('"Выводы суда"') && !t.includes('"topics"') && t.includes('"error"') && (t.match(/"link"/g) ?? []).length === 2);
+await call('get_card', { bank: 'ACN' }, isError);
 await call('list_values', { field: 'dispute', contains: 'неустойка поставка', bank: 'ACN' }, (t) => /О взыскании неустойки \(пени, штрафа\) \[[1-9]/.test(t));
 await call('list_values', { field: 'topic' }, (t) => t.includes('ГРАЖДАНСКОЕ ПРАВО'));
 await call('get_card', { bank: 'LAW', id: 62474 }, (t) => t.includes('6.2.8.5. Средний заработок'));

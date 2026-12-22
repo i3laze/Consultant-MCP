@@ -11,6 +11,11 @@ write only significant changes, as a chat using the server would notice them, no
   «поставка неустойка») and `outcome` («удовлетворены частично», «отказано», «новое рассмотрение»; also decisions of the
   competition authority) for court practice, `topic` («средний заработок» or the number «3.12.4.1») for any document. They
   combine with each other and with words, dates and the other conditions; `rubrics` in the answer says what was matched.
+  The exact name of a rubric in quotes leaves out its neighbours: `dispute` = «"поставка" неустойка» without electricity
+  supply and state procurement. `outcome` is the result of the whole case, not of one claim.
+- `banks` of a search takes groups of courts: «кассация», «арбитражная кассация», «кассация общей юрисдикции»,
+  «апелляция», «суды общей юрисдикции», «высшие суды».
+- `card` with `items` gives brief cards of up to 20 documents in one call, to compare cases.
 - `card` shows `dispute`, `outcome` and `topics`; search results of court practice show `outcome`.
 - `vocabulary` lists the rubrics (field=topic / dispute / outcome), with `bank` also how many documents carry each.
 - `feedback` ends with a message for the user: the whole report as a markdown block to copy, then a short link to a new

@@ -18,6 +18,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   of field 73 only in NX1. Every code of field 73 is named (127 banks of 132; IVRD, KGL, ORNN, PRSOJ and PRSSP have
   none); on ACN the index and the cards agree on field 193 for all documents. Field 61 of acts holds a few codes of
   dispute categories, a third of them without a name: not used.
+- databases (9275): 13 KB, one entry per bank with its code, count and date, and no names (the INI of the federal banks
+  has none; RECEIVE/LAST_REC.TXT names them, but that folder is emptied). Idea: names by code kept in the server, banks in
+  groups, counts and dates only on request; about 6 KB.
 - Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file).
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),
