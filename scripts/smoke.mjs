@@ -89,7 +89,9 @@ const firstId = (t) => Number(/"id": (\d+)/.exec(t)?.[1] ?? -1);
 const LABOUR_FIRST = 34683; // first edition of the Labour Code
 const LABOUR_2026 = 527116; // the one in force from 2026-09-01
 
-await call('list_banks', {}, (t) => t.includes('LAW') && !t.includes('problem') && !t.includes('listed_but_not_installed'));
+await call('list_banks', {}, (t) => t.includes('"bank_count"') && t.includes('"current_as_of"') && t.length < 1000 && !t.includes('problem') && !t.includes('listed_but_not_installed'));
+await call('databases', { banks: 'names' }, (t) => t.includes('LAW Российское законодательство') && t.length < 9000);
+await call('databases', { banks: 'counts' }, (t) => /"bank": "LAW",\s+"title": "Российское законодательство",\s+"documents": \d{6}/.test(t));
 
 // Title search: the act itself in force, above the laws amending it and the commentaries.
 const labour = firstId(await call('search', { title: 'трудовой кодекс', limit: 1 }, (t) => t.includes('N 197-ФЗ')));

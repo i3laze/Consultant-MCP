@@ -18,6 +18,8 @@ write only significant changes, as a chat using the server would notice them, no
 - `card` with `items` gives brief cards of up to 20 documents in one call, to compare cases.
 - `card` shows `dispute`, `outcome` and `topics`; search results of court practice show `outcome`.
 - `vocabulary` lists the rubrics (field=topic / dispute / outcome), with `bank` also how many documents carry each.
+- `databases` answers with the country, the date and the number of banks instead of a list of 13,000 characters.
+  `banks=names` lists the banks with what each holds (there were only codes before), `banks=counts` adds documents and dates.
 - `feedback` ends with a message for the user: the whole report as a markdown block to copy, then a short link to a new
   GitHub issue to paste it into. Installations that save reports as files get it too. Repeat it unchanged.
   The single word «feedback» or «фидбек» after the server was used is enough: call the tool, do not ask what is meant.

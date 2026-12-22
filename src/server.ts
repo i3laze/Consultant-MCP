@@ -19,6 +19,7 @@ import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
 import { snippets } from './search/snippet.js';
 import { bankGroup, GROUP_NAMES } from './bankgroups.js';
+import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { editions } from './index/editions.js';
@@ -200,9 +201,9 @@ function listedCount(b: Bank): number {
 
 function safeTitle(b: Bank): string | undefined {
   try {
-    return bankTitle(b) ?? undefined;
+    return bankTitle(b) ?? bankName(b.name);
   } catch {
-    return undefined;
+    return bankName(b.name);
   }
 }
 
@@ -316,21 +317,27 @@ function runPart(name: string, args: Record<string, unknown>): Promise<Content> 
 part(
   'list_banks',
   {
-    inputSchema: {},
+    inputSchema: { banks: z.enum(['names', 'counts']).optional() },
   },
-  guarded(() => {
+  guarded(({ banks }: { banks?: 'names' | 'counts' }) => {
     if (!lib.bases.length) return noBase();
     const databases = lib.bases.map((base) => {
       const installed = base.installedBanks();
+      const readable = installed.filter((b) => !b.problem());
       return {
         root: base.root,
         country: countryOf(base),
         current_as_of: baseCurrentAsOf(base),
         warning: staleWarning(base),
         indexing: indexingMessage(installed),
-        banks: installed
-          .filter((b) => !b.problem())
-          .map((b) => ({ bank: b.name, title: safeTitle(b), documents: listedCount(b), current_as_of: b.snapshotDate() })),
+        bank_count: readable.length,
+        // A chat rarely needs the list (a search looks in every bank), and it is thousands of characters.
+        banks:
+          banks === 'counts'
+            ? readable.map((b) => ({ bank: b.name, title: safeTitle(b), documents: listedCount(b), current_as_of: b.snapshotDate() }))
+            : banks === 'names'
+              ? describeBanks(readable.map((b) => ({ code: b.name, title: safeTitle(b) })))
+              : undefined,
       };
     });
     return { server_version: SERVER_VERSION, databases, ...(lib.missing.length ? { missing_folders: lib.missing } : {}) };
@@ -1440,17 +1447,20 @@ server.registerTool(
   {
     title: 'Базы КонсультантПлюс на этом компьютере',
     description:
-      'The ConsultantPlus legal databases installed on this computer (country, information banks, document counts, the date each is current as of). ' +
+      'The ConsultantPlus legal databases installed on this computer (country, the date it is current as of). ' +
+      'search looks in all banks by itself and gives the date, so this call is not needed before it. ' +
+      'banks=names: codes of the information banks and what each holds, to narrow a search to one (for courts the groups in banks of search are enough); banks=counts: also document counts and dates, a long list. ' +
       'A database older than 70 days, or being updated now, carries a warning: pass it on to the user once. ' +
       'No database configured: ask the user for the ConsultantPlus installation folder (the one holding BASE\\BASELIST.CFG, where cons.exe is), never guess one, ' +
       'and call again with add_folder; it is saved for later sessions. Nothing inside the folder is modified.',
     inputSchema: {
       add_folder: z.string().optional().describe('Installation folder the user named, e.g. D:\\Consultant'),
+      banks: z.enum(['names', 'counts']).optional().describe('List the banks: names = code and what it holds; counts = also documents and date of each'),
     },
     annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
   },
-  async (a: { add_folder?: string }) => {
-    if (!a.add_folder) return runPart('list_banks', {});
+  async (a: { add_folder?: string; banks?: 'names' | 'counts' }) => {
+    if (!a.add_folder) return runPart('list_banks', { banks: a.banks });
     const added = await runPart('set_base_path', { path: a.add_folder });
     if (added.isError) return added;
     return runPart('list_banks', {});
