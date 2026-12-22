@@ -12,12 +12,24 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
-- Not decoded: NX3 122 (7-byte keys, with DT3 122: probably similar documents). The end of KUB is a zip closed with a
-  password and stays closed; the names of card codes before it are plain.
+- Changes of an act, decoded but not used: DT3 field 122 (LAW only). u32 id of the first edition, then events: u16 packed
+  date, u8 type, u32 n, n x u32 steps between paragraph labels, ascending. Type 4 = new edition, 6 = changes took effect,
+  1 = repealed, 2 = took effect, 7 = not applied, 9 = published (dictionary in LAW.KUB). The labels are the headings
+  and articles touched, with the paragraphs added or removed. Checked on 51 new editions against their texts: all 100
+  articles named had changed, 7 of 107 changed ones were not named. Events go back to 2014 and end on the day of the
+  database. History of one article over all editions: 0.2 s (44-ФЗ), 1.1 s (КоАП). A new article (7.30.1 КоАП) has no
+  event for its introduction under its own label. NX3 122 is an index of the same, its keys are not decoded.
+- Names of card codes, decoded but not used: the plain part of <BANK>.KUB has the format of RUBRICATOR.CFG (count of a
+  dictionary = low 16 bits). Byte 2 of a dictionary: 1 = one-byte codes, 2 = subjects, 3 / 4 = kinds of outgoing / incoming
+  links, 5 = sets, 6 = files. Subjects by NX1 field, every code in use named: 267 and 268 = kind of control and keywords
+  of competition authority cases (PAS, RGSS, PFGXLIV, PFSVR), 29 = accounts (KOR, PBI, PPN, PPS, QUEST; other subjects in
+  MED, STR, OTN, INT), 62 = operations (KOR), 61 = reference lists of LAW, 49 = contracts (PPS). ARB: 34 = court
+  instance, 68 = commercial or general jurisdiction. The zip after it is closed with a password and stays closed.
+- Kinds of links: the 37 names are in KUB. LINK_KINDS of src/index/links.ts guesses six of them, two wrongly: 19694 is
+  "explains", not "ratifies"; 10881 is "additional information on", not "pursuant to".
 - Rubrics (src/index/rubricator.ts): the codes of fields 193, 196, 210, 211 and 269 stand in the card and in NX1, those
   of field 73 only in NX1. Every code of field 73 is named (127 banks of 132; IVRD, KGL, ORNN, PRSOJ and PRSSP have
-  none); on ACN the index and the cards agree on field 193 for all documents. Field 61 of acts holds a few codes of
-  dispute categories, a third of them without a name: not used.
+  none); on ACN the index and the cards agree on field 193 for all documents.
 - Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file).
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),
@@ -27,7 +39,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   preferences ("legal questions: Consultant-MCP first") is the reliable fix.
 - CI: `.github/workflows/ci.yml` (build + unit tests; database tests skip without a database).
 
-- One article compared between two editions - a4d1: "unchanged" or the changed paragraphs only.
+- One article compared between two editions - a4d1: "unchanged" or the changed paragraphs only. DT3 122 tells which editions
+  changed it.
 
 ## Not doing, and why
 
