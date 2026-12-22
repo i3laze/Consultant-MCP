@@ -5,7 +5,7 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
-## 1.3.0 (2026-12-22)
+## 1.3.0 (2026-12-23)
 
 - `search` finds by the classifier of the database, without guessing words: `dispute` (category of a court case,
   «поставка неустойка») and `outcome` («удовлетворены частично», «отказано», «новое рассмотрение»; also decisions of the
