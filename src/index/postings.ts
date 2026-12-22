@@ -44,6 +44,8 @@ export class PostingIndex {
   constructor(
     readonly file: DataFile,
     readonly field: number,
+    /** Where the pages lie when they are only a part of a section; `field` then just names the table in the cache. */
+    private readonly area?: Section,
   ) {}
 
   static open(path: string, field: number): PostingIndex {
@@ -68,7 +70,7 @@ export class PostingIndex {
       this.table = { stamp, ...stored, buildMs: Math.round(performance.now() - t0) };
       return this.table;
     }
-    const section = readSections(this.file).find((s) => s.field === this.field);
+    const section = this.area ?? readSections(this.file).find((s) => s.field === this.field);
     if (!section) throw new Error(`${this.file.path}: no section for field ${this.field}`);
     this.section = section;
 

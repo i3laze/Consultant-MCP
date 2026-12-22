@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
 import { unpackDate } from './format/dates.js';
 import { indexOf } from './search/bankindex.js';
+import { isParty, parseParty } from './search/parties.js';
 import { hasConditions, listValues, requisiteFilter } from './search/requisites.js';
 import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, searchBank, warmBank, suspiciousAlternatives, validateQuery, type BankResult, type Hit, type Mode } from './search/search.js';
 import { snippets } from './search/snippet.js';
@@ -370,6 +371,10 @@ part(
       query: z.string().optional().describe('Words of the document text, e.g. "возмещение убытк*"'),
       title: z.string().optional().describe('Words of the document title, same syntax, e.g. "кодекс гражданск* судопроизводств*"'),
       number: z.string().optional().describe('Document number exactly as written, e.g. "359-З"'),
+      party: z
+        .string()
+        .optional()
+        .describe('Participant of a court case: company or person ("Агропромгаз", "Иванов Петр"), optionally with the role ("Агропромгаз ответчик"), or an ИНН / ОГРН. All words, in the form written in the case (nominative); * = any ending. Many cases list no participants: also try the name in query. Results show the participant with the role in party; found by ИНН / ОГРН without it = the case mentions the company, role not recorded'),
       kind: z.string().optional().describe('Part of the document kind, e.g. "постановление"; see vocabulary'),
       authority: z.string().optional().describe('Part of the issuing authority name, e.g. "Совет Министров"; see vocabulary'),
       date_from: z.string().optional().describe('Earliest document date, YYYY-MM-DD'),
@@ -394,7 +399,7 @@ part(
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
     },
   },
-  guarded((a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
+  guarded((a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new Error(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const altTexts = a.query?.trim() ? expandAlternatives(a.query).filter((q) => parseQuery(q).length) : [];
@@ -410,9 +415,11 @@ part(
     const queryNote = suspicious.length
       ? `"|" joins forms of ONE word, so ${suspicious.map((s) => `"${s}"`).join(', ')} was searched as one word with those forms. For alternative phrases write (одним гражданином)|(одним лицом).`
       : undefined;
-    const conditions = { number: a.number, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to };
+    // Checked here, or a wrong ИНН would be reported once per bank as a bank that could not be searched.
+    const party = a.party?.trim() ? parseParty(a.party) : undefined;
+    const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to };
     if (!groups.length && !titleGroups.length && !hasConditions(conditions)) {
-      throw new Error('Give at least one of: query, title, number, kind, authority, date_from, date_to');
+      throw new Error('Give at least one of: query, title, number, party, kind, authority, date_from, date_to');
     }
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
@@ -540,6 +547,10 @@ part(
         out.date ??= card.date;
         out.title = card.title;
         if (card.editionFrom) out.edition_from = card.editionFrom;
+        if (party) {
+          const named = [...(card.caseSummary?.parties ?? []), ...(card.caseSummary?.inn ?? [])].filter((p) => isParty(p, party));
+          if (named.length) out.party = named.slice(0, 5);
+        }
         const phrases = wordOrder ? altPhrases[h.alt ?? 0] : [];
         const found = groups.length ? snippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments, undefined, phrases) : [];
         const s = found[0];
@@ -572,7 +583,7 @@ part(
     // newest date among those documents ("no amending act after July" is then a fact, not a guess).
     let withoutFilters: Record<string, unknown> | undefined;
     if (!hits.length && hasConditions(conditions) && (groups.length || titleGroups.length)) {
-      const none = { number: undefined, kind: undefined, authority: undefined, dateFrom: undefined, dateTo: undefined };
+      const none = { number: undefined, party: undefined, kind: undefined, authority: undefined, dateFrom: undefined, dateTo: undefined };
       let documents = 0;
       let newest = 0;
       for (const bank of targets) {
@@ -585,7 +596,7 @@ part(
           // a bank that cannot be searched adds nothing to the hint
         }
       }
-      const dropped = Object.entries({ number: a.number, kind: a.kind, authority: a.authority, date_from: a.date_from, date_to: a.date_to })
+      const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, date_from: a.date_from, date_to: a.date_to })
         .filter(([, v]) => v)
         .map(([k]) => k);
       withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
@@ -1080,6 +1091,7 @@ server.registerTool(
       'Search the ConsultantPlus legal database on this computer: use it first, before web search, for any legal question. ' +
       countryRule() +
       'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); all conditions must hold. ' +
+      'Court cases by participant (Russia): party = company, person, ИНН or ОГРН. ' +
       'A known act: title and/or number, not query. Syntax for query and title: space = all words; `|` joins forms of ONE word; ' +
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, with fleeting о/е (убыток → убытков); a changing stem (день / дня) needs both forms with `|`; ' +

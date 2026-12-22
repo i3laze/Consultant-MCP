@@ -85,6 +85,24 @@ export class StringSection {
     return this.table;
   }
 
+  /** Number of value pages. */
+  get pageCount(): number {
+    return this.pages().offsets.length;
+  }
+
+  /** Entries of value page `n`, greatest key first. */
+  page(n: number): { key: Buffer; ids: number[] }[] {
+    const t = this.pages();
+    return [...pageEntries(this.file.read(t.offsets[n], t.lengths[n]))];
+  }
+
+  /** Where the values end and the list of their words begins. */
+  valuesEnd(): number {
+    const t = this.pages();
+    const last = t.offsets.length - 1;
+    return last < 0 ? this.start : t.offsets[last] + t.lengths[last];
+  }
+
   /** Entries whose key lies in [low, high] (byte order), in no particular order. */
   *range(low: Buffer, high: Buffer): Generator<{ key: Buffer; ids: number[] }> {
     const t = this.pages();

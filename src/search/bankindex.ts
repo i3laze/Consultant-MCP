@@ -7,6 +7,7 @@ import { PostingIndex } from '../index/postings.js';
 import { readSections } from '../index/sections.js';
 import { StringSection } from '../index/strindex.js';
 import { caseVariants, stringEntries } from '../index/strings.js';
+import { PartyIndex } from './parties.js';
 import { loadBlob, saveBlob } from '../index/tablecache.js';
 
 /** NX1 field: visibility marker; every id listed here is hidden from search. */
@@ -52,8 +53,12 @@ export class BankIndex {
   private dateField = 0;
   private readonly numberSections = new Map<number, StringSection>();
 
+  /** Participants of court cases. */
+  readonly parties: PartyIndex;
+
   constructor(readonly bank: Bank) {
     this.nx1 = new DataFile(bank.file('NX1'));
+    this.parties = new PartyIndex(this.nx1);
   }
 
   get searchable(): boolean {

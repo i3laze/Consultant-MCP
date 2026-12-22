@@ -1,10 +1,13 @@
 import type { Bank } from '../base/bank.js';
 import { fold, indexOf, type RequisiteField } from './bankindex.js';
 import { IdSet, type IdFilter } from './idset.js';
+import { parseParty } from './parties.js';
 
 export interface RequisiteQuery {
   /** Document number, compared as a whole value (case-insensitive). */
   number?: string;
+  /** Participant of a court case: words of the name (and role), an ИНН or an ОГРН. */
+  party?: string;
   /** Part of the document kind, e.g. "постановление". */
   kind?: string;
   /** Part of the issuing authority's name. */
@@ -15,7 +18,7 @@ export interface RequisiteQuery {
 }
 
 export function hasConditions(q: RequisiteQuery): boolean {
-  return Boolean(q.number || q.kind || q.authority || q.dateFrom || q.dateTo);
+  return Boolean(q.number || q.party || q.kind || q.authority || q.dateFrom || q.dateTo);
 }
 
 /** ISO date -> the database's packed form (see format/dates.ts). */
@@ -41,6 +44,7 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
     sets.push(idx.idsWhere(field, whole ? (v) => v === needle : (v) => v.includes(needle)));
   };
   if (q.number) sets.push(idx.numberIds(q.number));
+  if (q.party) sets.push(idx.parties.find(parseParty(q.party)));
   if (q.kind) byValue('kind', q.kind, false);
   if (q.authority) byValue('authority', q.authority, false);
 

@@ -7,6 +7,9 @@ write only significant changes, as a chat using the server would notice them, no
 
 ## 0.13.9 (2026-12-22)
 
+- `search` finds court cases by participant: `party` takes a company or a person (`Норильский никель`), with the role if
+  needed (`Норильский никель ответчик`), an ИНН or an ОГРН. It combines with text words, dates and the other conditions,
+  and results name the participant with the role. Legal forms (ООО, ПАО, ИП) are ignored: cases write them differently.
 - A search by document number over the whole Russian database no longer runs the server out of memory, and takes
   a fraction of a second instead of tens of seconds: the number is looked up in the bank's sorted index, in every
   letter case, instead of reading all numbers. Numbers with any punctuation are found, such as `04-1-02/592@` and
