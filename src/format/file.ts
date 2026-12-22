@@ -43,13 +43,18 @@ export class DataFile {
 
   read(pos: number, len: number): Buffer {
     const buf = Buffer.allocUnsafe(len);
+    this.readInto(buf, pos, len);
+    return buf;
+  }
+
+  /** Reads `len` bytes at `pos` to the start of `buf`. */
+  readInto(buf: Buffer, pos: number, len: number): void {
     let got = 0;
     while (got < len) {
       const n = fs.readSync(this.open(), buf, got, len - got, pos + got);
       if (n === 0) throw new Error(`short read in ${this.path} at ${pos + got}`);
       got += n;
     }
-    return buf;
   }
 
   /** Like read(), but clamps to the end of the file instead of throwing. */
@@ -64,5 +69,38 @@ export class DataFile {
       fs.closeSync(this.fd);
       this.fd = undefined;
     }
+  }
+}
+
+/**
+ * Reads a file from one end to the other in large pieces. A walk over the pages of an index with small reads waits
+ * for the disk at every page: about 100 MB/s on an SSD that reads 1 GB/s this way.
+ */
+export class SequentialReader {
+  private buf = Buffer.alloc(0);
+  private start = 0;
+  private have = 0;
+  private readonly size: number;
+
+  /** `end`: where the walk will stop, so that a small area does not take a whole piece. */
+  constructor(
+    private readonly file: DataFile,
+    private readonly end: number,
+    private readonly piece = 4 * 1024 * 1024,
+  ) {
+    this.size = file.size;
+  }
+
+  /** The bytes at `pos` (fewer at the end of the file). The buffer is overwritten by later calls: copy what is kept. */
+  at(pos: number, len: number): Buffer {
+    const wanted = Math.max(0, Math.min(len, this.size - pos));
+    if (pos < this.start || pos + wanted > this.start + this.have) {
+      const count = Math.min(this.size - pos, Math.max(wanted, Math.min(this.piece, this.end - pos)));
+      if (this.buf.length < count) this.buf = Buffer.allocUnsafeSlow(count);
+      this.file.readInto(this.buf, pos, count);
+      this.start = pos;
+      this.have = count;
+    }
+    return this.buf.subarray(pos - this.start, pos - this.start + wanted);
   }
 }

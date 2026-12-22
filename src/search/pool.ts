@@ -46,8 +46,22 @@ class Thread {
   load = 0;
   private worker: Worker | undefined;
   private readonly pending = new Map<number, Pending>();
+  /** Tables to build, one at a time while there is nothing to search: a search never waits for all of them. */
+  private readonly waiting: Pending[] = [];
 
   run(p: Pending): void {
+    if (p.task.job) return this.post(p);
+    this.waiting.push(p);
+    this.next();
+  }
+
+  private next(): void {
+    if (this.pending.size) return;
+    const p = this.waiting.shift();
+    if (p) this.post(p);
+  }
+
+  private post(p: Pending): void {
     this.worker ??= this.start();
     this.pending.set(p.task.id, p);
     this.worker.postMessage(p.task);
@@ -70,6 +84,7 @@ class Thread {
       const p = this.pending.get(r.id);
       this.pending.delete(r.id);
       p?.resolve({ outcome: r.outcome, error: r.error });
+      this.next();
     });
     worker.on('error', (e) => {
       reason = e.message;
@@ -82,8 +97,9 @@ class Thread {
       // Tasks are answered in order, so the first one left is the one the thread ended on.
       left.forEach((p, k) => {
         if (k === 0 && p.retried) p.resolve({ error: reason });
-        else this.run(k === 0 ? { ...p, retried: true } : p);
+        else this.post(k === 0 ? { ...p, retried: true } : p);
       });
+      this.next();
     });
     return worker;
   }
@@ -102,19 +118,28 @@ export class SearchPool {
     this.threads = Array.from({ length: Math.max(1, count) }, () => new Thread());
   }
 
-  /** One answer per bank, in the order given. Without a job the banks' tables are loaded or built. */
-  run(baseDir: string, banks: Bank[], job?: BankJob): Promise<Answer[]> {
+  /**
+   * One answer per bank, in the order given. Without a job the banks' tables are loaded or built: the legislation
+   * first, then the small banks, so that most banks can be searched soon; `onReady` is told of each.
+   */
+  run(baseDir: string, banks: Bank[], job?: BankJob, onReady?: (bank: string) => void): Promise<Answer[]> {
     const fresh = banks.filter((b) => !this.owner.has(keyOf(b))).map((bank) => ({ bank, size: indexSize(bank) }));
     for (const { bank, size } of fresh.sort((a, b) => b.size - a.size)) {
       const thread = this.threads.reduce((least, t) => (t.load < least.load ? t : least));
       thread.load += size;
       this.owner.set(keyOf(bank), thread);
     }
+    const out: Answer[] = [];
+    const order = banks.map((bank, at) => ({ bank, at, size: job ? 0 : bank.name === 'LAW' ? -1 : indexSize(bank) }));
+    if (!job) order.sort((a, b) => a.size - b.size);
     return Promise.all(
-      banks.map(
-        (b) => new Promise<Answer>((resolve) => this.owner.get(keyOf(b))!.run({ task: { id: this.nextId++, baseDir, bank: b.name, job }, resolve })),
-      ),
-    );
+      order.map(async ({ bank, at }) => {
+        out[at] = await new Promise<Answer>((resolve) =>
+          this.owner.get(keyOf(bank))!.run({ task: { id: this.nextId++, baseDir, bank: bank.name, job }, resolve }),
+        );
+        if (!out[at].error) onReady?.(bank.name);
+      }),
+    ).then(() => out);
   }
 
   close(): void {

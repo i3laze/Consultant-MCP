@@ -5,6 +5,14 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.1.0 (2026-12-22)
+
+- After an installation or an update of the database a search no longer waits until the index tables of all banks are
+  built: the legislation (LAW) and the small banks are ready first and are searched at once. While other banks are
+  not ready, `search` and `databases` carry one line, `indexing`: how many banks are ready and which were not searched.
+- The tables are ready much sooner: under a minute instead of 9 for the full Russian database. Which page of an index
+  holds a word is now read from the program's own directory in the index file instead of reading the whole file.
+
 ## 1.0.0 (2026-12-22)
 
 - A database folder deleted, renamed or disconnected while the server runs no longer breaks calls about the other

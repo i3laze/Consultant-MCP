@@ -13,9 +13,11 @@ export interface HostRequest {
   job?: BankJob;
 }
 
+/** Either the answers, or (while tables are being built) the name of a bank whose tables are ready. */
 export interface HostReply {
   id: number;
-  answers: Answer[];
+  answers?: Answer[];
+  ready?: string;
 }
 
 /**
@@ -27,6 +29,7 @@ const IDLE_MS = 3 * 60_000;
 interface Pending {
   request: HostRequest;
   resolve: (answers: Answer[]) => void;
+  onReady?: (bank: string) => void;
   retried?: boolean;
 }
 
@@ -55,9 +58,9 @@ export class SearchClient {
     return this.run(banks, job);
   }
 
-  /** Builds the tables of these banks in the cache folder where they are missing. */
-  async prepare(banks: Bank[]): Promise<void> {
-    await this.run(banks);
+  /** Builds the tables of these banks in the cache folder where they are missing; true when all were built. */
+  async prepare(banks: Bank[], onReady?: (bank: string) => void): Promise<boolean> {
+    return (await this.run(banks, undefined, onReady)).every((a) => !a.error);
   }
 
   close(): void {
@@ -67,7 +70,7 @@ export class SearchClient {
     child?.kill();
   }
 
-  private async run(banks: Bank[], job?: BankJob): Promise<Answer[]> {
+  private async run(banks: Bank[], job?: BankJob, onReady?: (bank: string) => void): Promise<Answer[]> {
     const byBase = new Map<string, number[]>();
     banks.forEach((b, k) => {
       const dir = path.dirname(path.dirname(b.file('NX1')));
@@ -78,8 +81,8 @@ export class SearchClient {
       [...byBase].map(async ([baseDir, at]) => {
         const some = at.map((k) => banks[k]);
         let answers: Answer[] | undefined;
-        if (!this.alone) answers = await this.ask({ id: this.nextId++, baseDir, banks: some.map((b) => b.name), job });
-        answers ??= await here(some, job);
+        if (!this.alone) answers = await this.ask({ id: this.nextId++, baseDir, banks: some.map((b) => b.name), job }, onReady);
+        answers ??= await here(some, job, onReady);
         at.forEach((k, n) => (out[k] = answers[n]));
       }),
     );
@@ -87,9 +90,9 @@ export class SearchClient {
   }
 
   /** Undefined when no process can be started. */
-  private async ask(request: HostRequest): Promise<Answer[] | undefined> {
+  private async ask(request: HostRequest, onReady?: (bank: string) => void): Promise<Answer[] | undefined> {
     clearTimeout(this.idle);
-    const answers = await new Promise<Answer[]>((resolve) => this.send({ request, resolve }));
+    const answers = await new Promise<Answer[]>((resolve) => this.send({ request, resolve, onReady }));
     if (!this.pending.size) {
       clearTimeout(this.idle);
       this.idle = setTimeout(() => this.close(), this.idleMs);
@@ -130,6 +133,10 @@ export class SearchClient {
     };
     child.on('message', (r: HostReply) => {
       const p = this.pending.get(r.id);
+      if (!r.answers) {
+        if (r.ready) p?.onReady?.(r.ready);
+        return;
+      }
       this.pending.delete(r.id);
       if (!this.pending.size) {
         child.unref();
@@ -149,13 +156,14 @@ export class SearchClient {
 }
 
 /** The same work in this process, one bank after another. */
-async function here(banks: Bank[], job?: BankJob): Promise<Answer[]> {
+async function here(banks: Bank[], job?: BankJob, onReady?: (bank: string) => void): Promise<Answer[]> {
   const out: Answer[] = [];
   for (const b of banks) {
     // Other calls go in between.
     await new Promise((r) => setImmediate(r));
     try {
       out.push(job ? { outcome: runJob(b, job) } : (warmBank(b), {}));
+      if (!job) onReady?.(b.name);
     } catch (e) {
       out.push({ error: (e as Error).message });
     }

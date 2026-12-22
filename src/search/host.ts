@@ -10,7 +10,7 @@ process.on('message', (r: HostRequest) => {
   let base = bases.get(r.baseDir);
   if (!base) bases.set(r.baseDir, (base = new Base(r.baseDir)));
   const found = r.banks.map((name) => base.bank(name));
-  void pool.run(r.baseDir, found.filter((b) => b !== undefined), r.job).then((answers) => {
+  void pool.run(r.baseDir, found.filter((b) => b !== undefined), r.job, r.job ? undefined : (bank) => process.send!({ id: r.id, ready: bank } satisfies HostReply)).then((answers) => {
     let k = 0;
     const reply: HostReply = { id: r.id, answers: found.map((b) => (b ? answers[k++] : { error: 'the bank is not installed' })) };
     process.send!(reply);

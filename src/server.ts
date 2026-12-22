@@ -277,6 +277,7 @@ part(
         country: countryOf(base),
         current_as_of: baseCurrentAsOf(base),
         warning: staleWarning(base),
+        indexing: indexingMessage(installed),
         banks: installed
           .filter((b) => !b.problem())
           .map((b) => ({ bank: b.name, title: safeTitle(b), documents: listedCount(b), current_as_of: b.snapshotDate() })),
@@ -421,6 +422,7 @@ part(
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
     const targets = a.banks?.length ? a.banks.map(resolveBank) : base.installedBanks().filter((b) => !b.problem());
+    await tablesReady(targets);
     // Banks the merged dictionary shows hold neither the number nor any word of the query are not opened at all.
     const pruneQuery = { number: a.number, text: alternatives, title: titleGroups, morphology: a.morphology };
     const cannotMatch = banksToSkip(targets, pruneQuery);
@@ -458,7 +460,8 @@ part(
     };
     const searchable = (bank: Bank): boolean => indexOf(bank).searchable;
     for (const bank of targets) if (!searchable(bank)) skipped[bank.name] = 'no text index (NX2/NX1) on disk';
-    const searched = targets.filter((bank) => searchable(bank) && !cannotMatch.has(bank));
+    const searched = targets.filter((bank) => searchable(bank) && !cannotMatch.has(bank) && !waitsForTables(bank));
+    const indexingNote = indexingMessage(targets);
     (await searches.search(searched, job)).forEach(({ outcome: r, error }, k) => {
       const bank = searched[k];
       if (!r) {
@@ -489,7 +492,7 @@ part(
       for (const b of searchedBases) {
         const others = b.installedBanks().filter((bank) => !named.has(bank.name));
         const empty = banksToSkip(others, pruneQuery);
-        const rest = others.filter((bank) => !empty.has(bank) && !bank.problem() && searchable(bank));
+        const rest = others.filter((bank) => !empty.has(bank) && !bank.problem() && searchable(bank) && !waitsForTables(bank));
         // A bank that cannot be searched adds nothing to the hint.
         (await searches.search(rest, { ...job, keep: NO_HITS })).forEach(({ outcome }, k) => {
           if (outcome?.total) otherBanks![rest[k].name] = outcome.total;
@@ -553,7 +556,7 @@ part(
       let documents = 0;
       let newest = 0;
       // A bank that cannot be searched adds nothing to the hint.
-      for (const { outcome } of await searches.search(targets.filter(searchable), { ...job, conditions: {}, keep: NO_HITS })) {
+      for (const { outcome } of await searches.search(targets.filter((b) => searchable(b) && !waitsForTables(b)), { ...job, conditions: {}, keep: NO_HITS })) {
         documents += outcome?.total ?? 0;
         newest = Math.max(newest, outcome?.newestDate ?? 0);
       }
@@ -566,6 +569,7 @@ part(
     const titleMatches = !hits.length && titleGroups.length && groups.length ? titleInTargets : undefined;
     return {
       server_version: SERVER_VERSION,
+      indexing: indexingNote,
       total,
       showing: `${a.offset + 1}..${a.offset + results.length}`,
       per_bank: perBank,
@@ -1236,12 +1240,40 @@ function toolNames(): string[] {
 
 /**
  * After an update of a database (and on the first start with it) the tables derived from its indexes are built in the
- * cache folder in the background, or the next search would wait for them, half a minute for the Russian database.
- * With the tables in place there is nothing to warm up: the search process loads them in about a second.
+ * cache folder in the background, or the next search would wait for them: under a minute for the Russian
+ * database. Meanwhile the banks that are ready are searched, and the answer
+ * says that the others were not. With the tables in place there is nothing to warm up.
  */
 const PREPARE_EVERY_MS = 30_000;
 const preparedAt = new Map<Base, number>();
 let preparing = false;
+/** Banks whose tables are being built now, by the file of their index. */
+let indexing: { waiting: Set<string>; total: number } | undefined;
+/** A search waits this long for the tables before it leaves out the banks that are not ready. */
+const TABLES_WAIT_MS = 10_000;
+
+function waitsForTables(bank: Bank): boolean {
+  return !!indexing?.waiting.has(bank.file('NX1'));
+}
+
+async function tablesReady(targets: Bank[]): Promise<void> {
+  // Not only on the timer: a search right after an update must not build the tables of every bank by itself.
+  void prepareTables();
+  const until = performance.now() + TABLES_WAIT_MS;
+  while (targets.some(waitsForTables) && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
+}
+
+/** One line for the user while tables are being built, undefined when all these banks can be searched. */
+function indexingMessage(targets: Bank[]): string | undefined {
+  const left = targets.filter(waitsForTables).map((b) => b.name);
+  if (!left.length || !indexing) return undefined;
+  const names = left.length > 12 ? `${left.slice(0, 12).join(', ')} and ${left.length - 12} more` : left.join(', ');
+  return (
+    `The search index is still being built after an installation or an update of the database: ${indexing.total - indexing.waiting.size} of ${indexing.total} banks are ready. ` +
+    `Not searched yet: ${names}. Tell the user once that the answer may be incomplete until this ends (a minute or two), and that the search can then be repeated.`
+  );
+}
+
 async function prepareTables(): Promise<void> {
   if (preparing || process.env.CONSULTANT_MCP_NO_WARM === '1') return;
   preparing = true;
@@ -1250,12 +1282,18 @@ async function prepareTables(): Promise<void> {
       if (preparedAt.get(base) === last || lib.updating(base)) continue;
       const stamp = `${SERVER_VERSION}:${last}`;
       if (!isPrepared(base.baseDir, stamp)) {
-        await searches.prepare(base.installedBanks().filter((b) => !b.problem() && indexOf(b).searchable));
-        markPrepared(base.baseDir, stamp);
+        const banks = base.installedBanks().filter((b) => !b.problem() && indexOf(b).searchable);
+        const files = new Map(banks.map((b) => [b.name, b.file('NX1')]));
+        const waiting = new Set(files.values());
+        const built = searches.prepare(banks, (name) => waiting.delete(files.get(name)!));
+        indexing = { waiting, total: banks.length };
+        // Not marked when a bank failed: the next start of the server tries again.
+        if (await built) markPrepared(base.baseDir, stamp);
       }
       preparedAt.set(base, last);
     }
   } finally {
+    indexing = undefined;
     preparing = false;
   }
 }

@@ -1,19 +1,18 @@
-import { DataFile } from '../format/file.js';
+import { DataFile, SequentialReader } from '../format/file.js';
 import { PackedKeys } from './packedkeys.js';
+import { readPageDirectory, type PageDirectory } from './pagedirectory.js';
 import { HEADER } from '../format/records.js';
 import { PAGE, readSections, type Section } from './sections.js';
-import { loadTable, openBlob, saveBlob, saveTable, type BlobFile } from './tablecache.js';
+import { loadTable, openBlob, saveBlob, saveTable, type BlobFile, type StoredTable } from './tablecache.js';
 import { entries, layout, positionCounts, positions, readList, skipList, type Entry, type PageLayout } from './pages.js';
 
 /** Bytes that cover the fixed records preceding the data record of a posting page. */
 const PAGE_HEAD = 96;
 
-interface PageTable {
+interface PageTable extends PageDirectory {
   stamp: string;
-  offsets: Float64Array;
-  lengths: Uint32Array;
-  /** First key of every page. Keys inside a page descend, so this is the page's greatest key. */
-  firstKeys: PackedKeys;
+  /** Pages that continue a key are known to hold nothing else (the program's own directory). */
+  native: boolean;
   buildMs: number;
 }
 
@@ -28,12 +27,11 @@ export interface Posting {
 /**
  * One inverted-index section (e.g. field 134 of an NX2 file): key -> documents [-> positions].
  *
- * Pages are stored in ascending order of their first key, so a table of
- * (offset, first key) per page is enough to binary-search a key. A key with
- * more postings than fit on one page continues on the following pages, each
- * starting with the same key. The table is built on first use by reading the
- * head and the entry area of each page (not the positions, which are the bulk
- * of the file) and is rebuilt when the file changes.
+ * Pages are stored in ascending order of their keys (inside a page they descend).
+ * A key with more postings than fit on one page continues on the following pages.
+ * Which pages hold a key is read from the program's own page directory in the file
+ * (see pagedirectory.ts). Without one the section is read through once, and the
+ * table made of it is kept in the cache folder until the file changes.
  */
 export class PostingIndex {
   private table: PageTable | undefined;
@@ -65,9 +63,15 @@ export class PostingIndex {
     if (this.table?.stamp === stamp) return this.table;
     this.file.close();
     const t0 = performance.now();
+    const own = this.area ? undefined : readSections(this.file).find((s) => s.field === this.field);
+    const directory = own && process.env.CONSULTANT_MCP_NO_DIRECTORY !== '1' ? readPageDirectory(this.file, own) : undefined;
+    if (directory) {
+      this.table = { stamp, ...directory, native: true, buildMs: Math.round(performance.now() - t0) };
+      return this.table;
+    }
     const stored = loadTable(this.file.path, this.field, stamp);
     if (stored) {
-      this.table = { stamp, ...stored, buildMs: Math.round(performance.now() - t0) };
+      this.table = { stamp, ...withRuns(stored), native: false, buildMs: Math.round(performance.now() - t0) };
       return this.table;
     }
     const section = this.area ?? readSections(this.file).find((s) => s.field === this.field);
@@ -78,9 +82,10 @@ export class PostingIndex {
     const lengths: number[] = [];
     const firstKeys: Buffer[] = [];
     const scratch: number[] = [];
+    const reader = new SequentialReader(this.file, section.end);
     let at = section.start;
     while (at < section.end) {
-      const head = this.file.readUpTo(at, PAGE_HEAD);
+      const head = reader.at(at, PAGE_HEAD);
       const len = head.readUInt32LE(2);
       if (head.readUInt16LE(0) !== PAGE || len < 26 || at + len > section.end) {
         throw new Error(`${this.file.path}: unexpected page at ${at}`);
@@ -95,7 +100,8 @@ export class PostingIndex {
         }
         throw new Error(`${this.file.path}: page at ${at} is not a posting page`);
       }
-      const tail = this.file.read(at + entriesAt, len - entriesAt);
+      // The whole page at once: `head` may be overwritten and is not used below.
+      const tail = reader.at(at, len).subarray(entriesAt);
       scratch.length = 0;
       let i = readList(tail, 0, scratch);
       if (tail[i++] !== 0) throw new Error(`${this.file.path}: first key of page at ${at} has a prefix`);
@@ -105,27 +111,38 @@ export class PostingIndex {
       firstKeys.push(Buffer.from(tail.subarray(i, stop)));
       at += len;
     }
-    this.table = {
-      stamp,
-      offsets: Float64Array.from(offsets),
-      lengths: Uint32Array.from(lengths),
-      firstKeys: PackedKeys.pack(firstKeys),
-      buildMs: Math.round(performance.now() - t0),
-    };
-    saveTable(this.file.path, this.field, stamp, this.table);
+    const built = { offsets: Float64Array.from(offsets), lengths: Uint32Array.from(lengths), firstKeys: PackedKeys.pack(firstKeys) };
+    saveTable(this.file.path, this.field, stamp, built);
+    this.table = { stamp, ...withRuns(built), native: false, buildMs: Math.round(performance.now() - t0) };
     return this.table;
   }
 
-  /** Index of the first page whose first key is >= key (may equal pageCount). */
-  private lowerBound(t: PageTable, key: Buffer): number {
-    let lo = 0;
-    let hi = t.firstKeys.length;
+  /** The run of pages that holds `key` if any does: the last one whose separator is not above it. */
+  private runOf(t: PageTable, key: Buffer): number {
+    let lo = 1;
+    let hi = t.separators.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (Buffer.compare(t.firstKeys.at(mid), key) < 0) lo = mid + 1;
+      if (Buffer.compare(t.separators.at(mid), key) <= 0) lo = mid + 1;
       else hi = mid;
     }
-    return lo;
+    return lo - 1;
+  }
+
+  /** The pages that can hold `key`. */
+  private *pagesWith(t: PageTable, key: Buffer): Generator<{ page: Buffer; lay: PageLayout; n: number }> {
+    if (!t.separators.length) return;
+    const run = this.runOf(t, key);
+    const end = t.runs[run + 1];
+    for (let n = t.runs[run]; n < end; n++) {
+      const read = this.readPage(t, n);
+      yield { ...read, n };
+      // The further pages of a run continue its greatest key, which comes first on the first page.
+      if (n === t.runs[run] && n + 1 < end && t.native) {
+        const greatest = entries(read.page, read.lay).next().value as Entry | undefined;
+        if (!greatest?.key.equals(key)) return;
+      }
+    }
   }
 
   private readPage(t: PageTable, n: number): { page: Buffer; lay: PageLayout } {
@@ -138,15 +155,10 @@ export class PostingIndex {
   /** Documents (and optionally word positions) for an exact key. With `want`, only those documents are returned. */
   lookup(key: Buffer, withPositions = false, want?: (id: number) => boolean): Posting {
     const t = this.pages();
-    const first = this.lowerBound(t, key);
     const found = new Map<number, number[]>();
     const plain: number[] = [];
     let pagesRead = 0;
-    // The key lives either on the pages that start with it, or as a later entry
-    // on a page (or chain of pages) that starts with the next greater key.
-    for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
-      const { page, lay } = this.readPage(t, n);
+    for (const { page, lay } of this.pagesWith(t, key)) {
       pagesRead++;
       for (const e of entries(page, lay)) {
         const c = Buffer.compare(e.key, key);
@@ -171,10 +183,7 @@ export class PostingIndex {
   /** Calls `into` with the number of positions of `key` in each wanted document (in parts when it is split over entries). */
   tally(key: Buffer, want: (id: number) => boolean, into: (id: number, count: number) => void): void {
     const t = this.pages();
-    const first = this.lowerBound(t, key);
-    for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
-      const { page, lay } = this.readPage(t, n);
+    for (const { page, lay } of this.pagesWith(t, key)) {
       for (const e of entries(page, lay)) {
         const c = Buffer.compare(e.key, key);
         if (c < 0) break;
@@ -193,15 +202,18 @@ export class PostingIndex {
     const t = this.pages();
     const counts = new Map<string, number>();
     const upper = Buffer.concat([prefix, Buffer.from([0xff])]);
-    for (let n = this.lowerBound(t, prefix); n < t.firstKeys.length; n++) {
+    if (!t.separators.length) return [];
+    for (let n = t.runs[this.runOf(t, prefix)]; n < t.offsets.length; n++) {
       const { page, lay } = this.readPage(t, n);
+      let greatest: Buffer | undefined;
       for (const e of entries(page, lay)) {
+        greatest ??= e.key;
         if (e.key.subarray(0, prefix.length).equals(prefix)) {
           const k = e.key.toString('latin1');
           counts.set(k, (counts.get(k) ?? 0) + e.ids.length);
         }
       }
-      if (Buffer.compare(t.firstKeys.at(n), upper) > 0) break;
+      if (greatest && Buffer.compare(greatest, upper) > 0) break;
       if (counts.size > limit * 4) break;
     }
     return [...counts]
@@ -240,10 +252,7 @@ export class PostingIndex {
     const ids: number[] = [];
     const offs: number[] = [];
     const lens: number[] = [];
-    const first = this.lowerBound(t, key);
-    for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
-      const { page, lay } = this.readPage(t, n);
+    for (const { page, lay, n } of this.pagesWith(t, key)) {
       for (const e of entries(page, lay)) {
         const c = Buffer.compare(e.key, key);
         if (c < 0) break;
@@ -292,6 +301,25 @@ export class PostingIndex {
     this.table = undefined;
     this.dirs.clear();
   }
+}
+
+/**
+ * Runs and separators from the greatest key of every page: a run is pages with the same greatest key, and the least
+ * key above the greatest one of the run before separates them.
+ */
+function withRuns(t: StoredTable): PageDirectory {
+  const runs: number[] = [];
+  const separators: Buffer[] = [];
+  let last: Buffer | undefined;
+  for (let n = 0; n < t.firstKeys.length; n++) {
+    const key = t.firstKeys.at(n);
+    if (last?.equals(key)) continue;
+    runs.push(n);
+    separators.push(last ? Buffer.concat([last, Buffer.from([0])]) : Buffer.alloc(0));
+    last = key;
+  }
+  runs.push(t.firstKeys.length);
+  return { offsets: t.offsets, lengths: t.lengths, runs: Uint32Array.from(runs), separators: PackedKeys.pack(separators) };
 }
 
 /** Where the position lists of one key lie, by document. */

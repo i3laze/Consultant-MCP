@@ -87,3 +87,17 @@ test('the search process answers as the search itself, and is started again when
     client.close();
   }
 });
+
+test('while tables are built every bank is reported once, and a search does not wait for all of them', { skip: !banks.length }, async () => {
+  const client = new SearchClient(200);
+  try {
+    const ready: string[] = [];
+    const built = client.prepare(banks, (b) => ready.push(b));
+    const [answer] = await client.search(banks.slice(-1), jobFor('договор'));
+    assert.ok(answer.outcome);
+    assert.equal(await built, true);
+    assert.deepEqual([...ready].sort(), banks.map((b) => b.name).sort());
+  } finally {
+    client.close();
+  }
+});
