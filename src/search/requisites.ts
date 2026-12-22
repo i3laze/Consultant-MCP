@@ -37,11 +37,7 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): Set<number> | un
 
   const byValue = (field: RequisiteField, wanted: string, whole: boolean): void => {
     const needle = fold(wanted);
-    const ids = new Set<number>();
-    for (const v of idx.values(field)) {
-      if (whole ? v.folded === needle : v.folded.includes(needle)) for (const id of v.ids) ids.add(id);
-    }
-    sets.push(ids);
+    sets.push(idx.idsWhere(field, whole ? (v) => v === needle : (v) => v.includes(needle)));
   };
   if (q.number) byValue('number', q.number, true);
   if (q.kind) byValue('kind', q.kind, false);

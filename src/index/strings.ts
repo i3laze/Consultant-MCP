@@ -15,37 +15,44 @@ import { readList } from './pages.js';
  * 0x42 is plain ASCII punctuation.
  */
 export function readStringSection(file: DataFile, field: number): { value: string; ids: number[] }[] {
+  return [...stringEntries(file, field)];
+}
+
+/**
+ * The entries of a string section one by one, read a page at a time: a field with a value per document
+ * (numbers of court cases) has millions of them, too many to hold.
+ */
+export function* stringEntries(file: DataFile, field: number): Generator<{ value: string; ids: number[] }> {
   const section = readSections(file).find((s) => s.field === field);
-  if (!section) return [];
-  const buf = file.read(section.start, section.end - section.start);
-  const out: { value: string; ids: number[] }[] = [];
-  let p = 0;
-  while (p < buf.length) {
-    const len = buf.readUInt32LE(p + 2);
+  if (!section) return;
+  let p = section.start;
+  while (p < section.end) {
+    const head = file.readUpTo(p, 26);
+    const len = head.length === 26 ? head.readUInt32LE(2) : 0;
     const end = p + len;
-    if (buf.readUInt16LE(p) !== PAGE || len < 26 || end > buf.length) {
+    if (head.length < 26 || head.readUInt16LE(0) !== PAGE || len < 26 || end > section.end) {
       throw new Error(`${file.path}: field ${field} is not a string section`);
     }
     // A section may end with a page of another layout (per-word postings of the same values); it is not needed here.
-    if (buf.readUInt16LE(p + 18) !== 0x141) {
+    if (head.readUInt16LE(18) !== 0x141) {
       p = end;
       continue;
     }
-    let i = p + 18 + HEADER;
+    const buf = file.read(p, len);
+    let i = 18 + HEADER;
     let key = Buffer.alloc(0);
-    while (i < end) {
+    while (i < len) {
       const ids: number[] = [];
       i = readList(buf, i, ids);
       const prefix = buf[i++];
       const stop = buf.indexOf(0, i);
-      if (stop < 0 || stop >= end || prefix > key.length) throw new Error(`${file.path}: field ${field} has a damaged key`);
+      if (stop < 0 || stop >= len || prefix > key.length) throw new Error(`${file.path}: field ${field} has a damaged key`);
       key = Buffer.concat([key.subarray(0, prefix), buf.subarray(i, stop)]);
       i = stop + 1;
-      out.push({ value: decodeValue(key), ids });
+      yield { value: decodeValue(key), ids };
     }
     p = end;
   }
-  return out;
 }
 
 const RUSSIAN = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';

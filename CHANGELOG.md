@@ -5,6 +5,12 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 0.13.9 (2026-12-22)
+
+- A search by document number over the whole Russian database no longer runs the server out of memory: the
+  numbers of court cases (one per document, millions per bank) were all kept in memory; they are now read through
+  and dropped.
+
 ## 0.13.8 (2026-12-21)
 
 - Links work for a database in a folder with Russian letters (`C:\Консультант`), whatever the language of Windows:

@@ -3,7 +3,7 @@ import { DataFile } from '../format/file.js';
 import { readCodeSection } from '../index/codes.js';
 import { DeltaIndex } from '../index/delta.js';
 import { PostingIndex } from '../index/postings.js';
-import { readStringSection } from '../index/strings.js';
+import { stringEntries } from '../index/strings.js';
 
 /** NX1 field: visibility marker; every id listed here is hidden from search. */
 const F_HIDDEN = 120;
@@ -114,31 +114,54 @@ export class BankIndex {
     return this.titleIndex;
   }
 
-  /** Every value of a string requisite with the documents carrying it. */
+  /**
+   * Every value of a string requisite with the documents carrying it. Kept for the next call only when short
+   * (kinds, authorities): numbers are one per document in court practice, millions of strings per bank.
+   */
   values(field: RequisiteField): { value: string; folded: string; ids: number[] }[] {
-    this.requisites();
-    let list = this.strings.get(field);
-    if (!list) {
-      // A value with many documents is stored as several consecutive entries; merge them.
-      // 0x0f separates the short and the full name of an authority.
-      const merged = new Map<string, number[]>();
-      // Court practice and Belarus articles (dated in field 10) keep kind, numbers and author elsewhere.
-      const candidates = this.dateField === 10 ? PRACTICE_FIELDS[field] : STRING_FIELDS[field];
-      let entries: ReturnType<typeof readStringSection> = [];
-      for (const f of candidates) {
-        entries = readStringSection(this.nx1, f);
-        if (entries.length) break;
-      }
-      for (const e of entries) {
-        const value = e.value.replace(/\x0f/g, ' / ');
-        const known = merged.get(value);
-        if (known) for (const id of e.ids) known.push(id);
-        else merged.set(value, e.ids);
-      }
-      list = [...merged].map(([value, ids]) => ({ value, ids, folded: fold(value) }));
-      this.strings.set(field, list);
+    const cached = this.cachedValues(field);
+    if (cached) return cached;
+    // A value with many documents is stored as several consecutive entries; merge them.
+    const merged = new Map<string, number[]>();
+    for (const e of this.entries(field)) {
+      const known = merged.get(e.value);
+      if (known) for (const id of e.ids) known.push(id);
+      else merged.set(e.value, e.ids);
     }
+    const list = [...merged].map(([value, ids]) => ({ value, ids, folded: fold(value) }));
+    if (list.length <= MAX_CACHED_VALUES) this.strings.set(field, list);
     return list;
+  }
+
+  /** Documents whose value of `field`, folded, passes `test`; a long field is read through, not kept. */
+  idsWhere(field: RequisiteField, test: (folded: string) => boolean): Set<number> {
+    const ids = new Set<number>();
+    const cached = this.cachedValues(field);
+    if (cached) {
+      for (const v of cached) if (test(v.folded)) for (const id of v.ids) ids.add(id);
+      return ids;
+    }
+    for (const e of this.entries(field)) if (test(fold(e.value))) for (const id of e.ids) ids.add(id);
+    return ids;
+  }
+
+  private cachedValues(field: RequisiteField): { value: string; folded: string; ids: number[] }[] | undefined {
+    this.requisites();
+    return this.strings.get(field);
+  }
+
+  /** Raw entries of the field, 0x0f (between the short and the full name of an authority) shown as " / ". */
+  private *entries(field: RequisiteField): Generator<{ value: string; ids: number[] }> {
+    // Court practice and Belarus articles (dated in field 10) keep kind, numbers and author elsewhere.
+    const candidates = this.dateField === 10 ? PRACTICE_FIELDS[field] : STRING_FIELDS[field];
+    for (const f of candidates) {
+      let any = false;
+      for (const e of stringEntries(this.nx1, f)) {
+        any = true;
+        yield { value: e.value.replace(/\x0f/g, ' / '), ids: e.ids };
+      }
+      if (any) return;
+    }
   }
 }
 
@@ -148,6 +171,9 @@ export function fold(s: string): string {
 }
 
 /** NX1 string fields, first non-empty wins: Belarus acts name the authority in 4, federal acts in 84, material in 64. */
+/** Distinct values of a field kept in memory at most (kinds and authorities stay well below). */
+const MAX_CACHED_VALUES = 50_000;
+
 const STRING_FIELDS = { authority: [4, 84, 64], kind: [5], number: [7] } as const;
 const PRACTICE_FIELDS: Record<RequisiteField, readonly number[]> = { authority: [64], kind: [4], number: [5] };
 export type RequisiteField = keyof typeof STRING_FIELDS;
