@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { PackedKeys } from './packedkeys.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -15,7 +16,7 @@ const MAGIC = 'CMPT2\n';
 export interface StoredTable {
   offsets: Float64Array;
   lengths: Uint32Array;
-  firstKeys: Buffer[];
+  firstKeys: PackedKeys;
 }
 
 export function cacheDir(): string {
@@ -44,14 +45,14 @@ export function loadTable(indexPath: string, field: number, stamp: string): Stor
     for (let i = 0; i < count; i++, p += 8) offsets[i] = buf.readDoubleLE(p);
     const lengths = new Uint32Array(count);
     for (let i = 0; i < count; i++, p += 4) lengths[i] = buf.readUInt32LE(p);
-    const firstKeys: Buffer[] = [];
+    const keys: Buffer[] = [];
     for (let i = 0; i < count; i++) {
       const len = buf.readUInt16LE(p);
       p += 2;
-      firstKeys.push(buf.subarray(p, p + len));
+      keys.push(buf.subarray(p, p + len));
       p += len;
     }
-    return p === buf.length ? { offsets, lengths, firstKeys } : undefined;
+    return p === buf.length ? { offsets, lengths, firstKeys: PackedKeys.pack(keys) } : undefined;
   } catch {
     return undefined;
   }
@@ -99,7 +100,8 @@ export function saveTable(indexPath: string, field: number, stamp: string, t: St
   try {
     const count = t.offsets.length;
     const stampBytes = Buffer.from(stamp, 'utf8');
-    const keyBytes = t.firstKeys.reduce((n, k) => n + 2 + k.length, 0);
+    let keyBytes = 0;
+    for (const k of t.firstKeys) keyBytes += 2 + k.length;
     const buf = Buffer.alloc(MAGIC.length + 2 + stampBytes.length + 4 + count * 12 + keyBytes);
     let p = buf.write(MAGIC, 'latin1');
     p = buf.writeUInt16LE(stampBytes.length, p);

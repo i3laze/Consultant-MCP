@@ -1,6 +1,8 @@
 import { DataFile } from '../format/file.js';
+import { PackedKeys } from './packedkeys.js';
 import { HEADER } from '../format/records.js';
 import { PAGE, readSections } from './sections.js';
+import { loadBlob, saveBlob } from './tablecache.js';
 import { entries, positions, readList, type PageLayout } from './pages.js';
 
 /**
@@ -56,7 +58,7 @@ interface PageTable {
   entriesAt: Uint32Array;
   pairs: Uint32Array;
   /** First key of every page = the page's greatest key. */
-  firstKeys: Buffer[];
+  firstKeys: PackedKeys;
   dictionaryPages: number;
   buildMs: number;
   documents?: Uint32Array;
@@ -158,6 +160,12 @@ export class DeltaIndex {
     if (this.table?.stamp === stamp) return this.table;
     this.file.close();
     const t0 = performance.now();
+    const stored = loadBlob(this.file.path, `delta${this.field}`, stamp);
+    const restored = stored && restoreTable(stored);
+    if (restored) {
+      this.table = { stamp, ...restored, buildMs: Math.round(performance.now() - t0) };
+      return this.table;
+    }
     const section = readSections(this.file).find((s) => s.field === this.field);
     if (!section) throw new Error(`${this.file.path}: no section for field ${this.field}`);
 
@@ -217,10 +225,11 @@ export class DeltaIndex {
       lengths: Uint32Array.from(lengths),
       entriesAt: Uint32Array.from(entriesAt),
       pairs: Uint32Array.from(pairs),
-      firstKeys,
+      firstKeys: PackedKeys.pack(firstKeys),
       dictionaryPages,
       buildMs: Math.round(performance.now() - t0),
     };
+    saveBlob(this.file.path, `delta${this.field}`, stamp, storeTable(this.table));
     return this.table;
   }
 
@@ -230,7 +239,7 @@ export class DeltaIndex {
     let hi = t.firstKeys.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (Buffer.compare(t.firstKeys[mid], key) < 0) lo = mid + 1;
+      if (Buffer.compare(t.firstKeys.at(mid), key) < 0) lo = mid + 1;
       else hi = mid;
     }
     return lo;
@@ -260,7 +269,7 @@ export class DeltaIndex {
     const found = new Map<number, number[] | null>();
     let pagesRead = 0;
     for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys[n], t.firstKeys[first]) !== 0) break;
+      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
       const { page, lay } = this.readPage(t, n, withPositions);
       pagesRead++;
       for (const e of entries(page, lay)) {
@@ -356,7 +365,7 @@ export class DeltaIndex {
           counts.set(k, (counts.get(k) ?? 0) + e.ids.length);
         }
       }
-      if (Buffer.compare(t.firstKeys[n], upper) > 0) break;
+      if (Buffer.compare(t.firstKeys.at(n), upper) > 0) break;
       if (counts.size > limit * 4) break;
     }
     return [...counts]
@@ -386,4 +395,50 @@ function mergeSorted(a: number[], b: number[]): number[] {
   while (i < a.length) out.push(a[i++]);
   while (j < b.length) out.push(b[j++]);
   return out;
+}
+
+type Stored = Omit<PageTable, 'stamp' | 'buildMs' | 'documents'>;
+
+/** The page table as bytes for the on-disk cache: building it reads every page of the file (seconds per bank). */
+function storeTable(t: Stored): Buffer {
+  const n = t.offsets.length;
+  let keyBytes = 0;
+  for (const k of t.firstKeys) keyBytes += 2 + k.length;
+  const buf = Buffer.alloc(8 + n * 20 + keyBytes);
+  let p = buf.writeUInt32LE(n, 0);
+  p = buf.writeUInt32LE(t.dictionaryPages, p);
+  for (let i = 0; i < n; i++) p = buf.writeDoubleLE(t.offsets[i], p);
+  for (const a of [t.lengths, t.entriesAt, t.pairs]) for (let i = 0; i < n; i++) p = buf.writeUInt32LE(a[i], p);
+  for (const k of t.firstKeys) {
+    p = buf.writeUInt16LE(k.length, p);
+    p += k.copy(buf, p);
+  }
+  return buf;
+}
+
+function restoreTable(buf: Buffer): Stored | undefined {
+  try {
+    const n = buf.readUInt32LE(0);
+    const dictionaryPages = buf.readUInt32LE(4);
+    let p = 8;
+    const offsets = new Float64Array(n);
+    for (let i = 0; i < n; i++, p += 8) offsets[i] = buf.readDoubleLE(p);
+    const u32 = (): Uint32Array => {
+      const a = new Uint32Array(n);
+      for (let i = 0; i < n; i++, p += 4) a[i] = buf.readUInt32LE(p);
+      return a;
+    };
+    const lengths = u32();
+    const entriesAt = u32();
+    const pairs = u32();
+    const keys: Buffer[] = [];
+    for (let i = 0; i < n; i++) {
+      const len = buf.readUInt16LE(p);
+      keys.push(buf.subarray(p + 2, p + 2 + len));
+      p += 2 + len;
+    }
+    return p === buf.length ? { offsets, lengths, entriesAt, pairs, firstKeys: PackedKeys.pack(keys), dictionaryPages } : undefined;
+  } catch {
+    return undefined;
+  }
 }

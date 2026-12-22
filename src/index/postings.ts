@@ -1,4 +1,5 @@
 import { DataFile } from '../format/file.js';
+import { PackedKeys } from './packedkeys.js';
 import { HEADER } from '../format/records.js';
 import { PAGE, readSections, type Section } from './sections.js';
 import { loadBlob, loadTable, saveBlob, saveTable } from './tablecache.js';
@@ -12,7 +13,7 @@ interface PageTable {
   offsets: Float64Array;
   lengths: Uint32Array;
   /** First key of every page. Keys inside a page descend, so this is the page's greatest key. */
-  firstKeys: Buffer[];
+  firstKeys: PackedKeys;
   buildMs: number;
 }
 
@@ -106,7 +107,7 @@ export class PostingIndex {
       stamp,
       offsets: Float64Array.from(offsets),
       lengths: Uint32Array.from(lengths),
-      firstKeys,
+      firstKeys: PackedKeys.pack(firstKeys),
       buildMs: Math.round(performance.now() - t0),
     };
     saveTable(this.file.path, this.field, stamp, this.table);
@@ -119,7 +120,7 @@ export class PostingIndex {
     let hi = t.firstKeys.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (Buffer.compare(t.firstKeys[mid], key) < 0) lo = mid + 1;
+      if (Buffer.compare(t.firstKeys.at(mid), key) < 0) lo = mid + 1;
       else hi = mid;
     }
     return lo;
@@ -141,7 +142,7 @@ export class PostingIndex {
     // The key lives either on the pages that start with it, or as a later entry
     // on a page (or chain of pages) that starts with the next greater key.
     for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys[n], t.firstKeys[first]) !== 0) break;
+      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
       const { page, lay } = this.readPage(t, n);
       pagesRead++;
       for (const e of entries(page, lay)) {
@@ -180,7 +181,7 @@ export class PostingIndex {
           counts.set(k, (counts.get(k) ?? 0) + e.ids.length);
         }
       }
-      if (Buffer.compare(t.firstKeys[n], upper) > 0) break;
+      if (Buffer.compare(t.firstKeys.at(n), upper) > 0) break;
       if (counts.size > limit * 4) break;
     }
     return [...counts]
@@ -221,7 +222,7 @@ export class PostingIndex {
     const lens: number[] = [];
     const first = this.lowerBound(t, key);
     for (let n = first; n < t.firstKeys.length; n++) {
-      if (n > first && Buffer.compare(t.firstKeys[n], t.firstKeys[first]) !== 0) break;
+      if (n > first && Buffer.compare(t.firstKeys.at(n), t.firstKeys.at(first)) !== 0) break;
       const { page, lay } = this.readPage(t, n);
       for (const e of entries(page, lay)) {
         const c = Buffer.compare(e.key, key);

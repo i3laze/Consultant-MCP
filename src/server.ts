@@ -15,6 +15,7 @@ import { indexOf } from './search/bankindex.js';
 import { hasConditions, listValues, requisiteFilter } from './search/requisites.js';
 import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, searchBank, warmBank, suspiciousAlternatives, validateQuery, type BankResult, type Hit, type Mode } from './search/search.js';
 import { snippets } from './search/snippet.js';
+import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { editions } from './index/editions.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
@@ -403,6 +404,9 @@ part(
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
     const targets = a.banks?.length ? a.banks.map(resolveBank) : base.installedBanks().filter((b) => !b.problem());
+    // Banks the merged dictionary shows hold neither the number nor any word of the query are not opened at all.
+    const pruneQuery = { number: a.number, text: alternatives, title: titleGroups, morphology: a.morphology };
+    const cannotMatch = banksToSkip(targets, pruneQuery);
 
     const perBank: Record<string, number> = {};
     const skipped: Record<string, string> = {};
@@ -454,6 +458,7 @@ part(
         skipped[bank.name] = 'no text index (NX2/NX1) on disk';
         continue;
       }
+      if (cannotMatch.has(bank)) continue;
       try {
         const r = runBank(bank);
         if (r.total) perBank[bank.name] = r.total;
@@ -479,8 +484,10 @@ part(
       otherBanks = {};
       const named = new Set(targets.map((b) => b.name));
       for (const b of searchedBases) {
-        for (const bank of b.installedBanks()) {
-          if (named.has(bank.name) || bank.problem() || !indexOf(bank).searchable) continue;
+        const others = b.installedBanks().filter((bank) => !named.has(bank.name));
+        const empty = banksToSkip(others, pruneQuery);
+        for (const bank of others) {
+          if (empty.has(bank) || bank.problem() || !indexOf(bank).searchable) continue;
           try {
             const n = runBank(bank).total;
             if (n) otherBanks[bank.name] = n;
@@ -1238,7 +1245,7 @@ const WARM_EVERY_MS = 30_000;
 const warmedAt = new Map<Base, number>();
 let warming = false;
 async function warmUp(): Promise<void> {
-  if (warming) return;
+  if (warming || process.env.CONSULTANT_MCP_NO_WARM === '1') return;
   warming = true;
   try {
     for (const [base, last] of lib.lastWrites()) {

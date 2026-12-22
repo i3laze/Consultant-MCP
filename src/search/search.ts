@@ -1,4 +1,5 @@
 import type { Bank } from '../base/bank.js';
+import type { IdFilter } from './idset.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
@@ -41,7 +42,7 @@ export interface SearchRequest {
   /** Runs of groups ([first, last] indexes) that must be adjacent and in order: the quoted parts of the query. */
   phrases?: [number, number][];
   /** When given, only these document ids can be returned (requisite conditions). */
-  filter?: Set<number>;
+  filter?: IdFilter;
 }
 
 export interface Hit {

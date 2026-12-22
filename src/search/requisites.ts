@@ -1,5 +1,6 @@
 import type { Bank } from '../base/bank.js';
 import { fold, indexOf, type RequisiteField } from './bankindex.js';
+import { IdSet, type IdFilter } from './idset.js';
 
 export interface RequisiteQuery {
   /** Document number, compared as a whole value (case-insensitive). */
@@ -30,28 +31,27 @@ export function packDate(iso: string): number {
  * Ids satisfying every given condition, or undefined when there are none.
  * Editions are not filtered here.
  */
-export function requisiteFilter(bank: Bank, q: RequisiteQuery): Set<number> | undefined {
+export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undefined {
   if (!hasConditions(q)) return undefined;
   const idx = indexOf(bank);
-  const sets: Set<number>[] = [];
+  const sets: IdFilter[] = [];
 
   const byValue = (field: RequisiteField, wanted: string, whole: boolean): void => {
     const needle = fold(wanted);
     sets.push(idx.idsWhere(field, whole ? (v) => v === needle : (v) => v.includes(needle)));
   };
-  if (q.number) byValue('number', q.number, true);
+  if (q.number) sets.push(idx.numberIds(q.number));
   if (q.kind) byValue('kind', q.kind, false);
   if (q.authority) byValue('authority', q.authority, false);
 
   if (q.dateFrom || q.dateTo) {
     const from = q.dateFrom ? packDate(q.dateFrom) : 0;
     const to = q.dateTo ? packDate(q.dateTo) : 0xffff;
-    const ids = new Set<number>();
-    for (const [code, list] of idx.requisites().dateList) {
-      if (code < from) continue;
-      if (code > to) break;
-      for (const id of list) ids.add(id);
-    }
+    // Any of a document's dates in the range counts.
+    const { dates, otherDates } = idx.requisites();
+    const ids = new IdSet(dates.length);
+    for (let id = 1; id < dates.length; id++) if (dates[id] >= from && dates[id] <= to) ids.add(id);
+    for (let k = 0; k < otherDates.ids.length; k++) if (otherDates.codes[k] >= from && otherDates.codes[k] <= to) ids.add(otherDates.ids[k]);
     sets.push(ids);
   }
 

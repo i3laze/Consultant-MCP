@@ -1,9 +1,13 @@
 import type { Bank } from '../base/bank.js';
 import { DataFile } from '../format/file.js';
 import { readCodeSection } from '../index/codes.js';
+import { IdSet } from './idset.js';
 import { DeltaIndex } from '../index/delta.js';
 import { PostingIndex } from '../index/postings.js';
-import { stringEntries } from '../index/strings.js';
+import { readSections } from '../index/sections.js';
+import { StringSection } from '../index/strindex.js';
+import { caseVariants, stringEntries } from '../index/strings.js';
+import { loadBlob, saveBlob } from '../index/tablecache.js';
 
 /** NX1 field: visibility marker; every id listed here is hidden from search. */
 const F_HIDDEN = 120;
@@ -25,15 +29,15 @@ const F_TEXT_WORDS = 134;
 interface Requisites {
   stamp: string;
   /** Ids the program never lists (field 120). */
-  hidden: Set<number>;
+  hidden: IdSet;
   /** Ids of editions other than the current one. */
-  nonCurrent: Set<number>;
+  nonCurrent: IdSet;
   /** Acts whose status is other than in force: repealed, not yet in force, lost force in fact. */
-  notInForce: Set<number>;
-  /** id -> packed document date (0 when unknown). */
+  notInForce: IdSet;
+  /** id -> packed document date, the latest when a document has several (0 when unknown). */
   dates: Uint16Array;
-  /** (packed date, ids) ascending by date. */
-  dateList: [number, number[]][];
+  /** The other dates of documents with several, as (id, packed date) pairs. */
+  otherDates: { ids: Uint32Array; codes: Uint16Array };
 }
 
 /** Search-side view of one bank: word index plus the requisites needed to filter and sort. */
@@ -46,6 +50,7 @@ export class BankIndex {
   private readonly strings = new Map<RequisiteField, { value: string; folded: string; ids: number[] }[]>();
   /** The NX1 field that holds this bank's document dates (0 when none). */
   private dateField = 0;
+  private readonly numberSections = new Map<number, StringSection>();
 
   constructor(readonly bank: Bank) {
     this.nx1 = new DataFile(bank.file('NX1'));
@@ -74,13 +79,28 @@ export class BankIndex {
     const stamp = this.nx1.stamp();
     if (this.req?.stamp === stamp) return this.req;
     this.nx1.close();
-    const hidden = new Set<number>();
+    const stored = loadBlob(this.nx1.path, 'req', stamp);
+    const restored = stored && restoreRequisites(stored);
+    if (restored) {
+      this.dateField = restored.dateField;
+      this.req = { stamp, ...restored.req };
+    } else {
+      this.req = this.buildRequisites(stamp);
+      saveBlob(this.nx1.path, 'req', stamp, storeRequisites(this.req, this.dateField));
+    }
+    this.strings.clear();
+    return this.req;
+  }
+
+  /** Reads the code sections: a few seconds over a full Russian installation, hence the cache. */
+  private buildRequisites(stamp: string): Requisites {
+    const hidden = new IdSet();
     for (const ids of readCodeSection(this.nx1, F_HIDDEN).values()) for (const id of ids) hidden.add(id);
-    const nonCurrent = new Set<number>();
+    const nonCurrent = new IdSet();
     for (const [code, ids] of readCodeSection(this.nx1, F_EDITION)) {
       if (code !== EDITION_CURRENT) for (const id of ids) nonCurrent.add(id);
     }
-    const notInForce = new Set<number>();
+    const notInForce = new IdSet();
     for (const [code, ids] of readCodeSection(this.nx1, F_STATUS)) {
       if (code !== STATUS_IN_FORCE) for (const id of ids) notInForce.add(id);
     }
@@ -102,10 +122,18 @@ export class BankIndex {
     for (const ids of byDate.values()) for (const id of ids) if (id > max) max = id;
     const dates = new Uint16Array(max + 1);
     for (const [code, ids] of byDate) for (const id of ids) if (code > dates[id]) dates[id] = code;
-    const dateList = [...byDate].sort((a, b) => a[0] - b[0]);
-    this.req = { stamp, hidden, nonCurrent, notInForce, dates, dateList };
-    this.strings.clear();
-    return this.req;
+    let others = 0;
+    for (const [code, ids] of byDate) for (const id of ids) if (code !== dates[id]) others++;
+    const otherDates = { ids: new Uint32Array(others), codes: new Uint16Array(others) };
+    let k = 0;
+    for (const [code, ids] of byDate) {
+      for (const id of ids) {
+        if (code === dates[id]) continue;
+        otherDates.ids[k] = id;
+        otherDates.codes[k++] = code;
+      }
+    }
+    return { stamp, hidden, nonCurrent, notInForce, dates, otherDates };
   }
 
   /** Words of the document title, same key format as the text index. */
@@ -131,6 +159,29 @@ export class BankIndex {
     const list = [...merged].map(([value, ids]) => ({ value, ids, folded: fold(value) }));
     if (list.length <= MAX_CACHED_VALUES) this.strings.set(field, list);
     return list;
+  }
+
+  /**
+   * Documents whose number is `value` (case-insensitive, Ё as Е): each spelling is looked up by binary search over
+   * the pages, so a bank with millions of case numbers reads a page or two per spelling instead of all of them.
+   */
+  numberIds(value: string): Set<number> {
+    const needle = fold(value);
+    const keys = caseVariants(needle);
+    if (!keys) return this.idsWhere('number', (v) => v === needle);
+    this.requisites();
+    const ids = new Set<number>();
+    const sections = readSections(this.nx1);
+    const candidates = this.dateField === 10 ? PRACTICE_FIELDS.number : STRING_FIELDS.number;
+    for (const f of candidates) {
+      const s = sections.find((x) => x.field === f);
+      if (!s) continue;
+      let section = this.numberSections.get(f);
+      if (section?.start !== s.start) this.numberSections.set(f, (section = new StringSection(this.nx1, s.start, s.end, STRING_TABLE_TAG + f)));
+      for (const key of keys) for (const e of section.range(key, key)) for (const id of e.ids) ids.add(id);
+      return ids;
+    }
+    return ids;
   }
 
   /** Documents whose value of `field`, folded, passes `test`; a long field is read through, not kept. */
@@ -173,6 +224,8 @@ export function fold(s: string): string {
 /** NX1 string fields, first non-empty wins: Belarus acts name the authority in 4, federal acts in 84, material in 64. */
 /** Distinct values of a field kept in memory at most (kinds and authorities stay well below). */
 const MAX_CACHED_VALUES = 50_000;
+/** Added to a field number to name a string section's page table in the cache (posting tables use the bare number). */
+const STRING_TABLE_TAG = 0x10000;
 
 const STRING_FIELDS = { authority: [4, 84, 64], kind: [5], number: [7] } as const;
 const PRACTICE_FIELDS: Record<RequisiteField, readonly number[]> = { authority: [64], kind: [4], number: [5] };
@@ -187,4 +240,58 @@ export function indexOf(bank: Bank): BankIndex {
     cache.set(bank, idx);
   }
   return idx;
+}
+
+function storeRequisites(r: Requisites, dateField: number): Buffer {
+  const parts: Buffer[] = [];
+  const u32 = (n: number): void => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(n);
+    parts.push(b);
+  };
+  const raw = (a: ArrayBufferView): void => {
+    u32(a.byteLength);
+    parts.push(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+  };
+  u32(dateField);
+  for (const s of [r.hidden, r.nonCurrent, r.notInForce]) {
+    u32(s.size);
+    raw(s.bytes());
+  }
+  raw(r.dates);
+  raw(r.otherDates.ids);
+  raw(r.otherDates.codes);
+  return Buffer.concat(parts);
+}
+
+function restoreRequisites(buf: Buffer): { dateField: number; req: Omit<Requisites, 'stamp'> } | undefined {
+  try {
+    let p = 4;
+    const take = (): Buffer => {
+      const n = buf.readUInt32LE(p);
+      const b = buf.subarray(p + 4, p + 4 + n);
+      if (b.length !== n) throw new Error('short');
+      p += 4 + n;
+      return b;
+    };
+    const bits = (): IdSet => {
+      const count = buf.readUInt32LE(p);
+      p += 4;
+      return IdSet.fromBytes(Uint8Array.from(take()), count);
+    };
+    // Copied into fresh (aligned) memory, then viewed whole: no per-element reads.
+    const copy = (b: Buffer): ArrayBuffer => Uint8Array.from(b).buffer;
+    const u16 = (b: Buffer): Uint16Array => new Uint16Array(copy(b));
+    const hidden = bits();
+    const nonCurrent = bits();
+    const notInForce = bits();
+    const dates = u16(take());
+    const idsRaw = take();
+    const ids = new Uint32Array(copy(idsRaw));
+    const codes = u16(take());
+    if (p !== buf.length || codes.length !== ids.length) return undefined;
+    return { dateField: buf.readUInt32LE(0), req: { hidden, nonCurrent, notInForce, dates, otherDates: { ids, codes } } };
+  } catch {
+    return undefined;
+  }
 }

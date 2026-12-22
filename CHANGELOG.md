@@ -7,9 +7,14 @@ write only significant changes, as a chat using the server would notice them, no
 
 ## 0.13.9 (2026-12-22)
 
-- A search by document number over the whole Russian database no longer runs the server out of memory: the
-  numbers of court cases (one per document, millions per bank) were all kept in memory; they are now read through
-  and dropped.
+- A search by document number over the whole Russian database no longer runs the server out of memory, and takes
+  a fraction of a second instead of tens of seconds: the number is looked up in the bank's sorted index, in every
+  letter case, instead of reading all numbers. Numbers with `@`, `\`, `:` or brackets (`04-1-02/592@`) are found.
+- Banks that the program's merged dictionary (`COMMON\CONS.NX0`) shows hold neither the number nor a word of the
+  query are not opened; results are the same, number searches and rare words are faster.
+- The server uses about a third of the memory (about 0.8 GB after start instead of 2.1 GB for the full Russian
+  database plus Belarus), and the first search after a start takes about 2 s instead of about 12 s: tables built
+  from the index files are kept on disk and in compact form.
 - The biggest court banks are searchable: words in MARB, SOCN, MOB and PAS (index files over 4 GB were not
   recognised), case numbers in ARB, MARB and SOCN (the number field stopped at a value with very many documents).
 
