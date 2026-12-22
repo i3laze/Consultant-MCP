@@ -22,7 +22,11 @@ import { IndexFile, readPostings, type IndexSection } from './indexfile.js';
  *    9  uint16  link kind (see LINK_KINDS), 11 uint8 flags
  *   12  uint16  target bank: 0 = this bank, otherwise bank number + 1
  *   14  uint32  target document id; 0 = a place in this same document
+ *   18  uint8   field of the target document (134)
  *   19  uint32  label of the target paragraph, 0xFFFFFFFF = the whole document
+ * In blocks with 2-byte field ids (much of court practice) both field numbers
+ * take two bytes as well: what follows the first moves by one, the target label by two (21).
+ * The record is 29 bytes all the same.
  *
  * Incoming links are the NX4 file of every bank, field 138: a key index
  *   bank number (uint16) | target id (uint32) | target label (uint32) | kind (uint16) | flags (uint8)
@@ -225,24 +229,32 @@ function part(bank: Bank, ext: string): Part | undefined {
 
 /**
  * One field of a document block. A block holds several (layout 0x80ec, data 241)
- * pairs; a layout lists (field id, length) in tables 364 / 365 / 366 with
- * 1 / 2 / 3-byte lengths and the data is one zlib stream of the values.
+ * pairs; a layout lists (field id, length) in tables 0x16c / 0x16d / 0x16e with
+ * 1 / 2 / 3-byte lengths (0x36c.. where the field ids take 2 bytes, as in court practice) and the data is one zlib stream of the values.
  */
 export function blockField(bank: Bank, ext: string, id: number, field: number): Buffer | undefined {
+  return findField(bank, ext, id, field)?.value;
+}
+
+/** `wide`: the block has 2-byte field ids. */
+function findField(bank: Bank, ext: string, id: number, field: number): { value: Buffer; wide: boolean } | undefined {
   const p = part(bank, ext);
   const loc = p?.dir.locate(id);
   if (!p || !loc) return undefined;
   const block = p.file.read(loc.offset, loc.size);
   if (block.readUInt16LE(0) !== DOC_BLOCK) throw new Error(`${bank.name}: ${ext} block of document ${id} is damaged`);
-  const layouts: [number, number][][] = [];
+  const layouts: [id: number, length: number, wide: boolean][][] = [];
   const streams: Buffer[] = [];
   for (const r of records(block, HEADER)) {
     if (r.tag === 0x80ec) {
-      const fields: [number, number][] = [];
+      const fields: (typeof layouts)[number] = [];
       for (const t of records(r.body)) {
-        if (t.tag < 364 || t.tag > 366) continue;
-        const width = t.tag - 363;
-        for (let i = 0; i + 1 + width <= t.body.length; i += 1 + width) fields.push([t.body[i], t.body.readUIntLE(i + 1, width)]);
+        const width = (t.tag & 0xff) - 0x6b;
+        const idWidth = t.tag >> 8 === 1 ? 1 : t.tag >> 8 === 3 ? 2 : 0;
+        if (!idWidth || width < 1 || width > 3) continue;
+        for (let i = 0; i + idWidth + width <= t.body.length; i += idWidth + width) {
+          fields.push([t.body.readUIntLE(i, idWidth), t.body.readUIntLE(i + idWidth, width), idWidth === 2]);
+        }
       }
       layouts.push(fields);
     } else if (r.tag === 241) streams.push(r.body);
@@ -253,8 +265,8 @@ export function blockField(bank: Bank, ext: string, id: number, field: number): 
     if (!stream || stream[0] !== 0x78) return undefined;
     const data = zlib.inflateSync(stream, { maxOutputLength: 256 * 1024 * 1024 });
     let at = 0;
-    for (const [f, len] of layouts[k]) {
-      if (f === field) return data.subarray(at, at + len);
+    for (const [f, len, wide] of layouts[k]) {
+      if (f === field) return { value: data.subarray(at, at + len), wide };
       at += len;
     }
   }
@@ -326,8 +338,9 @@ export interface OutgoingOptions {
 
 export function outgoingLinks(base: Base, bank: Bank, id: number, opts: OutgoingOptions = {}): OutgoingLink[] {
   if (!bank.has(id)) throw new Error(`${bank.name}: document ${id} not found`);
-  const v = blockField(bank, 'DT4', id, F_LINKS);
-  if (!v) return [];
+  const table = findField(bank, 'DT4', id, F_LINKS);
+  if (!table) return [];
+  const v = table.value;
   if (v.length % LINK_RECORD) throw new Error(`${bank.name}: link table of document ${id} has an unknown layout`);
   const numbers = bankNumbers(base);
 
@@ -350,19 +363,21 @@ export function outgoingLinks(base: Base, bank: Bank, id: number, opts: Outgoing
 
   const out: OutgoingLink[] = [];
   for (let p = 0; p + LINK_RECORD <= v.length; p += LINK_RECORD) {
-    const kind = v.readUInt16LE(p + 9);
-    const target = v.readUInt32LE(p + 14);
-    const code = v.readUInt16LE(p + 12);
+    // Everything after the source field, as if that took one byte.
+    const q = table.wide ? p + 1 : p;
+    const kind = v.readUInt16LE(q + 9);
+    const target = v.readUInt32LE(q + 14);
+    const code = v.readUInt16LE(q + 12);
     // Kind 0 records are not document links (external addresses and the like).
     if (kind === 0) continue;
     const internal = target === 0 || (code === 0 && target === id);
     if (internal && !opts.internal) continue;
-    const sourceField = v[p];
+    const sourceField = table.wide ? v.readUInt16LE(p) : v[p];
     const inText = sourceField === 18;
-    const sourceLabel = v.readUInt32LE(p + 1);
-    const start = v.readUInt16LE(p + 5);
-    const length = v.readUInt16LE(p + 7);
-    const targetLabel = v.readUInt32LE(p + 19);
+    const sourceLabel = v.readUInt32LE(q + 1);
+    const start = v.readUInt16LE(q + 5);
+    const length = v.readUInt16LE(q + 7);
+    const targetLabel = v.readUInt32LE(table.wide ? p + 21 : p + 19);
     let paragraph: number | null = null;
     let anchor: string | null = null;
     if (labels && inText) {
@@ -382,8 +397,8 @@ export function outgoingLinks(base: Base, bank: Bank, id: number, opts: Outgoing
       length,
       kind,
       kindName: LINK_KINDS[kind] ?? null,
-      flags: v[p + 11],
-      indexed: sourceField === 18 && (v[p + 11] & 2) === 0,
+      flags: v[q + 11],
+      indexed: sourceField === 18 && (v[q + 11] & 2) === 0,
       targetCode: code,
       targetBank: code === 0 ? bank.name : (numbers.byNumber.get(code - 1) ?? null),
       targetId: target === 0 ? id : target,

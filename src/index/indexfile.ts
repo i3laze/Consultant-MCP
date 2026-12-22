@@ -1,5 +1,6 @@
 import { DataFile } from '../format/file.js';
 import { HEADER, find, findAll } from '../format/records.js';
+import { pageEntries, previousLength } from './pagedirectory.js';
 
 /**
  * Field sections of an NX index file and the posting-list encoding of their
@@ -15,11 +16,12 @@ import { HEADER, find, findAll } from '../format/records.js';
  * Field metadata at the pointer:
  *   0x149   uint64 offset of the field's first inverted page
  *   0x14c   optional forward (document -> value) store, not handled here
- *   0x813c  inverted index: 0x805a { 0x5b page count, 0x5c entry size, 0x60 page table }
+ *   0x813c  inverted index: 0x805a { 0x5b page count, 0x5c entry size, 0x60 page table,
+ *           or 0x61 the same table packed (see pagedirectory.ts) }
  *
  * Page table entry: uint16 key count, the lowest key of the page when the key is
  * a 2- or 4-byte number (entry size 7 or 9; absent for entry size 5), then the
- * uint24 size of the PREVIOUS page. Page offsets are therefore prefix sums from
+ * size of the PREVIOUS page (uint16, and a byte: two bits of flags, then the high part). Page offsets are therefore prefix sums from
  * the section start.
  *
  * Inside a page (record 0x8140 > 0x141) keys are stored in DESCENDING order,
@@ -144,16 +146,14 @@ export class IndexFile {
       const len = head.readUInt32LE(2);
       if (tag === 0x149 || len < HEADER || len > MAX_HEADER_RECORD || p + len > size) break;
       if (tag === 0x813c) {
-        const inner = find(this.file.read(p + HEADER, len - HEADER), 0x805a);
-        const count = inner && find(inner.body, 0x5b)?.body.readUInt32LE(0);
-        const entry = inner && find(inner.body, 0x5c)?.body.readUInt16LE(0);
-        const table = inner && find(inner.body, 0x60)?.body;
-        if (!count || !entry || !table || table.length !== count * entry || ![5, 7, 9].includes(entry)) return null;
+        const read = pageEntries(this.file.read(p + HEADER, len - HEADER));
+        if (!read || ![5, 7, 9].includes(read.width)) throw new Error(`${this.file.path}: page table of field ${field} has an unknown layout`);
+        const { count, width: entry, entries: table } = read;
         const pages: IndexPage[] = [];
         let offset = start;
         for (let k = 0; k < count; k++) {
           const at = k * entry;
-          offset += table.readUIntLE(at + entry - 3, 3);
+          offset += previousLength(table, at + entry);
           pages.push({
             offset,
             keys: table.readUInt16LE(at),

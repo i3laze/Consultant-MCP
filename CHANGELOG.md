@@ -5,6 +5,12 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.1.1 (2026-12-22)
+
+- `links` works on the Russian database. Incoming links were missing for most acts there: the Labour Code showed 0
+  documents, now 28,009. Bank numbers in the link indexes, partly mixed up before, are determined correctly.
+- Outgoing links of court rulings that were shown without any links are read (blocks with 2-byte field numbers).
+
 ## 1.1.0 (2026-12-22)
 
 - After an installation or an update of the database a search no longer waits until the index tables of all banks are

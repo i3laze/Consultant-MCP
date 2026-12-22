@@ -6,8 +6,8 @@ import { encodeKey } from '../index/keys.js';
 import { caseVariants, decodeValue } from '../index/strings.js';
 import { indexOf } from '../search/bankindex.js';
 
-// The dictionary and index tests run on the live Belarus base; skipped on machines without it.
-const ROOT = process.env.CONSULTANT_TEST_BASE ?? 'D:\\Consultant_Bel';
+// The dictionary and index tests run on the live Russian base; skipped on machines without it.
+const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const available = Base.resolveBaseDir(ROOT) !== undefined;
 const base = available ? new Base(ROOT) : undefined;
 
@@ -20,7 +20,7 @@ test('punctuation of a number survives the way to a key and back', () => {
 });
 
 test('a number finds only documents that carry it, not parts of longer numbers', { skip: !available }, () => {
-  const bank = base!.bank('BELAW')!;
+  const bank = base!.bank('LAW')!;
   const ids = indexOf(bank).numberIds('99');
   assert.ok(ids.size > 0);
   for (const id of [...ids].slice(0, 200)) assert.ok(bank.card(id).number?.includes('99'), `document ${id}`);
@@ -30,7 +30,7 @@ test('a number finds only documents that carry it, not parts of longer numbers',
 test('the merged dictionary is read: numbers, text and title words', { skip: !available }, () => {
   const dict = new CommonDictionary(base!.baseDir);
   if (!dict.exists()) return;
-  const law = bankNumberOf(base!.bank('BELAW')!.file('NX1'))!;
+  const law = bankNumberOf(base!.bank('LAW')!.file('NX1'))!;
   const word = encodeKey('ЗАКОН')!;
   assert.ok(dict.banksWithNumber('99')!.has(law));
   assert.ok(dict.banksWithWords(word, word)!.has(law));

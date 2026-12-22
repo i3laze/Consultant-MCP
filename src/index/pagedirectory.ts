@@ -49,7 +49,10 @@ export function readPageDirectory(file: DataFile, section: Section): PageDirecto
       const tag = head.readUInt16LE(0);
       const len = head.readUInt32LE(2);
       if ((k > 0 && tag === 0x149) || len < HEADER || len > MAX_RECORD || p + len > size) break;
-      if (tag === 0x813c) table = tableEntries(file.read(p + HEADER, len - HEADER));
+      if (tag === 0x813c) {
+        const read = pageEntries(file.read(p + HEADER, len - HEADER));
+        table = read?.width === ENTRY ? read.entries : undefined;
+      }
       if (tag === 0x14a) keys = file.read(p + HEADER, len - HEADER);
       p += len;
     }
@@ -70,7 +73,7 @@ function decode(table: Buffer, keys: Buffer, section: Section): PageDirectory | 
   for (let k = 1; k < count; k++) {
     const p = k * ENTRY;
     const flags = table[p + 4];
-    const len = table.readUInt16LE(p + 2) + ((flags >> 2) << 16);
+    const len = previousLength(table, p + ENTRY);
     if (len < HEADER) return undefined;
     lengths[k - 1] = len;
     at += len;
@@ -103,12 +106,18 @@ function decodeSeparators(buf: Buffer, count: number): PackedKeys | undefined {
   return out.length === count ? PackedKeys.pack(out) : undefined;
 }
 
-/** The entries of a 0x813c record (its body), unpacked; undefined when they are of another size than text keys have. */
-function tableEntries(body: Buffer): Buffer | undefined {
+/** Length of the page before, from the last three bytes of the entry that ends at `end`; the low two bits of the third are flags. */
+export function previousLength(entries: Buffer, end: number): number {
+  return entries.readUInt16LE(end - 3) + ((entries[end - 1] >> 2) << 16);
+}
+
+/** The entries of a 0x813c record (its body), unpacked: `count` of `width` bytes each. */
+export function pageEntries(body: Buffer): { count: number; width: number; entries: Buffer } | undefined {
   const node = find(body, 0x805a)?.body;
   const count = node && find(node, 0x5b)?.body.readUInt32LE(0);
-  if (!count || find(node, 0x5c)?.body.readUInt16LE(0) !== ENTRY) return undefined;
+  const width = node && find(node, 0x5c)?.body.readUInt16LE(0);
+  if (!count || !width) return undefined;
   const packed = find(node, 0x61);
   const entries = packed ? Buffer.concat(findAll(packed.body, 0x63).map((r) => zlib.inflateSync(r.body))) : find(node, 0x60)?.body;
-  return entries?.length === count * ENTRY ? entries : undefined;
+  return entries?.length === count * width ? { count, width, entries } : undefined;
 }
