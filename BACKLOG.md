@@ -31,6 +31,12 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   terms with the acts that define them. 39 judges and 33 first-instance court, both quick to look up in NX1 (20-130 ms).
   34 and 35 (KOR, QUEST, PBI, PPN): payments and expenses. 32 authors. 75 (few banks): type of proceedings. 8 and 14
   publication, 65 kind of a form, 185 marks of the publisher. 13, 20, 30, 31, 52: service data of the publisher.
+  Installed targets: 37,869 of 114,139 pairs of 286, 41,773 of 185,760 of 86 (KSOJ002). Of 193 terms sampled the paragraph of the
+  definition was found by the words of the term at its start for 106; 76 were not found that way (longer or edited names).
+- Fields inside the document blocks that are not read. DT3 157: pairs of u32, a former label of a paragraph and the label
+  that stands for it now. A link may name the former one, and `paragraphOfLabel` then finds nothing: 348 of 9,351 links of
+  KOR, 194 of 12,696 of LAW, none in the courts sampled; this table resolves every one of them. DT4 179: place of the main
+  text, probably. DT3 117 and DT4 119: layout and web addresses. DT3 124 and 144: not decoded, look like layout.
 - Names of card codes. Subjects are used by `topic` (src/index/bankcodes.ts), ARB 34 and 68 are not.
   The plain part of <BANK>.KUB has the format of RUBRICATOR.CFG (count of a dictionary = low 16 bits). Byte 2 of a dictionary: 1 = one-byte codes, 2 = subjects, 3 / 4 = kinds of outgoing / incoming
   links, 5 = sets, 6 = files. Subjects by NX1 field, every code in use named: 267 and 268 = kind of control and keywords
