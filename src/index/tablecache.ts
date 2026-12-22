@@ -46,17 +46,20 @@ export function loadTable(indexPath: string, field: number, stamp: string): Stor
     for (let i = 0; i < count; i++, p += 8) offsets[i] = buf.readDoubleLE(p);
     const lengths = new Uint32Array(count);
     for (let i = 0; i < count; i++, p += 4) lengths[i] = buf.readUInt32LE(p);
-    const keys: Buffer[] = [];
-    for (let i = 0; i < count; i++) {
-      const len = buf.readUInt16LE(p);
-      p += 2;
-      keys.push(buf.subarray(p, p + len));
-      p += len;
-    }
-    return p === buf.length ? { offsets, lengths, firstKeys: PackedKeys.pack(keys) } : undefined;
+    const firstKeys = PackedKeys.parse(buf, p, count);
+    return firstKeys && { offsets, lengths, firstKeys };
   } catch {
     return undefined;
   }
+}
+
+/** Whether all tables of a database were built for this state of its files (see markPrepared). */
+export function isPrepared(baseDir: string, stamp: string): boolean {
+  return loadBlob(baseDir, 'prepared', stamp) !== undefined;
+}
+
+export function markPrepared(baseDir: string, stamp: string): void {
+  saveBlob(baseDir, 'prepared', stamp, Buffer.alloc(0));
 }
 
 const BLOB_MAGIC = 'CMPB1\n';

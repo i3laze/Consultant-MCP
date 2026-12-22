@@ -13,13 +13,15 @@ import type { Bank } from './base/bank.js';
 import { unpackDate } from './format/dates.js';
 import { indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
-import { hasConditions, listValues, requisiteFilter } from './search/requisites.js';
-import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, searchBank, warmBank, suspiciousAlternatives, validateQuery, type BankResult, type Hit, type Mode } from './search/search.js';
+import { hasConditions, listValues } from './search/requisites.js';
+import { CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
+import { type BankJob } from './search/job.js';
+import { SearchClient } from './search/client.js';
 import { snippets } from './search/snippet.js';
 import { banksToSkip } from './search/prune.js';
-import { IdSet } from './search/idset.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { editions } from './index/editions.js';
+import { isPrepared, markPrepared } from './index/tablecache.js';
 import { bankTitle, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
 import { outline, unitRange, type Unit } from './outline.js';
@@ -41,6 +43,7 @@ const lib = Library.discover(process.argv.slice(2));
 /** Version of the code this process runs; answers carry it so that a chat notices a change. */
 const SERVER_VERSION = serverVersion();
 const LINK_PORT = linkPort();
+const searches = new SearchClient();
 
 /** Country of a database: Belarusian banks are named BE*; everything else is the federal (Russian) edition. */
 function countryOf(base: Base): 'Беларусь' | 'Россия' {
@@ -110,10 +113,10 @@ function resolveBank(name: string): Bank {
 }
 
 /** Tool bodies throw plain errors; the model gets them as an error result instead of a protocol failure. */
-function guarded<A>(fn: (args: A) => unknown): (args: A) => Promise<Content> {
+function guarded<A>(fn: (args: A) => unknown | Promise<unknown>): (args: A) => Promise<Content> {
   return async (args) => {
     try {
-      return reply(fn(args));
+      return reply(await fn(args));
     } catch (e) {
       // A file read half-way through being rewritten fails in odd ways: say what is going on instead.
       if (lib.bases.some((b) => lib.updating(b))) return fail(UPDATING);
@@ -159,6 +162,8 @@ const idArg = z.number().int().positive().describe('Document id inside the bank'
 
 /** Title hits whose cards are read to rerank them (about 1 ms a card); the rest keep their index score. */
 const TITLE_RERANK = 3000;
+/** For a search of which only the number of documents is wanted. */
+const NO_HITS = { best: 0, newest: 0 };
 /** Words of an act's name that say nothing about which act it is; left out of the share of matched words. */
 const NAME_NOISE = new Set(['РЕСПУБЛИКИ', 'РЕСПУБЛИКА', 'БЕЛАРУСЬ', 'РОССИЙСКОЙ', 'ФЕДЕРАЦИИ', 'ОБ', 'О', 'В', 'И', 'НА', 'ПО', 'ОТ']);
 /** Kinds of the acts at the top of the hierarchy: the act a title search most likely means. */
@@ -205,18 +210,6 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, wi
   top.sort((x, y) => b(y) - b(x) || y.score - x.score || y.date - x.date);
   // Element by element: spreading a list of 100 000 hits into splice overflows the stack.
   for (let i = 0; i < top.length; i++) hits[i] = top[i];
-}
-
-/**
- * The hits of one bank that can be among the first `n` of all banks, in their original order (equal hits keep it).
- * Sorted by date, the rerank of titles can still change TITLE_RERANK scores, so that many more are kept.
- */
-function bestHits(hits: Hit[], n: number, byDate: boolean): Hit[] {
-  if (hits.length <= n) return hits;
-  const byScore = [...hits].sort((x, y) => y.score - x.score || y.date - x.date);
-  const keep = new Set(byScore.slice(0, n));
-  if (byDate) for (const h of byScore.sort((x, y) => y.date - x.date || y.score - x.score).slice(0, n + TITLE_RERANK)) keep.add(h);
-  return hits.filter((h) => keep.has(h));
 }
 
 /** Updates come about monthly; a database older than this missed at least two of them. */
@@ -399,7 +392,7 @@ part(
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
     },
   },
-  guarded((a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
+  guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new Error(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const altTexts = a.query?.trim() ? expandAlternatives(a.query).filter((q) => parseQuery(q).length) : [];
@@ -439,76 +432,50 @@ part(
     const hits: Hit[] = [];
     let total = 0;
     const shownHits = Math.max(a.offset + a.limit, titleGroups.length ? TITLE_RERANK : 0);
-    let allWordsTotal = 0;
-    let titleTotal = 0;
-    const closestAll: Hit[] = [];
+    let allWordsInTargets = 0;
+    let titleInTargets = 0;
+    const closestInTargets: Hit[] = [];
     // Forms of the title words found in the title index, for ranking the act itself first.
     const titleForms = new Set<string>();
-    const runBank = (bank: Bank, conds: typeof conditions = conditions): { total: number; hits: Hit[]; groups: BankResult['groups'][] } => {
-      let filter = requisiteFilter(bank, conds);
-      let title: BankResult | undefined;
-      if (titleGroups.length) {
-        title = searchBank(bank, { groups: titleGroups, mode: a.title_mode === 'phrase' ? 'phrase' : 'document', distance: 0, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, scope: 'title', phrases: titlePhrases, filter });
-        const found = new IdSet();
-        for (const h of title.hits) found.add(h.id);
-        filter = found;
-        for (const g of title.groups) for (const fm of g) if (fm.documents) titleForms.add(fm.form);
-        titleTotal += title.total;
-      }
-      if (!alternatives.length) {
-        const r = title ?? searchBank(bank, { groups: [], mode: a.mode, distance: a.distance, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, filter });
-        return { total: r.total, hits: r.hits, groups: [r.groups] };
-      }
-      if (alternatives.length === 1) {
-        const r = searchBank(bank, { groups: alternatives[0], mode: a.mode, distance: a.distance, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, phrases: altPhrases[0], filter });
-        for (const h of r.closest ?? []) closestAll.push({ ...h, alt: 0 });
-        allWordsTotal += r.withAllWords;
-        return { total: r.total, hits: r.hits, groups: [r.groups] };
-      }
-      // A document found by several alternatives counts once, with its best score.
-      const best = new Map<number, Hit>();
-      const groupsPerAlt: BankResult['groups'][] = [];
-      let allWords = 0;
-      alternatives.forEach((gs, alt) => {
-        const r = searchBank(bank, { groups: gs, mode: a.mode, distance: a.distance, allEditions: a.all_editions, inForceOnly: a.in_force, morphology: a.morphology, phrases: altPhrases[alt], filter });
-        groupsPerAlt.push(r.groups);
-        // Several alternatives may hold the same documents: the largest is a lower bound of their union.
-        allWords = Math.max(allWords, r.withAllWords);
-        for (const h of r.closest ?? []) closestAll.push({ ...h, alt });
-        for (const h of r.hits) {
-          const known = best.get(h.id);
-          if (!known || h.score > known.score) best.set(h.id, { ...h, alt });
-        }
-      });
-      const all = [...best.values()];
-      allWordsTotal += allWords;
-      return { total: all.length, hits: all, groups: groupsPerAlt };
+    const job: BankJob = {
+      alternatives,
+      altPhrases,
+      titleGroups,
+      titlePhrases,
+      titleMode: a.title_mode,
+      mode: a.mode,
+      distance: a.distance,
+      allEditions: a.all_editions,
+      inForceOnly: a.in_force,
+      morphology: a.morphology,
+      conditions,
+      // Sorted by date, the rerank of titles can still change TITLE_RERANK scores, so that many more are kept.
+      keep: { best: shownHits, newest: a.sort === 'date' ? shownHits + TITLE_RERANK : 0 },
     };
-    for (const bank of targets) {
-      if (!indexOf(bank).searchable) {
-        skipped[bank.name] = 'no text index (NX2/NX1) on disk';
-        continue;
-      }
-      if (cannotMatch.has(bank)) continue;
-      try {
-        const r = runBank(bank);
-        if (r.total) perBank[bank.name] = r.total;
-        r.groups.forEach((gs, alt) => {
-          if (gs.length !== formTotals[alt]?.length) return;
-          gs.forEach((forms, g) => {
-            for (const f of forms) formTotals[alt][g].set(f.form, (formTotals[alt][g].get(f.form) ?? 0) + f.documents);
-          });
-        });
-        total += r.total;
-        for (const h of bestHits(r.hits, shownHits, a.sort === 'date')) hits.push(h);
-      } catch (e) {
+    const searchable = (bank: Bank): boolean => indexOf(bank).searchable;
+    for (const bank of targets) if (!searchable(bank)) skipped[bank.name] = 'no text index (NX2/NX1) on disk';
+    const searched = targets.filter((bank) => searchable(bank) && !cannotMatch.has(bank));
+    (await searches.search(searched, job)).forEach(({ outcome: r, error }, k) => {
+      const bank = searched[k];
+      if (!r) {
         const base = lib.findBank(bank.name)?.base;
-        skipped[bank.name] = base && lib.updating(base) ? 'being updated right now, try again in a minute or two' : (e as Error).message;
+        skipped[bank.name] = base && lib.updating(base) ? 'being updated right now, try again in a minute or two' : error ?? 'not searched';
+        return;
       }
-    }
-    const allWordsInTargets = allWordsTotal;
-    const titleInTargets = titleTotal;
-    const closestInTargets = [...closestAll];
+      if (r.total) perBank[bank.name] = r.total;
+      r.groups.forEach((gs, alt) => {
+        if (gs.length !== formTotals[alt]?.length) return;
+        gs.forEach((forms, g) => {
+          for (const f of forms) formTotals[alt][g].set(f.form, (formTotals[alt][g].get(f.form) ?? 0) + f.documents);
+        });
+      });
+      total += r.total;
+      allWordsInTargets += r.withAllWords;
+      titleInTargets += r.titleTotal;
+      for (const f of r.titleForms) titleForms.add(f);
+      for (const h of r.closest) closestInTargets.push(h);
+      for (const h of r.hits) hits.push(h);
+    });
     const searchedBases = new Set(targets.map((b) => lib.findBank(b.name)?.base).filter((b): b is Base => !!b));
     // Nothing in the banks that were named: say how many the other banks of the same database hold.
     let otherBanks: Record<string, number> | undefined;
@@ -518,15 +485,11 @@ part(
       for (const b of searchedBases) {
         const others = b.installedBanks().filter((bank) => !named.has(bank.name));
         const empty = banksToSkip(others, pruneQuery);
-        for (const bank of others) {
-          if (empty.has(bank) || bank.problem() || !indexOf(bank).searchable) continue;
-          try {
-            const n = runBank(bank).total;
-            if (n) otherBanks[bank.name] = n;
-          } catch {
-            // a bank that cannot be searched adds nothing to the hint
-          }
-        }
+        const rest = others.filter((bank) => !empty.has(bank) && !bank.problem() && searchable(bank));
+        // A bank that cannot be searched adds nothing to the hint.
+        (await searches.search(rest, { ...job, keep: NO_HITS })).forEach(({ outcome }, k) => {
+          if (outcome?.total) otherBanks![rest[k].name] = outcome.total;
+        });
       }
     }
     // A phrase, near or paragraph search that found nothing: how many documents hold all the words anywhere.
@@ -583,18 +546,12 @@ part(
     // newest date among those documents ("no amending act after July" is then a fact, not a guess).
     let withoutFilters: Record<string, unknown> | undefined;
     if (!hits.length && hasConditions(conditions) && (groups.length || titleGroups.length)) {
-      const none = { number: undefined, party: undefined, kind: undefined, authority: undefined, dateFrom: undefined, dateTo: undefined };
       let documents = 0;
       let newest = 0;
-      for (const bank of targets) {
-        if (!indexOf(bank).searchable) continue;
-        try {
-          const r = runBank(bank, none);
-          documents += r.total;
-          for (const h of r.hits) if (h.date > newest) newest = h.date;
-        } catch {
-          // a bank that cannot be searched adds nothing to the hint
-        }
+      // A bank that cannot be searched adds nothing to the hint.
+      for (const { outcome } of await searches.search(targets.filter(searchable), { ...job, conditions: {}, keep: NO_HITS })) {
+        documents += outcome?.total ?? 0;
+        newest = Math.max(newest, outcome?.newestDate ?? 0);
       }
       const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, date_from: a.date_from, date_to: a.date_to })
         .filter(([, v]) => v)
@@ -1274,36 +1231,33 @@ function toolNames(): string[] {
 }
 
 /**
- * Warm-up: after start and after every finished update, read what the first search of a bank would build
- * (page tables, requisites, the paragraph-start directory), so that no chat waits for it. One bank at a time,
- * yielding between banks so that tool calls go in between.
+ * After an update of a database (and on the first start with it) the tables derived from its indexes are built in the
+ * cache folder in the background, or the next search would wait for them, half a minute for the Russian database.
+ * With the tables in place there is nothing to warm up: the search process loads them in about a second.
  */
-const WARM_EVERY_MS = 30_000;
-const warmedAt = new Map<Base, number>();
-let warming = false;
-async function warmUp(): Promise<void> {
-  if (warming || process.env.CONSULTANT_MCP_NO_WARM === '1') return;
-  warming = true;
+const PREPARE_EVERY_MS = 30_000;
+const preparedAt = new Map<Base, number>();
+let preparing = false;
+async function prepareTables(): Promise<void> {
+  if (preparing || process.env.CONSULTANT_MCP_NO_WARM === '1') return;
+  preparing = true;
   try {
     for (const [base, last] of lib.lastWrites()) {
-      if (warmedAt.get(base) === last || lib.updating(base)) continue;
-      for (const bank of base.installedBanks()) {
-        await new Promise((r) => setImmediate(r));
-        try {
-          if (!bank.problem()) warmBank(bank);
-        } catch {
-          // a bank that cannot be read now is read when asked, with the error it gives then
-        }
+      if (preparedAt.get(base) === last || lib.updating(base)) continue;
+      const stamp = `${SERVER_VERSION}:${last}`;
+      if (!isPrepared(base.baseDir, stamp)) {
+        await searches.prepare(base.installedBanks().filter((b) => !b.problem() && indexOf(b).searchable));
+        markPrepared(base.baseDir, stamp);
       }
-      warmedAt.set(base, last);
+      preparedAt.set(base, last);
     }
   } finally {
-    warming = false;
+    preparing = false;
   }
 }
 
 startLinkServer((name) => lib.findBank(name)?.base.root);
 await server.connect(new StdioServerTransport());
-setTimeout(() => void warmUp(), 2000).unref();
-setInterval(() => void warmUp(), WARM_EVERY_MS).unref();
+setTimeout(() => void prepareTables(), 2000).unref();
+setInterval(() => void prepareTables(), PREPARE_EVERY_MS).unref();
 process.stderr.write(`consultant-mcp: ready, ${lib.bases.length} database(s): ${lib.bases.map((b) => b.root).join(', ') || 'none'}\n`);

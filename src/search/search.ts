@@ -5,6 +5,7 @@ import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
 import { indexOf } from './bankindex.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
+import { TopHits, type Keep } from './tophits.js';
 
 export type Mode = 'document' | 'phrase' | 'near' | 'paragraph';
 
@@ -43,6 +44,10 @@ export interface SearchRequest {
   phrases?: [number, number][];
   /** When given, only these document ids can be returned (requisite conditions). */
   filter?: IdFilter;
+  /** Hits to return; all when omitted. `total` counts them all in any case. */
+  keep?: Keep;
+  /** Also return the ids of everything found. */
+  collectIds?: boolean;
 }
 
 export interface Hit {
@@ -65,7 +70,12 @@ export interface FormCount {
 export interface BankResult {
   bank: string;
   total: number;
+  /** Best first. */
   hits: Hit[];
+  /** Packed date of the newest document found, 0 when nothing was. */
+  newestDate: number;
+  /** With `collectIds`: every document found. */
+  ids?: IdSet;
   /** Per group: the forms actually looked up and how many documents each occurs in (before filters). */
   groups: FormCount[][];
   /** Documents added or changed by updates since the main index was built; they are searched through the delta index. */
@@ -250,6 +260,24 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     }
   }
 
+  const top = new TopHits(req.keep);
+  const ids = req.collectIds ? new IdSet() : undefined;
+  const found = (id: number, score: number): void => {
+    ids?.add(id);
+    top.add({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+  };
+  const result = (closest?: Hit[]): BankResult => ({
+    bank: bank.name,
+    total: top.total,
+    hits: top.list(),
+    newestDate: top.newestDate,
+    ids,
+    groups: groupForms,
+    deltaDocuments: delta?.documents().length ?? 0,
+    withAllWords: candidates.length,
+    closest,
+  });
+
   // Second pass: positions of the candidates only.
   const wanted = IdSet.of(candidates);
   const want = (id: number): boolean => wanted.has(id);
@@ -265,15 +293,13 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
         else words.tally(key, want, into);
       }
     }
-    const hits: Hit[] = [];
     const amending = amendingTitles(words, req);
     for (const id of candidates) {
       let score = req.scope === 'title' ? 1 : Math.log2(1 + counts[id]);
       if (amending?.has(id)) score -= 8;
-      hits.push({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+      found(id, score);
     }
-    hits.sort(byScore);
-    return { bank: bank.name, total: hits.length, hits, groups: groupForms, deltaDocuments: delta?.documents().length ?? 0, withAllWords: candidates.length, closest: undefined };
+    return result();
   }
   for (const keys of groupKeys) {
     const merged = new Map<number, number[]>();
@@ -291,23 +317,28 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   }
 
   const listsOf = (id: number): number[][] => postings.map((m) => m.get(id) ?? []);
+  const brokenPhrase = (lists: number[][]): boolean => !!req.phrases?.some(([from, to]) => to < lists.length && !hasPhrase(lists.slice(from, to + 1)));
   let starts: Map<number, number[]> | undefined;
+  let near: number[] | undefined;
   if (req.mode === 'paragraph' && postings.length > 1 && req.scope !== 'title') {
-    // Words further apart than PARAGRAPH_SPAN can never match: only the rest need their paragraph starts.
-    const near = candidates.filter((id) => smallestSpan(listsOf(id)) < PARAGRAPH_SPAN);
+    // Words further apart than PARAGRAPH_SPAN can never match, nor a document without the quoted words together:
+    // only the rest need their paragraph starts, which take longest to read.
+    near = candidates.filter((id) => {
+      const lists = listsOf(id);
+      return smallestSpan(lists) < PARAGRAPH_SPAN && !brokenPhrase(lists);
+    });
     starts = paragraphStarts(words, delta, near);
   }
 
   const amending = amendingTitles(words, req);
 
-  const hits: Hit[] = [];
-  for (const id of candidates) {
+  for (const id of near ?? candidates) {
     if (postings.some((m) => !m.has(id))) continue;
     const lists = listsOf(id);
     const span = lists.length > 1 ? smallestSpan(lists) : 0;
     const adjacent = lists.length > 1 && hasPhrase(lists);
     if (req.mode === 'phrase' && lists.length > 1 && !adjacent) continue;
-    if (req.phrases?.some(([from, to]) => to < lists.length && !hasPhrase(lists.slice(from, to + 1)))) continue;
+    if (!near && brokenPhrase(lists)) continue;
     if (req.mode === 'near' && span >= req.distance) continue;
     if (starts && !sameParagraph(lists, starts.get(id) ?? [])) continue;
     let score = 0;
@@ -317,29 +348,25 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     if (adjacent) score += 4;
     else if (lists.length > 1 && span < 20) score += 2;
     if (amending?.has(id)) score -= 8;
-    hits.push({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+    found(id, score);
   }
-  hits.sort(byScore);
   // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
   // ranked as in document mode, so that the caller sees where the words are without another search.
   let closest: Hit[] | undefined;
-  if (!hits.length && candidates.length && postings.length > 1) {
-    closest = candidates
-      .map((id) => {
-        let score = 0;
-        for (const m of postings) score += Math.log2(1 + Math.min(m.get(id)?.length ?? 0, MAX_COUNTED));
-        return { bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) };
-      })
-      .sort(byScore)
-      .slice(0, CLOSEST);
+  if (!top.total && candidates.length && postings.length > 1) {
+    const nearest = new TopHits({ best: CLOSEST, newest: 0 });
+    for (const id of candidates) {
+      let score = 0;
+      for (const m of postings) score += Math.log2(1 + Math.min(m.get(id)?.length ?? 0, MAX_COUNTED));
+      nearest.add({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+    }
+    closest = nearest.list();
   }
-  return { bank: bank.name, total: hits.length, hits, groups: groupForms, deltaDocuments: delta?.documents().length ?? 0, withAllWords: candidates.length, closest };
+  return result(closest);
 }
 
 /** Occurrences of a word beyond this many add nothing to a document's score. */
 const MAX_COUNTED = 64;
-
-const byScore = (a: Hit, b: Hit): number => b.score - a.score || b.date - a.date || b.id - a.id;
 
 /**
  * A title search for an act should put the act itself above the acts that amend it
@@ -389,6 +416,9 @@ export function warmBank(bank: Bank): void {
   idx.requisites();
   void idx.titleWords().pageCount;
   void idx.delta()?.pageCount;
+  idx.parties.warm();
+  // Any number: the page table of the numbers is built on the way.
+  idx.numberIds('1');
   const words = idx.words();
   for (let k = 0; k <= MAX_STARTS_KEYS; k++) {
     const key = k === 0 ? PARAGRAPH_STARTS : Buffer.concat([PARAGRAPH_STARTS, Buffer.from(String(k), 'latin1')]);
@@ -428,9 +458,15 @@ function union(a: number[], b: number[]): number[] {
 
 /** True when some position p has group k at p + k for every k (the groups form a phrase in order). */
 function hasPhrase(lists: number[][]): boolean {
-  const rest = lists.slice(1).map((l) => new Set(l));
+  // All lists ascend, so one pass over each is enough.
+  const at = lists.map(() => 0);
   outer: for (const p of lists[0]) {
-    for (let k = 0; k < rest.length; k++) if (!rest[k].has(p + k + 1)) continue outer;
+    for (let k = 1; k < lists.length; k++) {
+      const list = lists[k];
+      while (at[k] < list.length && list[at[k]] < p + k) at[k]++;
+      if (at[k] === list.length) return false;
+      if (list[at[k]] !== p + k) continue outer;
+    }
     return true;
   }
   return false;

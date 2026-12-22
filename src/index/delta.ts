@@ -459,13 +459,8 @@ function restoreTable(buf: Buffer): Stored | undefined {
     const lengths = u32();
     const entriesAt = u32();
     const pairs = u32();
-    const keys: Buffer[] = [];
-    for (let i = 0; i < n; i++) {
-      const len = buf.readUInt16LE(p);
-      keys.push(buf.subarray(p + 2, p + 2 + len));
-      p += 2 + len;
-    }
-    return p === buf.length ? { offsets, lengths, entriesAt, pairs, firstKeys: PackedKeys.pack(keys), dictionaryPages } : undefined;
+    const firstKeys = PackedKeys.parse(buf, p, n);
+    return firstKeys && { offsets, lengths, entriesAt, pairs, firstKeys, dictionaryPages };
   } catch {
     return undefined;
   }

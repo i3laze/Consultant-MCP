@@ -22,6 +22,21 @@ export class PackedKeys implements Iterable<Buffer> {
     return new PackedKeys(bytes, starts);
   }
 
+  /** `count` keys, each after its length (u16), from position `at`; undefined unless they end exactly at the end of `buf`. */
+  static parse(buf: Buffer, at: number, count: number): PackedKeys | undefined {
+    const starts = new Uint32Array(count + 1);
+    const bytes = Buffer.allocUnsafeSlow(buf.length - at - count * 2);
+    let p = at;
+    for (let i = 0; i < count; i++) {
+      const len = buf.readUInt16LE(p);
+      if (starts[i] + len > bytes.length) return undefined;
+      buf.copy(bytes, starts[i], p + 2, p + 2 + len);
+      starts[i + 1] = starts[i] + len;
+      p += 2 + len;
+    }
+    return p === buf.length ? new PackedKeys(bytes, starts) : undefined;
+  }
+
   get length(): number {
     return this.starts.length - 1;
   }

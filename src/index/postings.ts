@@ -340,11 +340,11 @@ const DIRECTORY_STEP = 1024;
 
 /**
  * The directory read from its cache file (see encodeDirectory): 16 bytes per document, 350 MB over a full Russian
- * installation, of which memory holds every 1024th id. A lookup reads one 4 KB run of ids and the rows found.
+ * installation, of which memory holds every 1024th id. A lookup reads one run of 1024 rows, 16 KB.
  */
 class StoredDirectory implements ListDirectory {
-  /** The run of ids read last: documents are asked for mostly in ascending order. */
-  private run: { from: number; ids: Uint32Array } | undefined;
+  /** The run of rows read last: documents are asked for mostly in ascending order. */
+  private run: { from: number; ids: Uint32Array; offsets?: Buffer; lengths?: Buffer } | undefined;
 
   private constructor(
     private readonly blob: BlobFile,
@@ -381,11 +381,10 @@ class StoredDirectory implements ListDirectory {
       const from = block * DIRECTORY_STEP;
       const ids = this.idsFrom(from);
       for (let k = firstAtLeast(ids, id); ids[k] === id; k++) {
-        const row = from + k;
-        out.push({
-          offset: this.blob.read(4 + this.length * 4 + row * 8, 8).readDoubleLE(0),
-          length: this.blob.read(4 + this.length * 12 + row * 4, 4).readUInt32LE(0),
-        });
+        const run = this.run!;
+        run.offsets ??= this.blob.read(4 + this.length * 4 + from * 8, ids.length * 8);
+        run.lengths ??= this.blob.read(4 + this.length * 12 + from * 4, ids.length * 4);
+        out.push({ offset: run.offsets.readDoubleLE(k * 8), length: run.lengths.readUInt32LE(k * 4) });
       }
     }
     return out;

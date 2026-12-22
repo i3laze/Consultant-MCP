@@ -18,12 +18,13 @@ write only significant changes, as a chat using the server would notice them, no
   of longer ones.
 - Banks that the program's merged dictionary (`COMMON\CONS.NX0`) shows hold neither the number nor a word of the
   query are not opened; results are the same, number searches and rare words are faster.
-- The server needs far less memory: with the full Russian database plus Belarus about 0.4 GB after start (was 2.1 GB)
-  and about 1.1 GB after a series of heavy searches (was 4 GB). Tables built from the index files are read from disk
-  or kept in compact form, and of the millions of documents a common word finds only those that can be shown are held.
-- The first search after a start takes about 2 s instead of about 12 s, and a common word over the whole Russian
-  database about half the time it took. Only the first search after a database update takes longer (about 40 s if
-  asked at once): the tables of the changed files are built again.
+- Searches run in a process of their own, four banks at a time: a text search over the whole Russian database takes
+  2-4 s, two to three times less than one bank after another. Other calls are answered while a search runs.
+- The server needs far less memory: about 40 MB after start (was 2.1 GB) and 0.7-1.2 GB during heavy searches (was
+  4 GB). Three minutes after the last search the search process ends and gives its memory back; the next search
+  takes about a second longer.
+- After a database update the tables of the changed files are built in the background; a search made before that is
+  done takes longer.
 - The biggest court banks are searchable: words in MARB, SOCN, MOB and PAS (index files over 4 GB were not
   recognised), case numbers in ARB, MARB and SOCN (the number field stopped at a value with very many documents).
 
