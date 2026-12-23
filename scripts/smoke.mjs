@@ -160,6 +160,7 @@ await call('search', { query: '"близкие родственники" суп�
 // The exact name of an outcome is that one only; a decision a court declared unlawful says so.
 await call('search', { outcome: 'Сведения включены в РНП', banks: ['PAS'], limit: 1 }, (t) => t.includes('"matched": 1') && !t.includes('Отказано во включении'));
 await call('search', { number: '066/06/64-447/2021', query: 'жалоба*', banks: ['PAS'], limit: 5 }, (t) => !total(t) || t.includes('"status_reason"'));
+await call('get_card', { bank: 'KSOJ002', id: 14153 }, (t) => t.includes('"overturned_by"') && t.includes('/ARB/658293'));
 await call('get_card', { bank: 'PAS', id: 691801 }, (t) => t.includes('"status_reason"') && t.includes('А60-21969/2021'));
 // An article of a large code in one call; the penalty of a new part is no change of another part; a chapter; a point.
 await call('get_editions', { bank: 'LAW', id: 541292, article: '14.3', since: '2023-01-01' }, (t) => t.includes('"part": "4.1"') && !t.includes('"unfinished"'));

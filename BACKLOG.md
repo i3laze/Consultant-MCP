@@ -35,7 +35,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   field 43 ("... данное постановление отменено, дело передано ..."; nearly all repealed decisions of the courts, 387 of 452 looked at in ARB), for
   37 in the notes (3): both are shown as status_reason.
 - Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the decisions of
-  other instances in the same case, earlier and later (an overturned decision nearly always names the overturning one; `links` gives it too), 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
+  other instances in the same case, earlier and later (an overturned decision nearly always names the overturning one, shown as `overturned_by`; the rest is in `links`), 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
   terms with the acts that define them. 39 judges and 33 first-instance court, both quick to look up in NX1 (20-130 ms).
   34 and 35 (KOR, QUEST, PBI, PPN): payments and expenses. 32 authors. 75 (few banks): type of proceedings. 8 and 14
   publication, 65 kind of a form, 185 marks of the publisher. 13, 20, 30, 31, 52: service data of the publisher.

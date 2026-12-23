@@ -31,6 +31,7 @@ write only significant changes, as a chat using the server would notice them, no
 - `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in
   force is marked in every kind of answer.
 - `links` of a new edition names the earlier editions that have more links (`earlier_editions`), also of the rulings of plenums.
+- `overturned_by` in the card of an overturned court decision and wherever its text is read: a link to the act that overturned it, when that act is in the database.
 - `card` with `items` marks an edition that has ended or is not yet in force.
 - `editions` finds points such as 7(4) and 2.1.1(2).
 - A date that does not exist, or one not written YYYY-MM-DD, is an error.

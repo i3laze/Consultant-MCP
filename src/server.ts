@@ -486,10 +486,41 @@ function statusOf(c: Card): { status?: string; status_reason?: string; validity_
   return { status, ...(reason ? { status_reason: cutReason(reason) } : {}) };
 }
 
+/** Decisions of other instances in the same case: "Б=ARB_Д=658293", each ended by 0; the letters around the code are not ASCII. */
+const F_OTHER_INSTANCES = 86;
+
+/** The installed acts that overturned or changed a court decision: those of its case that the reason names by number and date. */
+function overturnedBy(b: Bank, id: number, card: Card): { overturned_by?: Record<string, unknown>[] } {
+  if ((card.statusCode !== 1 && card.statusCode !== 37) || !isCourtBank(b.name)) return {};
+  try {
+    const pairs = b.cardFields(id).get(F_OTHER_INSTANCES)?.toString('latin1').matchAll(/=([A-Z\d]+)_[^=\0]*=(\d+)/g) ?? [];
+    const reason = `${card.statusReason}\n${card.notes}`;
+    const out: Record<string, unknown>[] = [];
+    const seen = new Set<string>();
+    for (const [, name, number] of pairs) {
+      const other = lib.findBank(name)?.bank;
+      if (!other || other.problem() || !other.has(Number(number))) continue;
+      const act = other.card(Number(number));
+      const day = act.date?.split('-').reverse().join('.');
+      if (!day || !reason.includes(day) || (act.date ?? '') < (card.date ?? '')) continue;
+      if (act.number.length && !act.number.some((n) => reason.includes(n))) continue;
+      // One act may stand in two banks.
+      const key = `${act.date} ${act.number.join()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const { link, title } = brief(other, Number(number));
+      out.push({ bank: other.name, id: Number(number), ...(link ? { link } : { title }) });
+    }
+    return out.length ? { overturned_by: out } : {};
+  } catch {
+    return {}; // the reason is said all the same
+  }
+}
+
 /** What a reader of any part of the document must know: its status and the period of the edition. */
 function validity(b: Bank, id: number, card = b.card(id)): Record<string, unknown> {
   // An act that waited for its day may have come into force since the update: the period says it.
-  return { ...(card.statusCode === 3 ? {} : statusOf(card)), ...endedEdition(b, id, card) };
+  return { ...(card.statusCode === 3 ? {} : statusOf(card)), ...overturnedBy(b, id, card), ...endedEdition(b, id, card) };
 }
 
 /** Updates come about monthly; a database older than this missed at least two of them. */
@@ -1466,6 +1497,7 @@ function cardView(b: Bank, id: number) {
     ...(outcome.length ? { outcome } : {}),
     ...(REFUSED_REVIEW.test(c.title) ? { review_refused: REFUSED_NOTE } : {}),
     ...statusOf(c),
+    ...overturnedBy(b, id, c),
     notes: c.notes,
     publication: c.publication,
     has_text: c.hasText,
@@ -1497,6 +1529,7 @@ function briefCard(bankName: string, id: number): Record<string, unknown> {
       edition_from: c.editionFrom,
       edition_to: endOf(c),
       ...statusOf(c),
+      ...overturnedBy(b, id, c),
       ...endedEdition(b, id, c),
       dispute: dispute.map(ownName),
       outcome: outcome.map(ownName),
@@ -2240,6 +2273,7 @@ server.registerTool(
       'A court decision (судебное решение): authority is the court, kind the type (Постановление, Определение); federal court practice also carries case_summary, ' +
       'the database\'s own digest: judges, first-instance court and date, parties with their role, ИНН, and sections such as Предмет спора, Доводы истца, ' +
       'Доводы ответчика, Выводы суда, Сумма иска (competition authority: Обстоятельства дела, Нарушение, Решение по делу). Выводы суда is a few sentences: dates, sums and reasons are found with read what=find. Use it to choose and summarize decisions without reading them whole; quote the decision itself for exact wording. ' +
+      'overturned_by = the act that overturned the decision: read it instead. ' +
       'items = brief cards of several documents in one call, to compare cases. ' +
       'The title and the digest are written by editors and may contradict the decision (e.g. name a reduction under ст. 333 ГК РФ that the courts refused), and Сумма иска may differ from the claim as amended: check reasons and amounts in the text (read). A company may stand in parties as Физическое лицо.',
     inputSchema: parts.get('get_card')!.schema.shape,
