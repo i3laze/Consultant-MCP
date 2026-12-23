@@ -35,6 +35,11 @@ test('names of the database', { skip: !real }, () => {
   const byText = actNamed(real!, 'статья 99 закона об исполнительном производстве')!;
   assert.deepEqual([byText.article, byText.id], ['99', id('229-ФЗ')]);
   assert.equal(actNamed(real!, 'статья 22 закона об основах охраны здоровья')?.article, '22');
+  assert.equal(actNamed(real!, 'закон об ОСАГО ст. 12')?.label, actNamed(real!, 'ст. 12 закона об ОСАГО')?.label);
+  assert.deepEqual([actNamed(real!, 'закон о рекламе ст. 18')?.article, actNamed(real!, 'закон о рекламе ст. 18')?.id], ['18', id('закон о рекламе')]);
+  assert.equal(actNamed(real!, 'ГПК РФ статья 446')?.id, id('ст. 446 ГПК РФ'));
+  assert.deepEqual([actNamed(real!, 'глава 26.5 НК РФ')?.unit, actNamed(real!, 'глава 26.5 НК РФ')?.article], ['chapter', '26.5']);
+  assert.deepEqual([actNamed(real!, 'о порядке рассмотрения обращений граждан')?.id, actNamed(real!, 'о порядке рассмотрения обращений граждан')?.label], [id('59-ФЗ'), 0]);
   const article = actNamed(real!, 'статья 81 ТК РФ')!;
   assert.equal(article.id, id('ТК РФ'));
   assert.ok(article.label > 0);

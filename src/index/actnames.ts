@@ -17,6 +17,8 @@ export interface NamedAct {
   name: string;
   /** Number of an article the file does not list; the rest names the act. */
   article?: string;
+  /** What `article` is the number of, when not of an article. */
+  unit?: 'chapter';
   /** The point or part asked for, when the file knows only its article. */
   unmatched?: string;
 }
@@ -72,6 +74,9 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
     .replace(/^закона(?!\p{L})/u, 'закон');
   const bare = short.replace(/ рф$/, '');
   const about = short.replace(/^(?:федеральный )?закон (?=об? )/, '');
+  // "О порядке рассмотрения обращений граждан" is a law, though an article in it is called much the same.
+  const whole = /^об? /.test(short) ? (names.get(`${bare} российской федерации`) ?? names.get(`${bare} рф`)) : undefined;
+  if (whole && !whole.label) return whole;
   for (const p of [phrase, short, `${short} рф`, bare, ALIASES[bare], about, ...(/\d/.test(short) ? [] : CODES.map((c) => `${short} ${c}`))]) {
     const act = p && names.get(p);
     if (act) return act.label && WHOLE_ACT.test(short) ? { ...act, label: 0 } : act;
@@ -89,6 +94,8 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
 
 const POINT = /^(?:(?:пп|подп|подпункт\p{L}*|п|пункт\p{L}*|ч|част\p{L}*|абз|абзац\p{L}*) \d+(?: \d+)* )+(?=ст(?:ать\p{L}*)? \d)/u;
 
+const ACT_FIRST = /^(\p{L}.*?) ((?:(?:пп|подп\p{L}*|п|пункт\p{L}*|ч|част\p{L}*|абз\p{L}*) \d+(?: \d+)* )*ст(?:ать\p{L}*)? \d+(?: \d+)*)$/u;
+
 /** The act or article a query is the name of, whole: "статья 81 тк" is written "ст 81 тк рф" in the file. */
 export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   // Operators of the search make it no name.
@@ -97,6 +104,9 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   if (!phrase) return undefined;
   const known = lookUp(names, phrase);
   if (known) return known;
+  // "закон об осаго ст 12": the act first.
+  const turned = ACT_FIRST.exec(phrase);
+  if (turned) return actNamed(names, `${turned[2]} ${turned[1]}`);
   // "п 2 ст 1064 гк рф": the file lists some points only.
   const point = POINT.exec(phrase)?.[0];
   const rest = point ? phrase.slice(point.length) : phrase;
@@ -107,13 +117,13 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
 
 /** "ст 99 закона об исполнительном производстве": the act by its name, the article to be found in its text. */
 function articleOf(names: ActNames, phrase: string): NamedAct | undefined {
-  const m = /^ст(?:ать\p{L}*)? (\d.*)$/u.exec(phrase);
+  const m = /^(?:ст(?:ать\p{L}*)?|(гл(?:ав\p{L}*)?)) (\d.*)$/u.exec(phrase);
   if (!m) return undefined;
-  const words = m[1].split(' ');
+  const words = m[2].split(' ');
   // "ст 5 44 фз": the first number that leaves a name.
   for (let n = 1; n < words.length && /^\d+$/.test(words[n - 1]); n++) {
     const act = lookUp(names, words.slice(n).join(' '));
-    if (act && !act.label) return { ...act, article: words.slice(0, n).join('.') };
+    if (act && !act.label) return { ...act, article: words.slice(0, n).join('.'), ...(m[1] ? { unit: 'chapter' as const } : {}) };
   }
   return undefined;
 }

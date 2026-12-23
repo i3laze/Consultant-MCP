@@ -34,8 +34,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   count as not in force. Why a document is not in force stands in card
   field 43 ("... данное постановление отменено, дело передано ..."; nearly all repealed decisions of the courts, 387 of 452 looked at in ARB), for
   37 in the notes (3): both are shown as status_reason.
-- Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the act of the
-  higher court, 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
+- Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the decisions of
+  other instances in the same case, earlier and later (an overturned decision nearly always names the overturning one; `links` gives it too), 286 (PAS) the court cases about a decision; some of the banks are not installed. 72 (LAW): 53,406 defined
   terms with the acts that define them. 39 judges and 33 first-instance court, both quick to look up in NX1 (20-130 ms).
   34 and 35 (KOR, QUEST, PBI, PPN): payments and expenses. 32 authors. 75 (few banks): type of proceedings. 8 and 14
   publication, 65 kind of a form, 185 marks of the publisher. 13, 20, 30, 31, 52: service data of the publisher.
@@ -63,6 +63,13 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- Articles of laws whose headings are close to an everyday question (`articles_to_check`, NX3 field 243) - d4de. Built and taken out before the
+  release: on 27 questions of an agent the right article was in 4 of 10 lists, in 1 of 4 with stricter rules. Questions close to the
+  wording of the law gave 9 of 10, but those the search answers anyway. Field 243 is the word index of the contents headings,
+  laid out as the text index; a position is (place << 5) | level of the heading.
+- «Гражданин» with «граждан», «ребенок» with «дети» - 179c. Different stems; name both with |.
+- A ruling that passed the complaint on but is titled as a refusal (ARB 890297) - 179c. The title is an error of the database.
+- The role word in `party` for cases without recorded participants - 179c. The description says that not every case has them.
 - The name of an act inside a longer question for `named_act` - dfed. Too many names are everyday words.
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.

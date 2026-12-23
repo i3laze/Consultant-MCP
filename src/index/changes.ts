@@ -6,6 +6,7 @@
  */
 import type { Bank } from '../base/bank.js';
 import { outline } from '../outline.js';
+import { notesOf } from './annotations.js';
 import type { Edition } from './editions.js';
 
 export interface Line {
@@ -16,6 +17,10 @@ export interface Line {
   part: string;
   /** Acts named in the editors' note right after it. */
   acts?: string[];
+  /** In an act without articles: key of the annex the paragraph stands in. */
+  annex?: string;
+  /** Cells of a table joined in one line; the same number on both sides of a change. */
+  block?: number;
 }
 
 export interface UnitText {
@@ -26,6 +31,8 @@ export interface UnitText {
   repealed: boolean;
   /** Number of the chapter the article stands in. */
   chapter: string;
+  /** In an act without articles: its annexes by key, with the acts that amended them. */
+  annexes?: Map<string, { number: string; acts: Set<string> }>;
 }
 
 /** Texts by article number; what stands outside the articles, or the whole act when it has none, under ''. */
@@ -39,6 +46,8 @@ export interface UnitChange {
   /** Paragraphs that are only in the earlier / only in the later edition. */
   was: Line[];
   now: Line[];
+  /** Number of each part of the later text in the earlier one; a new part is not here. */
+  parts?: Map<string, string>;
 }
 
 const clean = (p: string): string => p.replace(/\s+/g, ' ').trim();
@@ -58,9 +67,12 @@ export const unitKey = (n: string): string => n.toUpperCase().replace(/[\s.-]+/g
 /** What must differ for a change: letters and digits; signs only between digits ("1,5" is not "15"). */
 const essence = (s: string): string => s.toLowerCase().replace(/(\d)[^\p{L}\p{N}]+(?=\d)/gu, '$1.').replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, '');
 
+/** The note under the heading of an annex; it is kept apart from the text. */
+const AMENDED = /^Список изменяющих документов/i;
+
 const newUnit = (chapter: string): UnitText => ({ lines: [], acts: new Set(), repealed: false, chapter });
 
-export function actText(paragraphs: string[]): ActText {
+export function actText(paragraphs: string[], notes: Map<number, string> = new Map()): ActText {
   const headings = outline(paragraphs);
   const units: { number: string; from: number; to: number; chapter: string }[] = [];
   let chapter = '';
@@ -73,8 +85,9 @@ export function actText(paragraphs: string[]): ActText {
     }
   });
   const out: ActText = new Map();
+  const annexActs = (from: number, to: number): string[] => [...notes].flatMap(([at, text]) => (at >= from && at < to && AMENDED.test(text) ? actsIn(text) : []));
   // An act without articles is compared by its points, whatever annexes it has.
-  if (!headings.some((h) => h.unit === 'article')) units.length = 0;
+  const annexes = headings.some((h) => h.unit === 'article') ? [] : units.splice(0);
   if (!units.length) units.push({ number: '', from: 0, to: paragraphs.length, chapter: '' });
   else {
     // The heading of the act lists the acts that amended it.
@@ -86,10 +99,21 @@ export function actText(paragraphs: string[]): ActText {
     // An amending act may have several articles of one number: they are compared together.
     let unit = out.get(number);
     if (!unit) out.set(number, (unit = newUnit(of)));
+    if (/^Приложение/.test(number)) for (const act of annexActs(from, to)) unit.acts.add(act);
+    if (annexes.length) {
+      unit.annexes = new Map();
+      for (const x of annexes) {
+        const acts = unit.annexes.get(unitKey(x.number))?.acts ?? new Set();
+        for (const act of annexActs(x.from, x.to)) acts.add(act);
+        unit.annexes.set(unitKey(x.number), { number: x.number, acts });
+      }
+    }
     let part = '';
     for (let i = from; i < to; i++) {
       const text = clean(paragraphs[i]);
       if (!text) continue;
+      const annex = annexes.find((x) => i >= x.from && i < x.to);
+      if (annex?.from === i) part = '';
       const heading = i === from && number !== '';
       if (heading && REPEALED.test(text)) unit.repealed = true;
       if (isNote(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
@@ -101,7 +125,7 @@ export function actText(paragraphs: string[]): ActText {
       // Points of a part ("1)") do not end it.
       const numbered = PART.exec(text);
       if (numbered && text[numbered[1].length] === '.') part = numbered[1];
-      unit.lines.push({ text, at: i, part });
+      unit.lines.push({ text, at: i, part, ...(annex ? { annex: unitKey(annex.number) } : {}) });
     }
   }
   return out;
@@ -119,7 +143,7 @@ export function parseScope(text: string): Scope {
   let into = out.articles;
   for (const s of text.split(/[,;]|\s+и\s+/)) {
     const [, word = '', number] = /^\s*(глав[аыу]|гл\.?|стать[яию]|ст\.?|пункты?|п\.)?\s*(.*?)\s*$/i.exec(s)!;
-    const key = unitKey(number.replace(/\.$/, ''));
+    const key = unitKey(number.replace(/\.$/, '').replace(/^(приложени)[ея]\s*(?:N|№)?\s*/i, '$1е '));
     if (!key) continue;
     // "главы 26.2, 26.5": the plural goes on, "глава 26.2, 145" does not.
     const chapter = /^гл/i.test(word);
@@ -131,16 +155,17 @@ export function parseScope(text: string): Scope {
 }
 
 /** The articles and chapters of the scope as they are written in an answer. */
-export const scopeNames = (scope: Scope): string[] => [...scope.articles, ...scope.chapters.map((c) => `глава ${c}`)].map((s) => s.replace(/-/g, '.'));
+export const scopeNames = (scope: Scope): string[] => [...scope.articles.map(unitName), ...scope.chapters.map((c) => `глава ${c.replace(/-/g, '.')}`)];
+const unitName = (key: string): string => key.replace(/^ПРИЛОЖЕНИЕ-?/, 'приложение ').replace(/-/g, '.').trim();
 
 /** The articles and chapters of the scope that the text has, as they were asked about. */
 export function present(text: ActText, scope: Scope): string[] {
   const units = [...text].filter(([n]) => n);
   const whole = text.size === 1 ? text.get('') : undefined;
   return [
-    ...scope.articles.filter((a) => units.some(([n]) => unitKey(n) === a) || whole?.lines.some((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`))),
-    ...scope.chapters.filter((c) => units.some(([, u]) => unitKey(u.chapter) === c)).map((c) => `глава ${c}`),
-  ].map((s) => s.replace(/-/g, '.'));
+    ...scope.articles.filter((a) => units.some(([n]) => unitKey(n) === a) || whole?.annexes?.has(a) || whole?.lines.some((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`))).map(unitName),
+    ...scope.chapters.filter((c) => units.some(([, u]) => unitKey(u.chapter) === c)).map((c) => `глава ${c.replace(/-/g, '.')}`),
+  ];
 }
 
 /** What of the text the scope covers. */
@@ -152,6 +177,11 @@ export function narrow(text: ActText, scope: Scope): ActText {
   // No articles: the points asked about, with those below them.
   if (whole) {
     for (const a of articles) {
+      const annex = whole.annexes?.get(a);
+      if (annex) {
+        out.set(annex.number, { ...whole, lines: whole.lines.filter((l) => l.annex === a), acts: annex.acts });
+        continue;
+      }
       const lines = whole.lines.filter((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`));
       if (lines.length) out.set(a.replace(/-/g, '.'), { ...whole, lines, acts: new Set() });
     }
@@ -167,28 +197,144 @@ function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: 
   return [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
 }
 
-/**
- * Lines of both texts left when equal ones have cancelled each other, one for one: first those of the same part, then of any.
- * One sentence may stand in several parts (a fine in the КоАП) and change in one of them.
- */
-function unmatched(old: Line[], now: Line[], key: (l: Line) => string): [Line[], Line[]] {
-  for (const id of [(l: Line) => `${l.part}\n${key(l)}`, key]) {
-    const count = new Map<string, number>();
-    for (const l of now) count.set(id(l), (count.get(id(l)) ?? 0) + 1);
-    const common = new Map<string, number>();
-    const take = (from: Map<string, number>, l: Line): boolean => {
-      const n = from.get(id(l)) ?? 0;
-      if (n) from.set(id(l), n - 1);
-      return n > 0;
-    };
-    old = old.filter((l) => {
-      if (!take(count, l)) return true;
-      common.set(id(l), (common.get(id(l)) ?? 0) + 1);
-      return false;
-    });
-    now = now.filter((l) => !take(common, l));
+/** Unmatched parts of both texts more than this, multiplied, are not compared by their likeness. */
+const MOST_COMPARED = 10_000;
+/** A shorter beginning of a part says nothing about which part it is. */
+const TELLING = 20;
+
+/** Which part of the earlier text each part of the later one was: by the same text under its number, under another, then by likeness. */
+function alignParts(old: Line[], now: Line[]): Map<string, string> {
+  const heads = (lines: Line[]): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const l of lines) if (!out.has(l.part)) out.set(l.part, l.text.replace(PART, ''));
+    return out;
+  };
+  const before = heads(old);
+  const after = heads(now);
+  const parts = new Map<string, string>();
+  const pair = (p: string, q: string): void => {
+    parts.set(p, q);
+    before.delete(q);
+    after.delete(p);
+  };
+  if (before.has('') && after.has('')) pair('', '');
+  for (const [p, head] of [...after]) if (before.has(p) && essence(before.get(p)!) === essence(head)) pair(p, p);
+  const byText = new Map([...before].map(([q, head]) => [essence(head), q]));
+  for (const [p, head] of [...after]) {
+    const q = byText.get(essence(head));
+    if (q !== undefined && before.has(q) && essence(head).length >= TELLING) pair(p, q);
   }
-  return [old, now];
+  if (before.size * after.size <= MOST_COMPARED) {
+    for (const [p, head] of [...after]) {
+      let best: string | undefined;
+      let score = OTHER_PART;
+      for (const [q, was] of before) {
+        const s = likeness(was, head);
+        if (s > score || (s === score && (best === undefined || q === p))) [best, score] = [q, s];
+      }
+      if (best !== undefined) pair(p, best);
+    }
+  }
+  for (const p of [...after.keys()]) if (before.has(p)) pair(p, p);
+  return parts;
+}
+
+/** Lines of both texts left when equal ones have cancelled each other, one for one. */
+function unmatched(old: Line[], now: Line[], oldKey: (l: Line) => string, nowKey: (l: Line) => string): [Line[], Line[]] {
+  const count = new Map<string, number>();
+  for (const l of now) count.set(nowKey(l), (count.get(nowKey(l)) ?? 0) + 1);
+  const common = new Map<string, number>();
+  const take = (from: Map<string, number>, k: string): boolean => {
+    const n = from.get(k) ?? 0;
+    if (n) from.set(k, n - 1);
+    return n > 0;
+  };
+  const gone = old.filter((l) => {
+    if (!take(count, oldKey(l))) return true;
+    common.set(oldKey(l), (common.get(oldKey(l)) ?? 0) + 1);
+    return false;
+  });
+  return [gone, now.filter((l) => !take(common, nowKey(l)))];
+}
+
+/** Paragraphs no longer than this are cells of a table when so many stand in a row. */
+const CELL_CHARS = 80;
+const CELLS_IN_A_ROW = 8;
+/** Changed cells with no more unchanged ones between them are shown together. */
+const CELLS_BETWEEN = 3;
+const isCell = (l: Line): boolean => l.text.length <= CELL_CHARS && essence(l.text) !== '';
+
+function hasTable(lines: Line[]): boolean {
+  let row = 0;
+  return lines.some((l) => (row = isCell(l) ? row + 1 : 0) >= CELLS_IN_A_ROW);
+}
+
+/** Cells of a table compared in their order ("V + 30" stands in many rows): each changed stretch as one line, after the cell before it. */
+function tableChanges(old: Line[], now: Line[], firstBlock: number): [Line[], Line[]] {
+  const ranges = wordChanges(old.map((l) => essence(l.text)), now.map((l) => essence(l.text)));
+  const joined: typeof ranges = [];
+  for (const r of ranges) {
+    const last = joined[joined.length - 1];
+    if (last && r.a[0] - last.a[1] <= CELLS_BETWEEN) (last.a[1] = r.a[1]), (last.b[1] = r.b[1]);
+    else joined.push({ a: [...r.a], b: [...r.b] });
+  }
+  const lineOf = (from: Line[], [start, end]: [number, number], block: number): Line[] => {
+    if (start === end) return [];
+    const cells = from.slice(start, end);
+    const acts = cells.flatMap((l) => l.acts ?? []);
+    return [{ ...cells[0], text: [...from.slice(Math.max(0, start - 1), start), ...cells].map((l) => l.text).join(' | '), block, ...(acts.length ? { acts } : {}) }];
+  };
+  return [joined.flatMap((r, i) => lineOf(old, r.a, firstBlock + i)), joined.flatMap((r, i) => lineOf(now, r.b, firstBlock + i))];
+}
+
+/** The lines of two texts of one article that differ. */
+function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; parts: Map<string, string> } {
+  const parts = new Map<string, string>();
+  if (old.length === now.length && old.every((l, i) => l.text === now[i].text)) return { gone: [], added: [], parts };
+  for (const [p, q] of alignParts(old, now)) parts.set(p, q);
+  // One sentence may stand in several parts (a fine in the КоАП) and change in one of them: a part is compared with itself.
+  const wasPart = (l: Line): string => parts.get(l.part) ?? `new ${l.part}`;
+  let gone = old;
+  let added = now;
+  const blocks: [Line[], Line[]] = [[], []];
+  for (const [p, q] of parts) {
+    const a = old.filter((l) => l.part === q);
+    const b = now.filter((l) => l.part === p);
+    if (!hasTable(a) && !hasTable(b)) continue;
+    const [cellsA, cellsB] = [a.filter(isCell), b.filter(isCell)];
+    if (cellsA.length * cellsB.length > MAX_TABLE * 4) continue;
+    const [was, is] = tableChanges(cellsA, cellsB, blocks[0].length + blocks[1].length);
+    blocks[0].push(...was);
+    blocks[1].push(...is);
+    const seen = new Set([...cellsA, ...cellsB]);
+    gone = gone.filter((l) => !seen.has(l));
+    added = added.filter((l) => !seen.has(l));
+  }
+  [gone, added] = unmatched(gone, added, (l) => `${l.part}\n${l.text}`, (l) => `${wasPart(l)}\n${l.text}`);
+  [gone, added] = unmatched(gone, added, (l) => `${l.part}\n${essence(l.text)}`, (l) => `${wasPart(l)}\n${essence(l.text)}`);
+  // A part put in before the last lines of another takes them over: several equal lines at the end of both are the same ones.
+  const order = [...new Set(now.map((l) => l.part))];
+  for (const [i, p] of order.entries()) {
+    const above = parts.get(order[i - 1] ?? '');
+    if (parts.has(p) || above === undefined) continue;
+    const a = old.filter((l) => l.part === above);
+    const b = now.filter((l) => l.part === p);
+    let n = 0;
+    while (n < a.length && n < b.length && essence(a[a.length - 1 - n].text) === essence(b[b.length - 1 - n].text)) n++;
+    if (n < 2) continue;
+    const moved = new Set([...a.slice(-n), ...b.slice(-n)]);
+    gone = gone.filter((l) => !moved.has(l));
+    added = added.filter((l) => !moved.has(l));
+  }
+  // Paragraphs of a part that is only in one of the texts may have stood under another number or under none.
+  const kept = new Set(parts.values());
+  const free = (part: string, paired: boolean): boolean => part === '' || !paired;
+  const [looseOld, looseNow] = [gone.filter((l) => free(l.part, kept.has(l.part))), added.filter((l) => free(l.part, parts.has(l.part)))];
+  const left = new Set(unmatched(looseOld, looseNow, (l) => essence(l.text), (l) => essence(l.text)).flat());
+  const loose = new Set([...looseOld, ...looseNow]);
+  const real = (l: Line): boolean => (!loose.has(l) || left.has(l)) && essence(l.text) !== '';
+  const inOrder = (x: Line, y: Line): number => x.at - y.at;
+  return { gone: [...gone.filter(real), ...blocks[0]].sort(inOrder), added: [...added.filter(real), ...blocks[1]].sort(inOrder), parts };
 }
 
 /** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
@@ -196,8 +342,7 @@ export function compareTexts(before: ActText, after: ActText): UnitChange[] {
   const out: UnitChange[] = [];
   for (const [number, now] of after) {
     const old = before.get(number);
-    let [gone, added] = unmatched(old?.lines ?? [], now.lines, (l) => l.text);
-    if (old && (added.length || gone.length)) [gone, added] = unmatched(gone, added, (l) => essence(l.text)).map((ls) => ls.filter((l) => essence(l.text))) as [Line[], Line[]];
+    const { gone, added, parts } = old ? difference(old.lines, now.lines) : { gone: [], added: now.lines, parts: undefined };
     if (old ? !added.length && !gone.length : !now.lines.length) continue;
     out.push({
       number,
@@ -205,6 +350,7 @@ export function compareTexts(before: ActText, after: ActText): UnitChange[] {
       acts: newActs(old, now, gone, added),
       was: gone,
       now: added,
+      ...(parts ? { parts } : {}),
     });
   }
   for (const [number, old] of before) {
@@ -307,7 +453,7 @@ const OTHER_PART = 0.8;
  * The changed paragraphs, old and new side by side, long ones cut to the words that differ. A paragraph is set against one
  * of the same part only: the penalty of a new part is not the penalty of another one raised. A renumbered part keeps its text.
  */
-export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now'>, max: number): ChangedParagraph[] {
+export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, max: number): ChangedParagraph[] {
   const own = (l: Line): string | undefined => PART.exec(l.text)?.[1];
   const body = (l: Line): string => l.text.replace(PART, '');
   const mate = new Map<Line, Line>();
@@ -317,27 +463,29 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now'>, max: numbe
     mate.set(now, was);
     taken.add(was);
   };
-  const best = (now: Line, from: Line[], least: number): Line | undefined => {
-    let found: Line | undefined;
-    let score = least;
-    for (const l of from) {
-      if (taken.has(l)) continue;
-      const s = likeness(body(l), body(now));
-      if (s >= score && (s > score || !found)) [found, score] = [l, s];
-    }
-    return found;
+  /** The likest of all pairs first: an inserted paragraph must not take the old text of the next one. */
+  const pairUp = (now: Line[], was: Line[], least: number): void => {
+    if (now.length * was.length > MOST_COMPARED) return;
+    const pairs = now.flatMap((n) => was.map((w) => ({ n, w, s: likeness(body(w), body(n)) }))).filter((p) => p.s >= least);
+    for (const { n, w } of pairs.sort((x, y) => y.s - x.s)) if (!mate.has(n) && !taken.has(w)) pair(n, w);
   };
+  for (const l of c.now) if (l.block !== undefined) pair(l, c.was.find((w) => w.block === l.block));
+  const [freeWas, freeNow] = [c.was.filter((l) => l.block === undefined), c.now.filter((l) => l.block === undefined)];
   // Parts first: by their number, then by their text under another number.
-  const heads = c.now.filter((l) => own(l) !== undefined && own(l) === l.part);
-  for (const l of heads) pair(l, c.was.find((w) => !taken.has(w) && own(w) === own(l) && w.part === l.part));
-  for (const l of heads) if (!mate.has(l)) pair(l, best(l, c.was.filter((w) => own(w) === w.part), OTHER_PART));
+  const isHead = (l: Line): boolean => own(l) !== undefined && own(l) === l.part;
+  const heads = freeNow.filter(isHead);
+  const oldPart = (part: string): string | undefined => (c.parts ? c.parts.get(part) : part);
+  for (const l of heads) pair(l, freeWas.find((w) => !taken.has(w) && isHead(w) && w.part === oldPart(l.part)));
+  // Of a part that is only in one text: the same words under another number, or under none before.
+  const loose = freeWas.filter((w) => isHead(w) || (w.part === '' && own(w) === undefined));
+  pairUp(heads.filter((l) => !mate.has(l)), loose.filter((w) => !taken.has(w)), OTHER_PART);
   const before = new Map<string, string>();
-  for (const [now, was] of mate) before.set(now.part, was.part);
-  for (const l of c.now) {
-    if (mate.has(l) || heads.includes(l)) continue;
-    const part = before.get(l.part) ?? l.part;
-    const same = c.was.filter((w) => w.part === part && (own(w) === undefined) === (own(l) === undefined));
-    pair(l, best(l, same, SAME_PART));
+  for (const [now, was] of mate) if (heads.includes(now)) before.set(now.part, was.part);
+  const groups = new Map<string, Line[]>();
+  for (const l of freeNow) if (!mate.has(l) && !heads.includes(l)) groups.set(`${l.part}\n${own(l) === undefined}`, [...(groups.get(`${l.part}\n${own(l) === undefined}`) ?? []), l]);
+  for (const lines of groups.values()) {
+    const part = before.get(lines[0].part) ?? oldPart(lines[0].part);
+    pairUp(lines, freeWas.filter((w) => w.part === part && !taken.has(w) && (own(w) === undefined) === (own(lines[0]) === undefined)), SAME_PART);
   }
   const out: (ChangedParagraph & { at: number })[] = [];
   let at = -1;
@@ -360,7 +508,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now'>, max: numbe
   const gone: typeof out = [];
   for (const was of c.was) {
     at = place.get(was) ?? at;
-    if (!taken.has(was)) gone.push({ ...(was.part ? { part: was.part } : {}), was: cutEnd(was.text, max), at });
+    if (!taken.has(was)) gone.push({ ...(was.part ? { part: was.part } : {}), was: cutEnd(was.text, max), ...(was.text.length > max ? { cut: true } : {}), at: at + 0.5 });
   }
   return [...gone, ...out].sort((x, y) => x.at - y.at).map(({ at: _, ...p }) => p);
 }
@@ -404,7 +552,7 @@ function textOf(bank: Bank, id: number): ActText {
   const key = `${bank.file('NX1')}#${id}`;
   let text = recent.get(key);
   if (text) recent.delete(key);
-  else text = actText(bank.paragraphs(id));
+  else text = actText(bank.paragraphs(id), notesOf(bank, id));
   recent.set(key, text);
   if (recent.size > KEPT_TEXTS) recent.delete(recent.keys().next().value!);
   clearTimeout(forget);

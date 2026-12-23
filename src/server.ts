@@ -18,7 +18,6 @@ import { actKey, higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
 import { actNamed, actNamesOf } from './index/actnames.js';
 import { ANSWER_BANKS, similarTitles } from './search/similar.js';
-import { headingsLike } from './search/headings.js';
 import { fold, indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { type CodeCondition, hasConditions, listValues } from './search/requisites.js';
@@ -32,7 +31,7 @@ import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
-import { changedParagraphs, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
+import { beginOf, changedParagraphs, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
 import { actRank, definitionFor, findTerms, isGlossary, type Term } from './index/terms.js';
 import { editions, OPEN_ENDED, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
@@ -270,9 +269,11 @@ const FIND_LAW =
 
 /** A court among the authorities; not every "государственный" body. */
 const COURT = /(?<!\p{L})суд|ЕСПЧ/iu;
+/** A ruling of a plenum explains the law for all cases: it is looked for as an act is. */
+const isPlenum = (card: Card): boolean => /^Постановление Пленума /i.test(card.title ?? '');
 /** A decision on one case by a court or by the competition authority, whose regional banks hold such decisions too. */
 const isRuling = (bank: string, card: Card): boolean =>
-  isCourtBank(bank) || bank === 'PAS' || card.authority.some((s) => COURT.test(s)) || (/^(?:Решение|Предписание)/i.test(card.kind[0]?.trim() ?? '') && card.authority.some((s) => /ФАС/.test(s)));
+  !isPlenum(card) && (isCourtBank(bank) || bank === 'PAS' || card.authority.some((s) => COURT.test(s)) || (/^(?:Решение|Предписание)/i.test(card.kind[0]?.trim() ?? '') && card.authority.some((s) => /ФАС/.test(s))));
 const BY_LAW = /^(?:Постановление|Приказ|Распоряжение|Правила|Положение|Инструкция)(?!\p{L})/iu;
 
 /** Ids of the by-laws and laws of regions in force among the results: the rule may be there. */
@@ -306,11 +307,12 @@ function namedAct(base: Base, targets: Bank[], text: string): Record<string, unk
     let notes: string[] = [];
     if (act.article) {
       const paragraphs = b.paragraphs(id);
-      const range = unitRange(outline(paragraphs), paragraphs.length, 'article', act.article);
+      const unit = act.unit ?? 'article';
+      const range = unitRange(outline(paragraphs), paragraphs.length, unit, act.article);
       if (range) [paragraph, place] = [range.from, range.heading.text];
-      else notes.push(`article ${act.article} is not in this document`);
+      else notes.push(`${unit} ${act.article} is not in this document`);
     }
-    if (paragraph !== null && act.unmatched) notes.push(`this is the whole article: look for "${act.unmatched}" in it`);
+    if (paragraph !== null && act.unmatched) notes.push(`this is the whole article: look for "${act.unmatched.replace(/(\d) (?=\d)/g, '$1.')}" in it`);
     if (paragraph === null && /\(часть /.test(act.name) && !/част/i.test(text)) notes.push('the code has several parts, each of them a document of its own');
     if (/пленум/i.test(text) && !/(?:19|20)\d\d/.test(text)) notes.push('rulings of other years may bear the same number: check the subject, or give the date');
     const label = paragraph === null ? undefined : (labelOfParagraph(b, id, paragraph) ?? undefined);
@@ -330,32 +332,6 @@ function namedAct(base: Base, targets: Bank[], text: string): Record<string, unk
   }
 }
 
-/** Articles shown whose headings are close to the question. */
-const ARTICLES = 5;
-const ARTICLES_NOTE = 'chosen by the words of their headings only: read an article to see whether it is about the question; the right one may be missing';
-
-/** Articles of the laws by their headings, in the editions in force today. */
-function articlesToCheck(targets: Bank[], query: string): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
-  for (const b of targets) {
-    if (!LAW_BANKS.has(b.name)) continue;
-    try {
-      for (const h of headingsLike(b, query, ARTICLES)) {
-        const label = labelOfParagraph(b, h.id, h.paragraph);
-        const now = editions(b, h.id).inForceId ?? h.id;
-        const paragraph = now === h.id ? h.paragraph : label === null ? null : paragraphOfLabel(b, now, label);
-        // The article is not in the edition of today.
-        if (paragraph === null) continue;
-        const { title, link } = brief(b, now, label);
-        out.push({ bank: b.name, id: now, ...(link ? { link } : { title }), place: h.text, paragraph });
-      }
-    } catch (e) {
-      process.stderr.write(`consultant-mcp: contents of ${b.name}: ${(e as Error).message}\n`);
-    }
-  }
-  return out;
-}
-
 /** Older answers are worth a check against the norm of today. */
 const ANSWER_OLD_DAYS = 180;
 const OLD_ANSWERS =
@@ -363,6 +339,14 @@ const OLD_ANSWERS =
   'read the article in the edition in force, or ask editions with article and since = the date of the answer.';
 /** Similar questions shown. */
 const SIMILAR = 5;
+
+function isPlenumInForce(r: Record<string, unknown>): boolean {
+  try {
+    return !r.not_in_force && isPlenum(lib.findBank(String(r.bank))!.bank.card(Number(r.id)));
+  } catch {
+    return false;
+  }
+}
 
 function isLawInForce(r: Record<string, unknown>): boolean {
   try {
@@ -415,6 +399,9 @@ const NAME_NOISE = new Set(['РЕСПУБЛИКИ', 'РЕСПУБЛИКА', 'Б�
  * `hits` must be sorted by score; it is re-sorted in place.
  */
 const OLD_ACT = '2003';
+/** A letter speaks of an act, and these acts only change others: both have its name in theirs. */
+const LETTER = /письмо|телеграмма|разъяснени/i;
+const ABOUT_AN_ACT = /^"?<?об? (?:внесении (?:изменени|дополнени)|изменени|дополнени|признании (?:не ?действ|утратив)|отмене|приостановлении|продлении)/i;
 function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, withText: boolean, words: number): void {
   const top = hits.slice(0, TITLE_RERANK);
   const bonusOf = new Map<Hit, number>();
@@ -448,15 +435,16 @@ function rerankTitleHits(hits: Hit[], forms: Set<string>, kindGiven: boolean, wi
       // The customs code of the union has no number either: it is an annex to a treaty.
       const code = card.kind.some((k) => /^Кодекс/i.test(k.trim())) && /^"[^"]*кодекс/i.test(title);
       const isAct = !decision && (card.number.length > 0 || code || /^Конституция/i.test(kind)) && !!kind && !kind.startsWith('·');
-      if (isAct && !kindGiven) bonus += code || MAIN_KINDS.test(kind) ? 5 : 3;
+      if (isAct && !kindGiven) bonus += LETTER.test(kind) ? -2 : code || MAIN_KINDS.test(kind) ? 5 : 3;
+      if (ABOUT_AN_ACT.test(name)) bonus -= 4;
       // Of acts with the same name the federal one goes before those of the regions.
       if (isAct && card.kind.some((k) => /^(Кодекс|Федеральный|Конституция)/i.test(k.trim()))) bonus += 0.5;
       if (decision) bonus -= 4;
       if (h.notInForce) bonus -= 5;
-      if (!kindGiven) {
-        if (DRAFT_BANKS.has(h.bank)) bonus -= 5;
+      if (DRAFT_BANKS.has(h.bank)) bonus -= 5;
+      else if (!kindGiven) {
         // Nobody has touched it for long: as a rule a later act has taken its place, though none repealed it.
-        else if (isAct && !h.notInForce && (card.editionDate ?? card.date ?? '') < OLD_ACT) bonus -= 3;
+        if (isAct && !h.notInForce && (card.editionDate ?? card.date ?? '') < OLD_ACT) bonus -= 3;
       }
     } catch {
       // a card that cannot be read keeps its index score
@@ -481,7 +469,7 @@ const STATUS_WORDS: Record<number, string> = {
 const REASON_CHARS = 300;
 
 /** A line of the notes by which an act in force is not applied, wholly or in part, or ends on a day to come. */
-const NOT_APPLIED = /^(?:в соответствии с .{0,300} )?(?:(?:данный|настоящий) )?документ (?:фактически )?(?:не применяется|не подлежит применению|утратил силу|утрачивает силу|прекратил действие|прекращает действие)/i;
+const NOT_APPLIED = /^срок действия (?:(?:данного|настоящего) )?документа ограничен|^(?:в соответствии с .{0,300} )?(?:(?:данный|настоящий) )?документ (?:фактически )?(?:не применяется|не подлежит применению|утратил силу|утрачивает силу|прекратил действие|прекращает действие)/i;
 const cutReason = (s: string): string => (s.length > REASON_CHARS ? `${s.slice(0, REASON_CHARS)} …` : s);
 
 /** Status of a document that is not simply in force, and what took the force away. */
@@ -1014,10 +1002,9 @@ part(
       const lower = byLaws(results.slice(0, LAW_LOOKED_FOR));
       lawHint = (lower.length ? `Of the acts in force only by-laws or laws of regions are among these results (${lower.slice(0, 3).join(', ')}): the rule may be there. No code or federal law: ` : LAW_HINT) + FIND_LAW;
     }
-    const articles = everyday && !named && a.mode === 'document' ? articlesToCheck(targets.filter((b) => searchable(b) && !waitsForTables(b)), a.query!) : [];
     // The act may be named by another word («предоставление услуг» for «оказание услуг»): a full page of articles does not tell.
     const actHint =
-      a.title && !a.query && !a.offset && !a.banks?.length && !a.number && !a.party && !a.kind && !a.authority && !chosen.length && !named && results.length && !results.some(isLawInForce) && !byLaws(results).length
+      a.title && !a.query && !a.offset && !a.banks?.length && !a.number && !a.party && !a.kind && !a.authority && !chosen.length && !named && results.length && !results.some((r) => isLawInForce(r) || isPlenumInForce(r)) && !byLaws(results).length
         ? ACT_HINT
         : undefined;
     // Questions and guides with a title close to the question, which need not hold every word of it.
@@ -1063,8 +1050,6 @@ part(
       law_hint: lawHint,
       act_hint: actHint,
       old_answers: oldAnswers ? OLD_ANSWERS : undefined,
-      articles_to_check: articles.length ? articles : undefined,
-      articles_note: articles.length ? ARTICLES_NOTE : undefined,
       similar_questions: similar?.length ? similar : undefined,
       named_act: named,
       results: results.map(untitled),
@@ -1512,6 +1497,7 @@ function briefCard(bankName: string, id: number): Record<string, unknown> {
       edition_from: c.editionFrom,
       edition_to: endOf(c),
       ...statusOf(c),
+      ...endedEdition(b, id, c),
       dispute: dispute.map(ownName),
       outcome: outcome.map(ownName),
       ...(REFUSED_REVIEW.test(c.title) ? { review_refused: REFUSED_NOTE } : {}),
@@ -1978,15 +1964,17 @@ function earlierLinks(base: Base, b: Bank, id: number, label: number | undefined
   const out: Record<string, unknown>[] = [];
   try {
     const chain = editions(b, id).editions;
-    const start = chain.find((e) => e.id === id)?.from;
+    // The cards of the rulings of plenums do not say from what day an edition applies.
+    const own = chain.find((e) => e.id === id);
+    const start = own && beginOf(own);
     if (!start) return [];
-    const before = chain.filter((e) => e.id !== id && e.from && e.from < start).sort((x, y) => y.from!.localeCompare(x.from!));
+    const before = chain.filter((e) => e.id !== id && beginOf(e) && beginOf(e) < start).sort((x, y) => beginOf(y).localeCompare(beginOf(x)));
     for (const e of before.slice(0, EARLIER_LOOKED_AT)) {
       const paragraph = label === undefined ? undefined : paragraphOfLabel(b, e.id, label);
       if (paragraph === null) continue;
       const labels = label === undefined ? undefined : [label, ...[...formerLabels(b, e.id)].filter(([, now]) => now === label).map(([old]) => old)];
       const total = incomingLinks(base, b, e.id, { from, labels }).reduce((n, f) => n + f.ids.length, 0);
-      if (total > (known < FEW_LINKS ? known : known * MANY_TIMES)) out.push({ id: e.id, valid_from: e.from, ...(paragraph === undefined ? {} : { paragraph }), total });
+      if (total > (known < FEW_LINKS ? known : known * MANY_TIMES)) out.push({ id: e.id, ...(e.from ? { valid_from: e.from } : { edition_date: e.editionDate }), ...(paragraph === undefined ? {} : { paragraph }), total });
     }
   } catch {
     // no index of editions: the links of this one are all there is to say

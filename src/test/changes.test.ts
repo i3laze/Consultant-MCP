@@ -130,3 +130,41 @@ test('points put in later have a number in brackets', () => {
   const text = actText(['7. Общее', '7(4). Новое', 'абзац', '8. Иное']);
   assert.deepEqual([...narrow(text, parseScope('7(4)')).values()].map((u) => u.lines.map((l) => l.at)), [[1, 2]]);
 });
+
+test('a sentence is compared within its own part, though it now stands in the next one', () => {
+  const [change] = compareTexts(
+    actText(['Статья 1. Штрафы', '6. Стоянка -', 'влечет штраф в размере 500 рублей.', '7. Движение -', 'влечет штраф в размере 5000 рублей.']),
+    actText(['Статья 1. Штрафы', '6. Стоянка -', 'влечет штраф в размере 5000 рублей.', '7. Движение -', 'влечет штраф в размере 7500 рублей.']),
+  );
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.part, p.was, p.now]), [
+    ['6', 'влечет штраф в размере 500 рублей.', 'влечет штраф в размере 5000 рублей.'],
+    ['7', 'влечет штраф в размере 5000 рублей.', 'влечет штраф в размере 7500 рублей.'],
+  ]);
+});
+
+test('renumbered parts keep their text, a new one is new', () => {
+  const [change] = compareTexts(
+    actText(['Статья 1. Счет', '1. Первая часть о порядке учета товаров.', '2. Вторая часть о сроках хранения товаров.', 'Абзац второй части.']),
+    actText(['Статья 1. Счет', '1. Первая часть о порядке учета товаров.', '2. Утверждает правила уполномоченная служба.', '3. Вторая часть о сроках хранения товаров.', 'Абзац второй части.']),
+  );
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.part, p.was?.slice(0, 9), p.now?.slice(0, 12)]), [['2', undefined, '2. Утверждае'], ['3', '2. Вторая', '3. Вторая ча']]);
+});
+
+test('an inserted paragraph does not take the old text of the next one', () => {
+  const old = 'Положения настоящего пункта применяются также при проведении капитального строительства объектов.';
+  const added = 'Положения настоящего пункта применяются при получении средств в виде капитального гранта из бюджета.';
+  const now = 'Положения настоящего пункта применяются также при приобретении имущества, проведении капитального строительства объектов.';
+  const [change] = compareTexts(actText(['Статья 1. Налог', old]), actText(['Статья 1. Налог', added, now]));
+  assert.deepEqual(changedParagraphs(change, 1000).map((p) => [p.was, p.now]), [[undefined, added], [old, now]]);
+});
+
+test('annexes of an act without articles, their notes and the cells of their tables', () => {
+  const table = (x: string): string[] => ['1. Общие положения.', 'Приложение N 1(1)', 'Год', 'Срок', '2019', '6 месяцев', '2020', '12 месяцев', '2021', x, '2022', '30 месяцев'];
+  const scope = parseScope('приложение N 1(1)');
+  const before = actText(table('18 месяцев'));
+  const after = actText(table('30 месяцев'), new Map([[2, 'Список изменяющих документов (в ред. Постановления Правительства РФ от 05.11.2026 N 1458)']]));
+  assert.equal(present(after, scope).length, 1);
+  const [change] = compareTexts(narrow(before, scope), narrow(after, scope));
+  assert.deepEqual(change.acts, ['от 05.11.2026 N 1458']);
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.was, p.now]), [['2021 | 18 месяцев', '2021 | 30 месяцев']]);
+});
