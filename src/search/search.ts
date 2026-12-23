@@ -109,6 +109,29 @@ const MAX_STEM_FORMS = 20000;
 /** Double quotes of every kind a user or a chat may type; they mark a phrase. */
 const QUOTES = /["«»“”„]/g;
 
+/** Alternatives joined by "|": each a block in parentheses, a phrase in quotes or a word. */
+const OPERAND = '(?:\\([^()]*\\)|["«“„][^"«»“”„()]*["»”]|[^\\s"«»“”„()|]+)';
+const JOINED = new RegExp(`${OPERAND}(?:\\s*\\|\\s*${OPERAND})+`, 'g');
+const PHRASE = /^["«“„]\s*\S+\s+\S/;
+
+/**
+ * «"неустойка снижена"|"неустойка уменьшена"» means either phrase, as «("…")|("…")» does: "|" alone would join the last
+ * word of one with the first word of the other. A block that holds nothing but such alternatives loses its parentheses.
+ */
+function phraseAlternatives(query: string): string {
+  const joined = (text: string): string =>
+    text.replace(JOINED, (chain) => {
+      const operands = chain.match(new RegExp(OPERAND, 'g')) ?? [];
+      if (operands.every((o) => o.startsWith('(')) || !operands.some((o) => PHRASE.test(o) || o.startsWith('('))) return chain;
+      return operands.map((o) => (o.startsWith('(') ? o : `(${o})`)).join('|');
+    });
+  const bare = query.replace(/(?<!\|\s*)\(([^()]*)\)(?!\s*\|)/g, (block, inner: string) => {
+    const out = joined(inner.trim());
+    return out !== inner.trim() && !out.replace(/\([^()]*\)/g, '').replace(/[\s|]/g, '') ? out : block;
+  });
+  return joined(bare);
+}
+
 /**
  * A query as people write it, made of words the index holds. Letters and digits are separate words there, one after
  * another: «305-ЭС23-2969» becomes «"305 ЭС 23 2969"», «товаров,» loses its comma, a lone dash or № is dropped.
@@ -121,7 +144,7 @@ export function tidyQuery(query: string): string {
     if (/^\*|\*[\p{L}\p{N}*]/u.test(word)) return [word];
     return word.match(/(?:\p{L}+|\p{N}+)\*?/gu) ?? [];
   };
-  return query.replace(/["«»“”„()]|[^\s"«»“”„()]+/g, (token) => {
+  return phraseAlternatives(query).replace(/["«»“”„()]|[^\s"«»“”„()]+/g, (token) => {
     if (token === '(' || token === ')') {
       depth += token === '(' ? 1 : -1;
       return token;

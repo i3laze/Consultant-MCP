@@ -8,6 +8,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { Library, type Base } from './base/base.js';
 import * as fs from 'node:fs';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import * as path from 'node:path';
 import type { Bank } from './base/bank.js';
 import { unpackDate } from './format/dates.js';
@@ -27,7 +29,7 @@ import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
-import { changedParagraphs, changeHistory, parseScope, type EditionChanges } from './index/changes.js';
+import { changedParagraphs, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
 import { actRank, definitionIn, findTerms, isGlossary, type Term } from './index/terms.js';
 import { editions, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
@@ -37,7 +39,7 @@ import { outline, unitRange, type Unit } from './outline.js';
 import { contentsOf, notesOf } from './index/annotations.js';
 import { attachmentsOf, type Attachment } from './index/attachments.js';
 import { fileText } from './format/filetext.js';
-import { FACETS, FACET_FIELDS, findRubrics, looserTexts, rubricatorOf, type Facet, type Rubric } from './index/rubricator.js';
+import { FACETS, FACET_FIELDS, findRubrics, looserTexts, rubricatorOf, sameSense, type Facet, type Rubric } from './index/rubricator.js';
 import {
   changelog,
   FEEDBACK_REPO,
@@ -149,6 +151,7 @@ class CallError extends Error {}
 /** Tool bodies throw plain errors; the model gets them as an error result instead of a protocol failure. */
 function guarded<A>(fn: (args: A) => unknown | Promise<unknown>): (args: A) => Promise<Content> {
   return async (args) => {
+    calls++;
     try {
       return reply(await fn(args));
     } catch (e) {
@@ -156,8 +159,28 @@ function guarded<A>(fn: (args: A) => unknown | Promise<unknown>): (args: A) => P
       const message = (e as Error).message;
       if (!(e instanceof CallError) && lib.bases.some((b) => lib.updating(b))) return fail(`${UPDATING} (${message})`);
       return fail(message);
+    } finally {
+      calls--;
+      restLater();
     }
   };
+}
+
+/** Without a call for this long the tables read from the databases (300 MB and more) are let go; reading them again takes under a second. */
+const REST_MS = Number(process.env.CONSULTANT_MCP_REST_MS) || 5 * 60_000;
+let calls = 0;
+let resting: NodeJS.Timeout | undefined;
+
+function restLater(): void {
+  clearTimeout(resting);
+  resting = setTimeout(() => {
+    if (calls || preparing) return restLater();
+    lib.release();
+    // An idle process collects nothing by itself.
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as (how: object) => void)({ type: 'major', execution: 'sync', flavor: 'last-resort' });
+  }, REST_MS);
+  resting.unref();
 }
 
 const UPDATING =
@@ -305,16 +328,22 @@ const STALE_DAYS = 70;
 
 /** Newest content date among the usable banks of a database, YYYY-MM-DD. */
 function baseCurrentAsOf(base: Base): string | null {
-  return (
+  // Every search says how old the database is: the 130 files are read again only after one of the database was written.
+  const last = lib.lastWrites().get(base) ?? 0;
+  const known = currentAsOf.get(base);
+  if (known?.last === last && !lib.updating(base)) return known.value;
+  const value =
     base
       .installedBanks()
       .filter((b) => !b.problem())
       .map((b) => b.snapshotDate())
       .filter((d): d is string => !!d)
       .sort()
-      .pop() ?? null
-  );
+      .pop() ?? null;
+  currentAsOf.set(base, { last, value });
+  return value;
 }
+const currentAsOf = new WeakMap<Base, { last: number; value: string | null }>();
 
 /** One line for the user when the database content is older than STALE_DAYS, else undefined. */
 function staleWarning(base: Base): string | undefined {
@@ -671,6 +700,7 @@ part(
         Object.assign(out, endedEdition(bank, h.id, card, !a.all_editions));
         const rubrics = cardRubrics(bank, h.id);
         if (rubrics.outcome.length) out.outcome = rubrics.outcome.map(ownName);
+        if (REFUSED_REVIEW.test(card.title)) out.review_refused = 'the Supreme Court did not take the case up: outcome is of the courts below';
         // Of the categories only those that were asked for: the title names the claims, the card has them all.
         const asked = rubrics.dispute.filter((p) => askedDisputes?.has(p));
         if (asked.length) out.dispute = asked.map(ownName);
@@ -844,10 +874,14 @@ part(
 
 /** The bank with the dictionary of terms. */
 const TERM_BANK = 'LAW';
+/** "(абзац введен Федеральным законом ...)" between the lines of a definition. */
+const AMENDED_NOTE = /^\s*\((?:абзац|в ред|пп?\. |часть|введен)/i;
 /** Acts looked at for the most weighty ones, terms shown with their acts, names of the longer terms. */
 const TERM_ACTS = 300;
 const TERMS_SHOWN = 3;
 const TERM_NAMES = 20;
+/** Acts named for each when more terms than TERMS_SHOWN were asked for. */
+const ACTS_OF_MANY = 2;
 const DEFINITION_CHARS = 700;
 
 part(
@@ -855,13 +889,16 @@ part(
   {
     inputSchema: {
       text: z.string().min(2),
-      limit: z.number().int().min(1).max(50).default(8),
+      limit: z.number().int().min(1).max(50).optional(),
     },
   },
-  guarded(({ text, limit }: { text: string; limit: number }) => {
+  guarded(({ text, limit: asked }: { text: string; limit?: number }) => {
+    const limit = asked ?? 8;
     const b = lib.findBank(TERM_BANK)?.bank;
     if (!b || b.problem()) throw new CallError(`the dictionary of terms is in the bank ${TERM_BANK} (Russia), which is not installed`);
     const { exact, others } = findTerms(b, text);
+    // Several terms hold the words: the limit asked for is one of terms, each with fewer acts.
+    const most = exact.length ? TERMS_SHOWN : Math.max(TERMS_SHOWN, Math.min(asked ?? 0, others.length, TERM_NAMES));
     const { hidden, nonCurrent, notInForce } = indexOf(b).requisites();
     const describe = (t: Term): Record<string, unknown> => {
       const ids = t.ids.filter((id) => !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id)).sort((x, y) => y - x);
@@ -873,14 +910,15 @@ part(
       return {
         term: t.name,
         acts_total: acts.length,
-        acts: acts.slice(0, limit).map(({ id: listed, card }) => {
+        acts: acts.slice(0, most > TERMS_SHOWN ? ACTS_OF_MANY : limit).map(({ id: listed, card }) => {
           // The edition the database calls current may have ended since its update.
           const id = card.editionTo && card.editionTo < today() ? (editions(b, listed).inForceId ?? listed) : listed;
           const paragraphs = b.paragraphs(id);
-          const at = definitionIn(paragraphs, t.name);
+          // The editors name the field of a term too: "Конфликт интересов судьи".
+          const at = definitionIn(paragraphs, t.name) ?? definitionIn(paragraphs, text);
           let words = at === undefined ? undefined : paragraphs[at];
           // A definition by a list goes on in the next paragraphs.
-          for (let k = (at ?? 0) + 1; words && /:\s*$|;\s*$/.test(words) && words.includes(':') && words.length < DEFINITION_CHARS && k < paragraphs.length; k++) words += ` ${paragraphs[k].trim()}`;
+          for (let k = (at ?? 0) + 1; words && /:\s*$|;\s*$/.test(words) && words.includes(':') && words.length < DEFINITION_CHARS && k < paragraphs.length; k++) if (!AMENDED_NOTE.test(paragraphs[k])) words += ` ${paragraphs[k].trim()}`;
           const url = urlOf(b, id, at);
           return {
             bank: b.name,
@@ -896,7 +934,7 @@ part(
     const shown: Term[] = [];
     const terms: Record<string, unknown>[] = [];
     for (const t of (exact.length ? exact : others).slice(0, TERM_NAMES)) {
-      if (terms.length >= TERMS_SHOWN) break;
+      if (terms.length >= most) break;
       shown.push(t);
       const described = describe(t);
       // Some terms are left with repealed acts only.
@@ -987,7 +1025,7 @@ function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { fa
     if (!text) continue;
     const all = targets.length ? rubricsOf(targets[0])?.[facet] : undefined;
     if (!all?.size) throw new CallError(NO_RUBRICS);
-    const named = findRubrics(all, text);
+    const named = facet === 'outcome' ? sameSense(findRubrics(all, text), text) : findRubrics(all, text);
     // The exact name of a result or a category means that one, not every rubric with these words in it:
     // "Сведения включены в РНП" stands in "Отказано во включении сведений в РНП" as well.
     const bare = (name: string): string => fold(name.replace(/^\d+(\.\d+)*\.?\s+/, ''));
@@ -1052,6 +1090,10 @@ function cardRubrics(b: Bank, id: number): { dispute: string[]; outcome: string[
   };
   return { dispute: names('dispute'), outcome: names('outcome') };
 }
+
+/** "Решение: В передаче дела в Судебную коллегию ... отказано": the outcome of the card is then that of the courts below. */
+const REFUSED_REVIEW = /В передаче (?:дела|жалобы|кассационной)[^.]*отказано/i;
+const REFUSED_NOTE = 'The Supreme Court refused to take the case up: outcome is that of the courts below, this ruling is no position of the Supreme Court on the merits.';
 
 /** The last name of a rubric path. */
 const ownName = (path: string): string => path.split(' > ').pop()!;
@@ -1195,6 +1237,7 @@ function cardView(b: Bank, id: number) {
     topics: c.topics.length ? c.topics : cardTopics(b, id),
     ...(dispute.length ? { dispute } : {}),
     ...(outcome.length ? { outcome } : {}),
+    ...(REFUSED_REVIEW.test(c.title) ? { review_refused: REFUSED_NOTE } : {}),
     ...statusOf(c),
     notes: c.notes,
     publication: c.publication,
@@ -1228,6 +1271,8 @@ function briefCard(bankName: string, id: number): Record<string, unknown> {
       edition_to: c.editionTo,
       dispute: dispute.map(ownName),
       outcome: outcome.map(ownName),
+      ...(REFUSED_REVIEW.test(c.title) ? { review_refused: REFUSED_NOTE } : {}),
+      files: safeAttachments(b, id).length,
       parties: s?.parties.filter((p) => !p.endsWith('(Иное лицо)')),
       ...Object.fromEntries(BRIEF_SECTIONS.map((name) => [name, s?.sections[name]])),
       link: url && markdownLink(c.title ?? `${b.name} ${id}`, url),
@@ -1647,9 +1692,9 @@ const CHANGED_ARTICLES = 80;
 
 async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { article?: string; since?: string; until?: string }): Promise<Record<string, unknown>> {
   const scope = q.article ? parseScope(q.article) : undefined;
-  if (scope && !scope.chapter && !scope.articles?.length) throw new CallError(`"${q.article}" is no number of an article or chapter`);
+  if (scope && !scope.chapters.length && !scope.articles.length) throw new CallError(`"${q.article}" is no number of an article or chapter`);
   const history = await changeHistory(b, chain.editions, { scope, since: q.since, until: q.until, timeLimit: HISTORY_TIME, maxEntries: HISTORY_EDITIONS });
-  if (scope && history.compared && !history.seen) {
+  if (scope && history.compared && !history.seen.size) {
     throw new CallError(`no ${q.article} in the editions compared${history.stoppedAt ? ` (back to ${history.stoppedAt})` : ''}. See read what=outline`);
   }
   const single = history.entries.length === 1;
@@ -1678,11 +1723,15 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
       edition_date: e.editionDate,
       ...(e.place === 'future' ? { place: e.place } : {}),
       // The notes of the article may name no act: then those that made this edition of the whole act.
-      ...(acts.length ? { amended_by: acts } : headingActs.length ? { edition_made_by: headingActs } : {}),
+      ...(acts.length
+        ? { amended_by: acts }
+        : headingActs.length
+          ? { edition_made_by: headingActs }
+          : { amended_by: null, amended_by_note: 'neither the notes in this text nor the heading name a new act: read around the paragraph, or the notes of the card' }),
     };
     const first = changes.length === 1 ? changes[0].now[0]?.at : undefined;
     const url = urlOf(b, e.id, first);
-    if (changes.length === 1 && (scope?.articles?.length === 1 || !changes[0].number)) return { ...head, ...kindOf(changes[0]), ...texts(changes[0]), url };
+    if (changes.length === 1 && ((scope?.articles.length === 1 && !scope.chapters.length) || !changes[0].number)) return { ...head, ...kindOf(changes[0]), ...texts(changes[0]), url };
     if (scope) return { ...head, articles: changes.map((c) => ({ article: c.number, ...kindOf(c), ...texts(c) })), url };
     const lists: Record<string, unknown> = {};
     const most = single ? Infinity : CHANGED_ARTICLES;
@@ -1694,6 +1743,11 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
     return { ...head, articles: lists, url };
   };
   const changes = history.entries.map(entry);
+  // Of several articles the answer lists those that changed: the others are named, or their absence reads as an oversight.
+  const asked = scope ? scopeNames(scope) : [];
+  const missing = history.compared ? asked.filter((s) => !history.seen.has(s)) : [];
+  const touched = new Set(history.entries.flatMap((e) => e.changes.map((c) => unitKey(c.number))));
+  const same = asked.length > 1 && changes.length ? (scope?.articles ?? []).filter((a) => !touched.has(a) && ![...touched].some((t) => t.startsWith(`${a}-`))).map((a) => a.replace(/-/g, '.')).filter((a) => !missing.includes(a)) : [];
   const unfinished = history.stoppedAt && `Editions valid from ${history.stoppedAt} and earlier are NOT compared yet: call again with until=${history.stoppedAt} for them.`;
   return {
     bank: b.name,
@@ -1706,6 +1760,8 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
     editions_compared: history.compared,
     ...(chain.complete ? {} : { note: 'only this document is known: the bank has no index of editions, so nothing could be compared' }),
     ...(unfinished ? { unfinished } : {}),
+    ...(missing.length ? { not_found: `${missing.join(', ')}: not in the editions compared, see read what=outline` } : {}),
+    ...(same.length ? { unchanged: same.join(', ') } : {}),
     ...(left ? { left_out: 'Some changes are not shown. For all of one edition call with since and until = its valid_from; article takes a number, several, or a chapter.' } : {}),
     // An empty list reads as "never changed".
     ...(changes.length || !history.compared ? { changes } : { result: unfinished ? 'no change in the editions compared so far; earlier ones are open' : 'the text is the same in all editions compared' }),
@@ -1720,7 +1776,7 @@ part(
       id: idArg,
       on_date: isoDate.optional().describe('Date to resolve the edition in force for, YYYY-MM-DD'),
       all: z.boolean().default(false).describe('List every edition; an act may have hundreds'),
-      article: z.string().max(200).optional().describe('When and how the text changed, newest first: number of an article ("95", "7.30.1"), several ("81, 193"), a chapter ("глава 26.2"), a point of an act without articles ("3.2")'),
+      article: z.string().max(200).optional().describe('When and how the text changed, newest first: number of an article ("95", "7.30.1"), several ("81, 193, глава 26.2"), a chapter, a point of an act without articles ("3.2")'),
       since: isoDate.optional().describe('What changed in the act in editions valid from this date on, article by article; with article, only that one'),
       until: isoDate.optional().describe('With article or since: only editions valid from this date or earlier'),
     },

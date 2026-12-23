@@ -100,8 +100,14 @@ function definitionScore(paragraph: string, matchers: Matcher[]): number {
     const after = paragraph.slice(last.index + last[0].length);
     const near = after.slice(0, VERB_WITHIN);
     // "5) term (short name) - text", also in quotes.
-    if (/^[\s"«(]*(?:(?:ст\. ?)?[\d.]+\)?|[а-я]\))?[\s"«]*$/i.test(before) && /^["»]?\s*(?:\([^)]*\)\s*)?[-–—]\s/.test(after)) return 3;
-    const instrumental = words.slice(i, i + n).every((w) => INSTRUMENTAL.test(w[0]));
+    const opens = /^[\s"«(]*(?:(?:ст\. ?)?[\d.]+\)?|[а-я]\))?[\s"«]*$/i.test(before);
+    if (opens && /^["»]?,?\s*(?:\([^)]*\)\s*)?[-–—]\s/.test(after)) return 3;
+    // Of "конфликтом интересов" one word only is in the case.
+    const instrumental = words.slice(i, i + n).some((w) => INSTRUMENTAL.test(w[0]));
+    // "Участник рынка, осуществляющий брокерскую деятельность, именуется брокером."
+    if (instrumental && /(?:имену|называ)[ею]тся\s+["«]?$/i.test(before) && /^["»]?\s*[.;]?\s*$/.test(after)) return 3;
+    // "Судьями являются лица, наделенные ..."
+    if (opens && instrumental && /^["»]?(?:\s+[\p{L}]+){0,4}\s+явля[ею]тся(?!\p{L})/iu.test(after) && !/(?<!\p{L})не\s+явля/iu.test(near)) best = Math.max(best, 2);
     // "Under children's placement is understood" defines the placement: the term itself has to be in the case.
     const under = /(^|\s)под\s+(?:(термином|понятием|словом|словами)\s+)?["«]?$/i.exec(before);
     if (under && (instrumental || under[2]) && /понима|подразумева/i.test(paragraph.slice(last.index))) return 3;

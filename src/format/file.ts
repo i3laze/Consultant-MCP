@@ -13,6 +13,14 @@ import * as fs from 'node:fs';
  */
 export const STAMP_TTL_MS = 1500;
 
+/** Files with an open descriptor. */
+const opened = new Set<DataFile>();
+
+/** Closes every file; each is opened again by its next read. */
+export function closeFiles(): void {
+  for (const f of [...opened]) f.close();
+}
+
 export class DataFile {
   private fd: number | undefined;
   private stamped: { at: number; value: string } | undefined;
@@ -24,7 +32,10 @@ export class DataFile {
   }
 
   private open(): number {
-    if (this.fd === undefined) this.fd = fs.openSync(this.path, 'r');
+    if (this.fd === undefined) {
+      this.fd = fs.openSync(this.path, 'r');
+      opened.add(this);
+    }
     return this.fd;
   }
 
@@ -68,6 +79,7 @@ export class DataFile {
     if (this.fd !== undefined) {
       fs.closeSync(this.fd);
       this.fd = undefined;
+      opened.delete(this);
     }
   }
 }

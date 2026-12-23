@@ -25,8 +25,10 @@ const F_STATUS = 56;
 const F_FINE_STATUS = 16;
 /** Lost force in fact; of a decision of the competition authority: declared unlawful by a court. */
 const STATUS_NOT_APPLIED = 61;
+/** No longer applied: its time or purpose has passed (a budget of a past year, an act that only amended others). */
+const STATUS_OUTLIVED = 33;
 /** Name of the stored requisites: another one when their content changes. */
-const STORED = 'req2';
+const STORED = 'req3';
 /** Status code of an act in force; acts with other codes are not (normative acts only carry this field). */
 const STATUS_IN_FORCE = 2;
 /** Status code of an act that had not taken effect on the day of the database update. */
@@ -152,7 +154,7 @@ export class BankIndex {
       // Some hundreds of acts, and the index of these dates is not a plain code section: their cards tell.
       if (code === STATUS_NOT_YET) for (const id of ids) begins.push(...this.beginning(id));
     }
-    for (const id of this.codeIds([F_FINE_STATUS], [STATUS_NOT_APPLIED])) notInForce.add(id);
+    for (const id of this.codeIds([F_FINE_STATUS], [STATUS_NOT_APPLIED, STATUS_OUTLIVED])) notInForce.add(id);
     const awaiting = { ids: Uint32Array.from(begins, (b) => b[0]), codes: Uint16Array.from(begins, (b) => b[1]) };
     let max = 0;
     // The first date field the bank has; a field it does not use may not parse as a code section at all.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { actText, bySuccession, changedParagraphs, changeHistory, compareTexts, narrow, parseScope, type Line } from '../index/changes.js';
+import { actText, bySuccession, changedParagraphs, changeHistory, compareTexts, narrow, parseScope, present, type Line } from '../index/changes.js';
 import { editions, type Edition } from '../index/editions.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -24,7 +24,7 @@ test('articles changed, added, repealed and removed, with the acts that did it',
   ]);
   assert.deepEqual([changes[0].was.map((l) => l.text), changes[0].now.map((l) => l.text)], [['Срок равен трем годам.'], ['Срок равен пяти годам.']], 'the note is not a change of the norm');
   const of = (scope: string) => compareTexts(narrow(actText(BEFORE), parseScope(scope)), narrow(actText(AFTER), parseScope(scope))).map((c) => c.number);
-  assert.deepEqual([of('2-1'), of('2'), of('ст. 1, 3'), of('глава 1')], [['2.1'], [], ['1', '3'], ['1', '2.1', '3', '4']]);
+  assert.deepEqual([of('2-1'), of('2'), of('ст. 1, 3'), of('глава 1'), of('3, глава 2'), of('глава 1 и 9')], [['2.1'], [], ['1', '3'], ['1', '2.1', '3', '4'], ['3'], ['1', '2.1', '3', '4']]);
 });
 
 test('an act without articles is compared as a whole; a new note alone is no change', () => {
@@ -84,4 +84,11 @@ test('the Civil Code: history of article 196', { skip: !law }, async () => {
   const cut = await changeHistory(law!, chain, { since: '2013-01-01', until: '2026-06-30', timeLimit: 60_000, maxEntries: 1 });
   assert.equal(cut.entries.length, 1);
   assert.ok(cut.stoppedAt! < '2026-06-10');
+});
+
+test('articles and chapters of one question, and which of them the text has', () => {
+  assert.deepEqual(parseScope('145, глава 26.2'), { articles: ['145'], chapters: ['26-2'] });
+  assert.deepEqual(parseScope('глава 26.2, 145'), { articles: ['145'], chapters: ['26-2'] });
+  assert.deepEqual(parseScope('главы 26.2 и 26.5; статья 145'), { articles: ['145'], chapters: ['26-2', '26-5'] });
+  assert.deepEqual(present(actText(AFTER), parseScope('2.1, 77, глава 1, глава 8')), ['2.1', 'глава 1']);
 });

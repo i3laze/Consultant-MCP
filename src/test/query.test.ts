@@ -51,3 +51,14 @@ test('numbers with hyphens and names with commas become words of the index', () 
 test('what the index understands is left alone, and so is a misplaced star', () => {
   for (const q of ['процент* (предварительной оплаты)|(предоплаты) поставк*', 'день|дня «срок договора»', '(а б) | (в)', '*слово', 'сл*во']) assert.equal(tidyQuery(q), q);
 });
+
+test('phrases joined by "|" are alternatives with or without parentheses', () => {
+  const both = ['неустойка снижена судом', 'неустойка уменьшена судом'];
+  const plain = (q: string) => expandAlternatives(tidyQuery(q)).map((s) => s.replace(/["«»]/g, ''));
+  assert.deepEqual(plain('"неустойка снижена"|"неустойка уменьшена" судом'), both);
+  assert.deepEqual(plain('("неустойка снижена" | "неустойка уменьшена") судом'), both);
+  assert.deepEqual(plain('("неустойка снижена")|"неустойка уменьшена" судом'), both);
+  assert.deepEqual(plain('«неустойка снижена»|пени'), ['неустойка снижена', 'пени']);
+  assert.deepEqual(phraseSpans(expandAlternatives(tidyQuery('"неустойка снижена"|"неустойка уменьшена"'))[1]), [[0, 1]]);
+  for (const q of ['"брокер"|"дилер" сделка', '(а б)|(в г) д', '"а б" "в г"']) assert.equal(tidyQuery(q), q);
+});

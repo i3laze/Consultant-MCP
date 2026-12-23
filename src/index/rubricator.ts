@@ -158,6 +158,19 @@ export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[
   });
 }
 
+/** Words that turn a result round: "отказано", "не выявлено". */
+const REFUSAL = /(?<!\p{L})(?:не|отказ\p{L}*)(?!\p{L})/iu;
+
+/**
+ * Results without those that say the opposite of what was asked: "удовлетворены" stands in "В удовлетворении ... отказано"
+ * as another form of the word. When nothing else is left the words did mean the refusal.
+ */
+export function sameSense(rubrics: Rubric[], text: string): Rubric[] {
+  if (REFUSAL.test(text)) return rubrics;
+  const kept = rubrics.filter((r) => !REFUSAL.test(r.name));
+  return kept.length ? kept : rubrics;
+}
+
 const loaded = new Map<string, { stamp: string; rubricator: Rubricator | undefined }>();
 
 /** The rubricator of the installation whose BASE folder is `baseDir`; undefined when it has none that can be read. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { FACET_FIELDS, findRubrics, parseRubricator, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
+import { FACET_FIELDS, findRubrics, parseRubricator, sameSense, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
 import { indexOf } from '../search/bankindex.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -67,4 +67,12 @@ test('subjects of an act come from the index', { skip }, () => {
   const law = base!.bank('LAW')!;
   const names = indexOf(law).codesOf(FACET_FIELDS.topic, 62474).map((c) => rubricator!.topic.get(c)!.name);
   assert.ok(names.includes('6.2.8.5. Средний заработок'), names.join('; '));
+});
+
+test('a refusal is not found by the words of a success', () => {
+  const names = ['Исковые требования удовлетворены полностью', 'В удовлетворении исковых требований отказано', 'Нарушение не выявлено'];
+  const all = names.map((name, code) => ({ code, level: 1, name, path: [name] }) as Rubric);
+  const left = (text: string) => sameSense(all, text).map((r) => r.code);
+  assert.deepEqual([left('удовлетворены'), left('отказано'), left('не выявлено')], [[0], [0, 1, 2], [0, 1, 2]]);
+  assert.deepEqual(sameSense(all.slice(1), 'удовлетворении').length, 2, 'nothing else is left');
 });

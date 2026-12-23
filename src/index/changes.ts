@@ -93,26 +93,48 @@ export function actText(paragraphs: string[]): ActText {
 
 /** The part of an act a question is about: articles, a chapter, or a point of an act without articles. */
 export interface Scope {
-  articles?: string[];
-  chapter?: string;
+  articles: string[];
+  chapters: string[];
 }
 
-/** "193", "81, 193", "глава 26.2". */
+/** "193", "81, 193", "глава 26.2", "145, глава 26.2", "главы 26.2, 26.5". */
 export function parseScope(text: string): Scope {
-  const chapter = /^(?:глава|гл\.?)\s*(\S+)$/i.exec(text.trim());
-  if (chapter) return { chapter: unitKey(chapter[1].replace(/\.$/, '')) };
-  const articles = text.split(/[,;]/).map((s) => unitKey(s.trim().replace(/^(?:статья|статьи|ст\.?|пункт|п\.)\s*/i, '')));
-  return { articles: articles.filter(Boolean) };
+  const out: Scope = { articles: [], chapters: [] };
+  let into = out.articles;
+  for (const s of text.split(/[,;]|\s+и\s+/)) {
+    const [, word = '', number] = /^\s*(глав[аыу]|гл\.?|стать[яию]|ст\.?|пункты?|п\.)?\s*(.*?)\s*$/i.exec(s)!;
+    const key = unitKey(number.replace(/\.$/, ''));
+    if (!key) continue;
+    // "главы 26.2, 26.5": the plural goes on, "глава 26.2, 145" does not.
+    const chapter = /^гл/i.test(word);
+    if (word) into = chapter ? out.chapters : out.articles;
+    into.push(key);
+    if (chapter && !/^главы$/i.test(word)) into = out.articles;
+  }
+  return out;
+}
+
+/** The articles and chapters of the scope as they are written in an answer. */
+export const scopeNames = (scope: Scope): string[] => [...scope.articles, ...scope.chapters.map((c) => `глава ${c}`)].map((s) => s.replace(/-/g, '.'));
+
+/** The articles and chapters of the scope that the text has, as they were asked about. */
+export function present(text: ActText, scope: Scope): string[] {
+  const units = [...text].filter(([n]) => n);
+  const whole = text.size === 1 ? text.get('') : undefined;
+  return [
+    ...scope.articles.filter((a) => units.some(([n]) => unitKey(n) === a) || whole?.lines.some((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`))),
+    ...scope.chapters.filter((c) => units.some(([, u]) => unitKey(u.chapter) === c)).map((c) => `глава ${c}`),
+  ].map((s) => s.replace(/-/g, '.'));
 }
 
 /** What of the text the scope covers. */
 export function narrow(text: ActText, scope: Scope): ActText {
   const out: ActText = new Map();
-  const { articles, chapter } = scope;
-  for (const [n, u] of text) if (n && (chapter !== undefined ? unitKey(u.chapter) === chapter : articles?.includes(unitKey(n)))) out.set(n, u);
+  const { articles, chapters } = scope;
+  for (const [n, u] of text) if (n && (chapters.includes(unitKey(u.chapter)) || articles.includes(unitKey(n)))) out.set(n, u);
   const whole = text.size === 1 ? text.get('') : undefined;
   // No articles: the points asked about, with those below them.
-  if (whole && articles) {
+  if (whole) {
     for (const a of articles) {
       const lines = whole.lines.filter((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`));
       if (lines.length) out.set(a.replace(/-/g, '.'), { ...whole, lines, acts: new Set() });
@@ -327,8 +349,8 @@ export interface History {
   compared: number;
   /** Begin of the newest edition that was not compared for want of time or room; undefined when all were. */
   stoppedAt?: string;
-  /** Whether the articles asked about stood in any of the texts read. */
-  seen: boolean;
+  /** Which of the articles and chapters asked about stood in any of the texts read. */
+  seen: Set<string>;
 }
 
 /** An article is the same through most editions: this many are skipped at once when both ends of the stretch agree. */
@@ -359,7 +381,7 @@ export async function changeHistory(
   q: { scope?: Scope; since?: string; until?: string; timeLimit: number; maxEntries: number },
 ): Promise<History> {
   const list = bySuccession(chain);
-  const out: History = { entries: [], compared: 0, seen: false };
+  const out: History = { entries: [], compared: 0, seen: new Set() };
   // Own time counts, not that of the calls served in between; those may not hold the answer for ever either.
   const started = performance.now();
   let spent = 0;
@@ -370,9 +392,9 @@ export async function changeHistory(
       const whole = textOf(bank, list[i].id);
       // Of a scope little is kept; whole texts are two at a time.
       if (!q.scope && kept.size > 1) kept.clear();
+      if (q.scope) for (const s of present(whole, q.scope)) out.seen.add(s);
       kept.set(i, (known = { text: q.scope ? narrow(whole, q.scope) : whole, acts: whole.get('')?.acts ?? new Set() }));
     }
-    out.seen ||= !q.scope || known.text.size > 0;
     return known;
   };
   let top = list.length - 1;

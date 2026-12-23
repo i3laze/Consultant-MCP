@@ -42,7 +42,7 @@ type Layout = 'act' | 'practice' | 'material';
 
 /** A short value that decodes as a packed date. */
 function isDate(v: Buffer | undefined): boolean {
-  return !!v && v.length <= 4 && dateField(v) !== null;
+  return !!v && !(v.length % 2) && dateField(v) !== null && (v.length <= 4 || datesField(v).length === v.length / 2);
 }
 
 function layoutOf(f: Map<number, Buffer>): Layout {

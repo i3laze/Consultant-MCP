@@ -52,7 +52,9 @@ test('every bank has a number of its own in link keys', { skip: !available }, ()
 test('a bank without text links of its own still has a key number', { skip: !available }, () => {
   const psr = bank('PSR');
   assert.notEqual(linkKeyNumber(base!, psr), undefined);
-  const [links] = incomingLinks(base!, psr, 98219, { from: [psr] });
+  // A monthly update rewrites this document: whatever it links to in its own bank, the newest of it here.
+  const target = Math.max(...outgoingLinks(base!, psr, 2556).filter((l) => l.targetBank === 'PSR').map((l) => l.targetId));
+  const [links] = incomingLinks(base!, psr, target, { from: [psr] });
   assert.ok(links.ids.includes(2556));
 });
 

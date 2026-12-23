@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Bank } from './bank.js';
 import { readSettings, writeSettings } from '../config.js';
-import { STAMP_TTL_MS } from '../format/file.js';
+import { closeFiles, STAMP_TTL_MS } from '../format/file.js';
 
 const BANK_NAME = /^[A-Z0-9_]+$/;
 
@@ -49,6 +49,11 @@ export class Base {
         this.banks.delete(name);
       }
     }
+  }
+
+  /** Forgets the banks and with them every table kept for one (they hang on the Bank object). */
+  release(): void {
+    this.banks.clear();
   }
 
   /** Banks named in BASELIST.CFG, whether or not their files are on disk. */
@@ -152,6 +157,12 @@ export class Library {
   updating(base: Base): boolean {
     const last = this.lastWrites().get(base) ?? 0;
     return Date.now() - last < UPDATE_QUIET_MS;
+  }
+
+  /** Forgets everything read from the databases; the next call reads what it needs again. */
+  release(): void {
+    for (const base of this.opened) base.release();
+    closeFiles();
   }
 
   private writes: { at: number; value: Map<Base, number> } | undefined;

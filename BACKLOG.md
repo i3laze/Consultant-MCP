@@ -8,6 +8,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   other alternations such as день / дня are not joined. The native program also joins derived words
   (убыток + убыточный) and may differ by a few percent; homographs of other parts of speech can be joined
   (ПРАВ → ПРАВАЯ). Synonyms of the native program are not reproduced.
+- Everyday words do not find the law - d303. Measured on six questions, 50 results each: for four the wanted act is not among the
+  documents found at all (the КоАП has no «камера», the consumer law no «маркетплейс»), so another order cannot help; for
+  «размер алиментов», «отпуск без сохранения заработной платы» it is found. Related: a title of common words finds
+  articles before the act itself («ФСБУ "Основные средства"», f909).
 - Files of the database that are known but not used. NX3 / RX3 field 243 (COMMON_INDEX_OGL): word index of the
   contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
@@ -24,8 +28,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Status of a document: NX1 field 16 is finer than 56, which counts 33, 37, 38 and 61 as in force; the card has the fine code
   in its field 56. 61 = not applied: 13,001 decisions of the competition authority (PAS) that a court declared unlawful,
   14,760 acts of LAW that lost force in fact. 37 = a court decision changed or repealed in part (6,384 in SOCN). 33 = lost its
-  meaning (59,159 in LAW). `search` shows the code of the card in words; 61 counts as not in force, 33 does not
-  (acts whose time has passed, superseded editions). Why a document is not in force stands in card
+  meaning (59,159 in LAW). `search` shows the code of the card in words; 61 and 33
+  count as not in force. Why a document is not in force stands in card
   field 43 ("... данное постановление отменено, дело передано ..."; nearly all repealed decisions of the courts, 387 of 452 looked at in ARB), for
   37 in the notes (3): both are shown as status_reason.
 - Other fields of the cards, not used: 86, 90 and 286 name documents of other banks ("Б=ARB_Д=628569"): 86 the act of the
@@ -58,6 +62,11 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- A party that is claimant and defendant at once, a title that contradicts the text - f909, f428. Errors of the database.
+- `outcome` of another claim of the same case - f428. The classifier marks the case, not the claim; the description says so.
+- The drawing of a form among the changes of an order - f909. Nothing marks it off from the text; `article` or a later `since` narrows the answer.
+- Limits of a past year in a chronicle under a fresh date - f909. The date is that of the document; the paragraph names the year.
+- The term «субъект персональных данных» - 7a12. The dictionary of the editors does not have it, and the answer says it is incomplete.
 - A brief list without snippets - e874, c081, 297d. The large answers were asked for with limit=30..40; `card` with `items`
   compares cases.
 - Another order of forms by the party and the action in the title - 297d. One case, and a more exact title found the form.

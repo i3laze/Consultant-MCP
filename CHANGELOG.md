@@ -5,6 +5,22 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.4.0 (2026-12-23)
+
+- `outcome` «удовлетворены» no longer finds refusals («В удовлетворении … отказано»); «отказано» finds them as before.
+- `"фраза один"|"фраза два"` in a query means either phrase, without parentheses. Until now it was read as something else
+  and lost most of the documents without a word.
+- `editions`: `article` takes articles and chapters together («145, глава 26.2»; the chapter was ignored and the answer said
+  that nothing had changed). `unchanged` names the articles asked about that did not change, `not_found` those the act does
+  not have, and `amended_by_note` says when the text names no amending act.
+- `in_force=true` also leaves out acts whose time or purpose has passed: the budget of a past year, an act that only amended others.
+- `review_refused` = the Supreme Court refused to take the case up: `outcome` is then that of the courts below and the ruling
+  is no position of the Supreme Court.
+- `vocabulary field=term` recognises more definitions («Судьями являются…», «именуется брокером», «Под конфликтом
+  интересов… понимается») and shows as many terms as `limit` asks for.
+- `card` with `items` says how many files are attached; court decisions with several dates have their date, number and court.
+- After five minutes without a call the server gives its memory back: about 60 MB instead of 500 and more.
+
 ## 1.3.0 (2026-12-23)
 
 - `search` finds by the classifier of the database, without guessing words: `dispute` (category of a court case,
