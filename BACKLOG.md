@@ -87,8 +87,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
 - `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
-- A mark on a consultation whose norm has changed since - 2728, 1863, 6511. No field tells it, but the notes of the article it links to do: measured on 150 answers,
-  33 had such an article, 30 of the 45 older than the current year, 3 of the 105 newer; 4 of 5 answers that misled an agent are caught. 0.1 s per answer, up to 3.5 s for the first search on a subject. A reminder (`old_answers`) was taken out again - 18ae: it came with
+- A mark on a consultation whose norm has changed since - 2728, 1863, 6511. Measured, waits for a decision. No field tells it, but the notes of
+  the article it links to do. Of 150 answers 33 link to an article changed later (30 of the 45 from before this year). The text had really changed
+  in all 106 links so found, 5 of 94 others were missed. In 14 of the 33 the very paragraph linked changed, in 9 the article linked as a whole, in
+  10 only another part of it. About 0.1 s per answer. A changed article does not prove the answer wrong. A reminder (`old_answers`) was taken out again - 18ae: it came with
   every search and said nothing of the answer at hand.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.
