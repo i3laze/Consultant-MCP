@@ -37,18 +37,39 @@ export function hasConditions(q: RequisiteQuery): boolean {
 /** "Судьи Ивановой": what may stand before the name. */
 const BEFORE_A_JUDGE = /^(?:(?:МИРОВ[А-Я]+|ПРЕДСЕДАТЕЛЬСТВУЮЩ[А-Я]+|СУДЬ[А-Я]+|СУДЕЙ|СУДЬЯ-ДОКЛАДЧИК)[\s:]+)+/;
 
-/** The nominative of a surname in another case, where its ending leaves no doubt: "ИВАНОВОЙ" is no man's name. */
-function nominativeSurname(s: string): string | undefined {
-  if (/(?:ОВ|ЕВ|ИН|ЫН)ОЙ$/.test(s)) return `${s.slice(0, -2)}А`;
-  if (/(?:ОВ|ЕВ|ИН|ЫН)ЫМ$/.test(s)) return s.slice(0, -2);
-  if (/(?:СК|ЦК)(?:ОГО|ОМУ)$/.test(s)) return `${s.slice(0, -3)}ИЙ`;
-  if (/(?:СК|ЦК)ИМ$/.test(s)) return `${s.slice(0, -2)}ИЙ`;
-  if (/(?:СК|ЦК)ОЙ$/.test(s)) return `${s.slice(0, -2)}АЯ`;
-  return undefined;
+/**
+ * The nominatives a surname in another case may have, where its ending leaves no doubt: "ИВАНОВОЙ" is no man's name.
+ * After "судьи" the name stands in the genitive, and "ИВАНОВА" is then a man.
+ */
+function nominatives(s: string, oblique: boolean): string[] {
+  if (/(?:ОВ|ЕВ|ИН|ЫН)ОЙ$/.test(s)) return [`${s.slice(0, -2)}А`];
+  if (/(?:ОВ|ЕВ|ИН|ЫН)ЫМ$/.test(s)) return [s.slice(0, -2)];
+  if (/(?:ОВ|ЕВ|ИН|ЫН)У$/.test(s)) return [s.slice(0, -1), `${s.slice(0, -1)}А`];
+  if (/(?:СК|ЦК)(?:ОГО|ОМУ)$/.test(s)) return [`${s.slice(0, -3)}ИЙ`];
+  if (/(?:СК|ЦК)ИМ$/.test(s)) return [`${s.slice(0, -2)}ИЙ`];
+  if (/(?:СК|ЦК)ОЙ$/.test(s)) return [`${s.slice(0, -2)}АЯ`];
+  // "ДУБРАВЫ", "ДУБРАВУ", "ДУБРАВОЙ".
+  const a = /^(.{2,}[БВГДЖЗКЛМНПРСТФХЦЧШЩ])(?:Ы|У|ОЙ)$/.exec(s);
+  if (a) return [`${a[1]}А`, ...(oblique && s.endsWith('У') ? [a[1]] : [])];
+  return oblique && /[БВГДЖЗКЛМНПРСТФХЦЧШЩ]А$/.test(s) ? [s.slice(0, -1)] : [];
 }
 
-/** One test for every judge named: "Осинова Ю.А., Дубрава Д.И." asks for both. */
-export function judgeTests(text: string): ((folded: string) => boolean)[] {
+/** The same for the two halves of "ОСИНОВЫМ-КОВАЛЕНКО". */
+function readings(surname: string, oblique: boolean): string[] {
+  return surname.split('-').reduce<string[]>((done, half) => done.flatMap((d) => [half, ...nominatives(half, oblique)].map((h) => (d ? `${d}-${h}` : h))), ['']);
+}
+
+/** Whether two names differ by one letter at most: changed, missing or put in. */
+function oneLetterApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y.slice(1) || x === y.slice(1) || x.slice(1) === y;
+}
+
+/** The judges named: "Осинова Ю.А., Дубрава Д.И." are two. */
+export function judgeNames(text: string): string[] {
   const names: string[] = [];
   for (const s of fold(text).replace(BEFORE_A_JUDGE, '').split(/[,;]|\sИ\s/)) {
     const name = s.trim().replace(BEFORE_A_JUDGE, '');
@@ -58,22 +79,30 @@ export function judgeTests(text: string): ((folded: string) => boolean)[] {
     // "Иванова А.Б. Петрова В.Г."
     else names.push(...name.split(/(?<=\s[А-Я]\.\s?[А-Я]\.)\s+(?=[А-Я]{2})/));
   }
-  return (names.length ? names : ['']).map((n) => judgeTest(n, text));
+  return names.length ? names : [''];
+}
+
+/** One test for every judge named. A name after "~" stands for those a letter apart, and for half of a double one. */
+export function judgeTests(text: string): ((folded: string) => boolean)[] {
+  const oblique = /(?<![А-Я])СУДЬ(?:И|Е|Ю|ЕЙ)\s(?!.*:)/.test(fold(text));
+  return judgeNames(text).map((n) => judgeTest(n, text, oblique));
 }
 
 /** "Осинова И.В.", "Осинова Ирина Викторовна", "Осинова", "Осин*": the surname first, any initials known must agree. */
-function judgeTest(name: string, text: string): (folded: string) => boolean {
+function judgeTest(name: string, text: string, oblique: boolean): (folded: string) => boolean {
   const [surname, ...given] = name.match(/[А-Я]+(?:-[А-Я]+)*/g) ?? [];
   if (!surname || surname.length < 2) throw new Error(`judge "${text}": give the surname first, then the initials: "Иванова А.Б."`);
   const initials = given.slice(0, 2).map((g) => g[0]).join('');
-  const other = nominativeSurname(surname);
+  const own = new Set(readings(surname, oblique));
+  const near = name.startsWith('~');
   const begins = name.startsWith(`${surname}*`);
   return (v) => {
     // "АРБИТРАЖНЫЙ СУД ... / ЛАЗАРЕВА И.В."
     const name = v.slice(v.lastIndexOf(' / ') + 1).trim().replace(/^\/ /, '');
-    const [own, ...rest] = name.match(/[А-Я]+(?:-[А-Я]+)*/g) ?? [];
-    if (!own) return false;
-    return (begins ? own.startsWith(surname) : own === surname || own === other) && rest.map((r) => r[0]).join('').startsWith(initials);
+    const [its, ...rest] = name.match(/[А-Я]+(?:-[А-Я]+)*/g) ?? [];
+    if (!its) return false;
+    const fits = near ? [its, ...its.split('-')].some((s) => oneLetterApart(s, surname)) : begins ? its.startsWith(surname) : own.has(its);
+    return fits && rest.map((r) => r[0]).join('').startsWith(initials);
   };
 }
 
@@ -88,20 +117,30 @@ const isMagistrate = (words: string[]): boolean => words.some((w) => /^МИРО�
 function isCourtWord(w: string, h: string): boolean {
   if (h.startsWith(w)) return true;
   if (/^СУД(?:А|У|ОМ|Е)$/.test(w)) return h === 'СУД';
+  // "Татарстана", "Карелии": the database has "РЕСПУБЛИКИ ТАТАРСТАН", "РЕСПУБЛИКИ КАРЕЛИЯ".
+  if ((h.length > 3 && w === `${h}А`) || (w.endsWith('ИИ') && h === `${w.slice(0, -1)}Я`)) return true;
   const adjective = /^(.{3,})(?:ОГО|ЕГО|ОМУ|ЕМУ|ЫМ|ИМ|ОМ|ЕМ)$/.exec(w);
   if (adjective) return ['ИЙ', 'ЫЙ', 'ОЙ'].some((e) => h === adjective[1] + e);
   return ['РЕСПУБЛИК', 'ОБЛАСТ', 'КРА', 'ОКРУГ'].some((r) => REGION_WORD.test(w) && REGION_WORD.test(h) && w.startsWith(r) && h.startsWith(r));
 }
+
+/** Courts as lawyers write them. */
+const SHORT_COURTS: [RegExp, string][] = [
+  [/(?<![А-Я])МОСГОРСУД[А-Я]*/g, 'МОСКОВСКИЙ ГОРОДСКОЙ СУД'],
+  [/(?<![А-Я])АСГМ(?![А-Я])/g, 'АРБИТРАЖНЫЙ СУД Г. МОСКВЫ'],
+  [/(?<![А-Я])АС(?![А-Я])/g, 'АРБИТРАЖНЫЙ СУД'],
+  [/(?<![А-Я])СПБ(?![А-Я])/g, 'САНКТ-ПЕТЕРБУРГА'],
+  [/(?<![А-Я])ЛО(?![А-Я])/g, 'ЛЕНИНГРАДСКОЙ ОБЛАСТИ'],
+  [/(?<![А-Я])ХМАО(?![А-Я])/g, 'ХАНТЫ-МАНСИЙСКОГО АВТОНОМНОГО ОКРУГА'],
+  [/(?<![А-Я])ЯНАО(?![А-Я])/g, 'ЯМАЛО-НЕНЕЦКОГО АВТОНОМНОГО ОКРУГА'],
+];
 
 /**
  * All the words of the name, as beginnings: "перовский районный". The database writes a court in its own way: "г." for
  * "города", no city for the district courts of Moscow, the region in brackets or not at all.
  */
 export function courtTest(text: string): (folded: string) => boolean {
-  const given = fold(text)
-    .replace(/(?<![А-Я])МОСГОРСУД[А-Я]*/g, 'МОСКОВСКИЙ ГОРОДСКОЙ СУД')
-    .replace(/(?<![А-Я])АС(?![А-Я])/g, 'АРБИТРАЖНЫЙ СУД')
-    .match(COURT_WORDS) ?? [];
+  const given = SHORT_COURTS.reduce((s, [short, full]) => s.replace(short, full), fold(text)).match(COURT_WORDS) ?? [];
   if (!given.length) throw new Error(`first_court "${text}": give words of the name of the court`);
   if (isMagistrate(given)) return (v) => v.startsWith('МИРОВОЙ СУДЬЯ');
   const words = given.map((w, i) => ({ w, next: given[i + 1] ?? '' })).filter(({ w }) => !CITY_SIGN.test(w) && w !== 'И' && w !== 'ПО' && w !== 'РФ');
@@ -112,7 +151,8 @@ export function courtTest(text: string): (folded: string) => boolean {
     const has = v.match(COURT_WORDS) ?? [];
     const regional = has.some((h) => REGION_WORD.test(h));
     const bare = !regional && !has.some((h) => CITY_SIGN.test(h)) && has.some((h) => /^РАЙОНН|^ГОРОДСК/.test(h));
-    const city = has.some((h) => CITY_SIGN.test(h));
+    // The region is left out for a city that was named: "Московская область" is not the city of Moscow, nor is any other.
+    const city = has.some((h, i) => CITY_SIGN.test(h) && words.some((x) => !region.has(x) && !KIND_OF_COURT.test(x.w) && isCourtWord(x.w, has[i + 1] ?? '')));
     return words.every((x) => {
       const found = has.some((h, i) => {
         // "Тверской районный" is not a district court of the region of Tver.

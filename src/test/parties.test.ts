@@ -2,12 +2,42 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
 import { indexOf } from '../search/bankindex.js';
+import { latestNote } from '../index/outdated.js';
 import { isParty, parseParty } from '../search/parties.js';
 import { courtTest, judgeTests } from '../search/requisites.js';
 
 // Only federal court practice lists participants; the index test is skipped on machines without it.
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const bank = Base.resolveBaseDir(ROOT) ? new Base(ROOT).bank('RAPS001') : undefined;
+
+test('a court is one of the region asked for', () => {
+  const novosibirsk = courtTest('Арбитражный суд Новосибирской области');
+  assert.ok(novosibirsk('АРБИТРАЖНЫЙ СУД НОВОСИБИРСКОЙ ОБЛАСТИ'));
+  assert.ok(!novosibirsk('АРБИТРАЖНЫЙ СУД Г. МОСКВЫ'));
+  assert.ok(!novosibirsk('АРБИТРАЖНЫЙ СУД ГОРОДА СЕВАСТОПОЛЯ'));
+  assert.ok(!courtTest('Ленинский районный суд Тульской области')('ЛЕНИНСКИЙ РАЙОННЫЙ СУД Г. ПЕРМИ'));
+  assert.ok(courtTest('Ленинский районный суд г. Воронежа Воронежской области')('ЛЕНИНСКИЙ РАЙОННЫЙ СУД Г. ВОРОНЕЖА'));
+  assert.ok(courtTest('АСГМ')('АРБИТРАЖНЫЙ СУД Г. МОСКВЫ'));
+  assert.ok(!courtTest('АСГМ')('АРБИТРАЖНЫЙ СУД МОСКОВСКОЙ ОБЛАСТИ'));
+  assert.ok(courtTest('Арбитражный суд СПб и ЛО')('АРБИТРАЖНЫЙ СУД ГОРОДА САНКТ-ПЕТЕРБУРГА И ЛЕНИНГРАДСКОЙ ОБЛАСТИ'));
+  assert.ok(courtTest('Арбитражный суд Татарстана')('АРБИТРАЖНЫЙ СУД РЕСПУБЛИКИ ТАТАРСТАН'));
+});
+
+test('a surname in another case, a double one, one a letter apart', () => {
+  const fits = (asked: string, name: string): boolean => judgeTests(asked).every((t) => t(name));
+  assert.ok(fits('Дубравы Д.И.', 'ДУБРАВА Д.И.'));
+  assert.ok(fits('судьи Осинова Ю.А.', 'ОСИНОВ Ю.А.'));
+  assert.ok(!fits('Осинова Ю.А.', 'ОСИНОВ Ю.А.'));
+  assert.ok(fits('Осиновым-Коваленко', 'ОСИНОВ-КОВАЛЕНКО Д.А.'));
+  assert.ok(fits('~КОВАЛЕНКО', 'ОСИНОВ-КОВАЛЕНКО Д.А.'));
+  assert.ok(fits('~ОСЕНОВ', 'ОСИНОВ Ю.А.'));
+  assert.ok(!fits('~ОСИНОВ', 'РЯБИНОВ Ю.А.'));
+});
+
+test('the day of the latest amendment is that of the notes, not of the acts named in the text', () => {
+  assert.equal(latestNote(['1. Порядок установлен законом от 01.02.2026 N 1-ФЗ.', '(в ред. Федеральных законов от 04.08.2023 N 474-ФЗ, от 08.08.2024 N 227-ФЗ)']), '2024-08-08');
+  assert.equal(latestNote(['1. Без изменений.']), '');
+});
 
 test('a participant is a number or words of a name without the legal form', () => {
   assert.deepEqual(parseParty('7736050003'), { code: 'ИНН 7736050003' });

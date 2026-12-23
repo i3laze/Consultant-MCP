@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { actNamed, actNamesOf, fromRoman, parseActNames, partIn, toRoman } from '../index/actnames.js';
+import { actNamed, actNamesOf, fromRoman, otherParts, parseActNames, partIn, toRoman } from '../index/actnames.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const base = Base.resolveBaseDir(ROOT) === undefined ? undefined : new Base(ROOT);
@@ -83,4 +83,24 @@ test('the act before its article, a part after it, a bare number', { skip: !real
   assert.deepEqual([actNamed(real!, 'НК РФ раздел VI')?.unit, actNamed(real!, 'раздел III ГК РФ')?.article], ['section', '3']);
   for (const q of ['ст 333 ГК РСФСР снижение', 'ст 10 и ст 333 ГК РФ', 'договор', 'срок', 'связь', 'отпуск 28 дней']) assert.equal(actNamed(real!, q), undefined, q);
   assert.equal(actNamed(real!, 'трудовой кодекс 2026'), undefined);
+});
+
+test('full requisites, the number first, a law among other words', { skip: !real }, () => {
+  const named = (text: string) => actNamed(real!, text);
+  const law152 = named('152-ФЗ')?.id;
+  assert.ok(law152);
+  assert.equal(named('Федеральный закон от 27.07.2006 N 152-ФЗ')?.id, law152);
+  assert.equal(named('закон от 27 июля 2006 г. N 152-ФЗ')?.id, law152);
+  assert.match(named('ст. 9 Федерального закона от 27.07.2006 № 152-ФЗ')?.name ?? '', /^Статья 9\./);
+  // Another day is another act.
+  assert.notEqual(named('Федеральный закон от 01.01.2001 N 152-ФЗ')?.id, law152);
+  assert.equal(named('закупка у единственного поставщика 44-ФЗ')?.id, named('44-ФЗ')?.id);
+  assert.equal(named('ст81 ТК РФ')?.label, named('ст 81 ТК РФ')?.label);
+  assert.equal(named('12.9 коап часть 7')?.label, named('ст 12.9 КоАП')?.label);
+  assert.match(named('семейным кодексом ст. 81')?.name ?? '', /^Статья 81\. Размер алиментов/);
+  assert.match(named('ГПК 131 содержание искового заявления')?.name ?? '', /^Статья 131\./);
+  assert.equal(named('п. 12.4 ПДД')?.point, '12.4');
+  assert.equal(named('ст. 3.13 КоАП Москвы'), undefined);
+  assert.equal(named('УК 500 рублей'), undefined);
+  assert.ok(otherParts(real!, named('ГК РФ')!).length >= 3);
 });

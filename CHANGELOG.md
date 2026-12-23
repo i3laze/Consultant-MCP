@@ -11,11 +11,16 @@ write only significant changes, as a chat using the server would notice them, no
   that very act in the edition in force, with the paragraph of the article. 56 thousand such names come with the database. Also short names
   («ГК РФ», «КоАП», «УСН», «аренда»), an article of a law by its name («статья 99 закона об исполнительном производстве») and an article
   whose point is not in the list («п. 2 ст. 1064 ГК РФ», with a note). In any order («НК РФ глава 26.2», «КоАП 20.1», «ст 105 ч 2 УК»), and
-  chapters with Roman numbers («глава 3 закона о защите прав потребителей»), sections («раздел III ГК РФ»), and an article of a code with the
+  acts by number and date («Постановление Пленума Верховного Суда РФ от 08.11.2022 N 31»; when several in force have the number, `acts` lists them),
+  a law among other words («закупка у единственного поставщика 44-ФЗ»), chapters and sections of every part of the ГК and НК, notes («примечание к ст. 158 УК РФ»),
+  points of the ПДД («п. 12.4 ПДД»), chapters with Roman numbers («глава 3 закона о защите прав потребителей»), sections («раздел III ГК РФ»), and an article of a code with the
   subject after it («ст 333 ГК РФ уменьшение неустойки»). The part asked for is found in the article, or the note says the article has none.
 - `judge` and `first_court` in `search`: court decisions by the judge who made them and by the court where the case began, together with
   `dispute`, `outcome` and the rest; `vocabulary` lists both. Several judges = all of them in one bench; a court is found under the name people
-  give it («Арбитражный суд города Москвы», «Перовский районный суд г. Москвы»); when nothing is recorded under a name, `nearest_names` lists the names like it.
+  give it («Арбитражный суд города Москвы», «Перовский районный суд г. Москвы»); when nothing is recorded under a name, `nearest_names` lists the names like it
+  or says that judges known one by one never sat together. Surnames in any case («судьи Осинова», «Дубравы Д.И.») and short names of courts («АСГМ», «СПб и ЛО») are understood.
+- `norms_changed_since` on a consultation (its card, its text, search results, `similar_questions`): the articles amended after it was written, in the very paragraph it
+  refers to, or anywhere when it refers to the article as a whole. A 2023 answer about court fees is marked with ст. 333.21 НК РФ, amended 2024-08-08.
 - `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
 - `editions` compares every part of an article with itself, also after renumbering: it no longer misses a change when the old sentence
   still stands in another part (fines in ст. 12.15 and 12.16 КоАП). It compares annexes too, those of government rules («приложение 1(1)»)
@@ -43,6 +48,10 @@ write only significant changes, as a chat using the server would notice them, no
   also for decisions of УФАС and for numbers such as 304-ЭС25-9600(1,2).
 - `card` with `items` marks an edition that has ended or is not yet in force.
 - `editions` finds points such as 7(4) and 2.1.1(2).
+- `editions` with several editions shows the main change of each, names the row of a table («43»), and `links` gives `earlier_editions` for points and with `from_banks` too.
+- Verbs whose stem changes are found in their forms: «найти» finds «нашел», «украсть» finds «украл», «взыскать» finds «взыщет», «должен» finds «должна».
+- `spelling_note`: Latin letters typed within a Russian word are read as Cyrillic, and a word that no document has is named. A question of more than 25 words
+  brings `similar_questions` at once (`too_many_words`).
 - A date that does not exist, or one not written YYYY-MM-DD, is an error.
 
 ## 1.4.2 (2026-12-23)

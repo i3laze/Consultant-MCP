@@ -28,6 +28,7 @@ export const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|�
 /** Titles longer than this tell a story, and hold many words by chance. */
 const PLAIN_TITLE = 160;
 const OLD_YEARS = 5;
+const WORDS_OF_A_QUESTION = 10;
 
 export function similarTitles(banks: Bank[], query: string, limit: number): Similar[] {
   const words = [...new Set(query.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w));
@@ -43,7 +44,7 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
     const { dates, hidden, nonCurrent, notInForce } = idx.requisites();
     const documents = bank.documentCount();
     const scores = new Map<number, { score: number; words: number }>();
-    let whole = 0;
+    const weights: number[] = [];
     for (const word of words) {
       const ids = new Set<number>();
       const wordStems = stems(word);
@@ -58,13 +59,15 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
       }
       // A word no title has weighs as the rarest one.
       const weight = Math.log(documents / Math.max(1, ids.size));
-      whole += Math.min(weight, 8);
+      weights.push(Math.min(weight, 8));
       for (const id of ids) {
         const s = scores.get(id);
         if (s) [s.score, s.words] = [s.score + weight, s.words + 1];
         else scores.set(id, { score: weight, words: 1 });
       }
     }
+    // Of a long story no title has most of the words: as many as a question has are enough.
+    const whole = weights.sort((x, y) => y - x).slice(0, WORDS_OF_A_QUESTION).reduce((x, y) => x + y, 0);
     for (const [id, s] of scores) {
       if (s.score < whole * ENOUGH_FOR_GUIDE || hidden.has(id) || nonCurrent.has(id) || notInForce.has(id)) continue;
       // The guides are kept up to date, the answers next to them are years old.

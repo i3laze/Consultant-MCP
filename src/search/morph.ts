@@ -94,6 +94,32 @@ function shortEndings(word: string): ReadonlySet<string> | undefined {
 }
 
 /** Common nouns whose forms the endings cannot tell from other words ("мать" / "мат", "пеня" / "пена") or whose stem changes ("день" / "дня"). */
+const E_FUTURE = ['У', 'ЕШЬ', 'ЕТ', 'ЕМ', 'ЕТЕ', 'УТ'];
+const ADJECTIVE = ['ЫЙ', 'АЯ', 'ОЕ', 'ЫЕ', 'ОГО', 'ОМУ', 'ЫМ', 'ОМ', 'ОЙ', 'УЮ', 'ЫХ', 'ЫМИ'];
+/** Forms of a verb whose stem changes: "украсть", "укра-л", "украд-ет", "украден". */
+function verb(infinitive: string, past: string, future: string, passive: string): string {
+  return [
+    infinitive,
+    ...['Л', 'ЛА', 'ЛО', 'ЛИ', 'В', 'ВШИЙ', 'ВШЕГО', 'ВШЕМУ', 'ВШИЕ', 'ВШИХ'].map((e) => past + e),
+    ...E_FUTURE.map((e) => future + e),
+    ...['', 'А', 'О', 'Ы'].map((e) => passive + e),
+    ...ADJECTIVE.map((e) => passive + (passive.endsWith('Н') ? 'Н' : '') + e),
+  ].join(' ');
+}
+/** "Дать", "передать", "продать": "данный" is a word of its own. */
+function given(p: string): string {
+  const present = ['ДАЕТ', 'ДАЮТ', 'ДАЕТСЯ', 'ДАЮТСЯ'];
+  return ['ДАТЬ', 'ДАЛ', 'ДАЛА', 'ДАЛО', 'ДАЛИ', 'ДАВ', 'ДАМ', 'ДАШЬ', 'ДАСТ', 'ДАДИМ', 'ДАДИТЕ', 'ДАДУТ', 'ДАН', 'ДАНА', 'ДАНО', 'ДАНЫ', ...present, ...(p ? ADJECTIVE.map((e) => `ДАНН${e}`) : [])]
+    .map((f) => p + f)
+    .join(' ');
+}
+/** "Найти", "прийти", "выйти". */
+function gone(p: string): string {
+  const stem = p === 'ПРИ' ? 'ПРИД' : `${p}ЙД`;
+  const passive = ['НА', 'ПРО'].includes(p) ? ['', 'А', 'О', 'Ы'].map((e) => `${stem}ЕН${e}`).concat(ADJECTIVE.map((e) => `${stem}ЕНН${e}`)) : [];
+  return [`${p}ЙТИ`, ...['ШЕЛ', 'ШЛА', 'ШЛО', 'ШЛИ', 'ШЕДШИЙ', 'ШЕДШЕГО', 'ШЕДШИЕ', 'ШЕДШИХ'].map((f) => p + f), ...E_FUTURE.map((e) => stem + e), `${stem}Я`, ...passive].join(' ');
+}
+
 const PARADIGMS = [
   'МАТЬ МАТЕРИ МАТЕРЬЮ МАТЕРЕЙ МАТЕРЯМ МАТЕРЯМИ МАТЕРЯХ',
   'ДОЧЬ ДОЧЕРИ ДОЧЕРЬЮ ДОЧЕРЕЙ ДОЧЕРЯМ ДОЧЕРЯМИ ДОЧЕРЬМИ ДОЧЕРЯХ',
@@ -132,6 +158,11 @@ const PARADIGMS = [
   'СРЕДИ',
   'СЕЛО СЕЛА СЕЛУ СЕЛОМ СЕЛЕ СЕЛ СЕЛАМ СЕЛАМИ СЕЛАХ',
   'КАМЕНЬ КАМНЯ КАМНЮ КАМНЕМ КАМНЕ КАМНИ КАМНЕЙ КАМНЯМ КАМНЯМИ КАМНЯХ',
+  'ИДТИ ИДУ ИДЕШЬ ИДЕТ ИДЕМ ИДЕТЕ ИДУТ ШЕЛ ШЛА ШЛО ШЛИ ИДЯ ШЕДШИЙ',
+  ...['НА', 'ПРИ', 'У', 'ВЫ', 'ПРО', 'ПЕРЕ', 'ЗА', 'ПО', 'ДО'].map((p) => gone(p)),
+  ...['', 'ПЕРЕ', 'ПРО', 'ОТ', 'ВЫ', 'С', 'ИЗ', 'СОЗ', 'ПО', 'ПРИ', 'ЗА', 'ВОЗ'].map((p) => given(p)),
+  verb('УКРАСТЬ', 'УКРА', 'УКРАД', 'УКРАДЕН'),
+  verb('НАНЯТЬ', 'НАНЯ', 'НАЙМ', 'НАНЯТ'),
 ].map((p) => p.split(' '));
 /** "Другом" is "другой" as well. */
 const OF_TWO_WORDS = new Set(['ДРУГОМ']);
@@ -163,6 +194,8 @@ const AFTER_INSERT = new Set(['']);
 /** "Перечень", "уровень", "камень" without the vowel: "перечн-я". */
 const AFTER_EN = new Set(['Я', 'Ю', 'Е', 'ЕМ', 'И', 'ЕЙ', 'ЯМ', 'ЯМИ', 'ЯХ']);
 const SOFT_SIGN = new Set(['Ь']);
+const AFTER_SOFTENED = new Set(['У', 'ЕШЬ', 'ЕТ', 'ЕМ', 'ЕТЕ', 'УТ', 'ЕТСЯ', 'УТСЯ']);
+const SHORT_ADJECTIVE = new Set(['А', 'О', 'Ы']);
 
 /** Another stem of the same word, with the endings it takes. */
 export interface AlternateStem {
@@ -183,6 +216,12 @@ export function alternateStems(word: string, wordStems = stems(word)): Alternate
   const add = (stem: string, endings: ReadonlySet<string>): void => {
     if (stem.length >= MIN_STEM && stem !== word && !wordStems.includes(stem)) out.set(stem, endings);
   };
+  // "Взыскать / взыщет", "отказать / откажет", "подписать / подпишет".
+  const hard = /^(.*)(СК|(?<=КА)З|(?<=ПИ)С)АТЬ$/.exec(word);
+  if (hard) add(hard[1] + { СК: 'Щ', З: 'Ж', С: 'Ш' }[hard[2]]!, AFTER_SOFTENED);
+  // "Должен / должна", "виновен / виновны".
+  if (/[БВДЖЗТЧ]ЕН$/.test(word)) add(`${word.slice(0, -2)}Н`, SHORT_ADJECTIVE);
+  if (/[БВДЖЗТЧ]Н[АОЫ]$/.test(word)) add(`${word.slice(0, -2)}ЕН`, AFTER_INSERT);
   if (/ЕНЬ$/.test(word) && isConsonant(word[word.length - 4])) add(`${word.slice(0, -3)}Н`, AFTER_EN);
   for (const s of wordStems) {
     if (s.endsWith('Н') && isConsonant(s[s.length - 2]) && AFTER_EN.has(word.slice(s.length))) add(`${s.slice(0, -1)}ЕН`, SOFT_SIGN);

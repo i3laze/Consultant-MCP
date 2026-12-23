@@ -87,11 +87,11 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
 - `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
-- A mark on a consultation whose norm has changed since - 2728, 1863, 6511. Measured, waits for a decision. No field tells it, but the notes of
-  the article it links to do. Of 150 answers 33 link to an article changed later (30 of the 45 from before this year). The text had really changed
-  in all 106 links so found, 5 of 94 others were missed. In 14 of the 33 the very paragraph linked changed, in 9 the article linked as a whole, in
-  10 only another part of it. About 0.1 s per answer. A changed article does not prove the answer wrong. A reminder (`old_answers`) was taken out again - 18ae: it came with
-  every search and said nothing of the answer at hand.
+- A mark on a consultation when only another part of the article it links to has changed, or when it names an article without a link - 6511. Built in
+  1.5.0 for the linked paragraph and for an article linked as a whole (23 of 33 changed ones among 150 answers); the rest would mark too much.
+- A general reminder that consultations grow old (`old_answers`) - 18ae: it came with every search and said nothing of the answer at hand.
+- Fewer distant documents among the results for a question in everyday words - 8598. The useful answers stand in `similar_questions`.
+- Suggesting the right spelling of a mistyped word - 8598, 76f6. The search names the word that no document has.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.
 - A change of punctuation alone in `editions` - 041c. It is left out on purpose.

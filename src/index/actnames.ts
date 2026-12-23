@@ -19,6 +19,8 @@ export interface NamedAct {
   article?: string;
   /** What `article` is the number of, when not of an article. */
   unit?: 'chapter' | 'section';
+  /** A point of an act without articles, to be found in its text: "12.4". */
+  point?: string;
   /** The point or part asked for, when the file knows only its article. */
   unmatched?: string;
 }
@@ -111,8 +113,19 @@ const AMONG_WORDS = new RegExp(
   `(?<=^| )(?:(?:${BELOW}(?: \\d+)* )*ст(?:ать\\p{L}*)? \\d+(?: \\d+)*(?: ${BELOW}(?: \\d+)*)* ${SHORT_CODE}(?: рф)?|${SHORT_CODE}(?: рф)? ст(?:ать\\p{L}*)? \\d+(?: \\d+)*(?: ${BELOW}(?: \\d+)*)*)(?= |$)`,
   'gu',
 );
-/** Codes of another country or time. */
-const OTHER_CODE = /^ ?(?:рсфср|ссср|рб|рк|снг|республик|казахстан|беларус|украин|\p{L}+ области)/u;
+/** "закупка у единственного поставщика 44 фз": a law among other words. */
+const LAW_AMONG = new RegExp(
+  `(?<=^| )(?:(?:${BELOW}(?: \\d+)* )*ст(?:ать\\p{L}*)? \\d+(?: \\d+)*? )?(?:федеральн\\p{L}+ закон\\p{L}* |закон\\p{L}* |фз )?\\d+ фз(?= |$)`,
+  'gu',
+);
+/** "гпк 131 содержание искового заявления": an article by its bare number, and what it is about; not "ук 500 рублей". */
+const CODE_FIRST = new RegExp(`^${SHORT_CODE}(?: рф)? \\d+(?: \\d+)*(?= (?!рубл|процент|лет|год|дн|месяц|тыс|млн|стат|част|глав|раздел)\\p{L}{3})`, 'gu');
+/** "12 9 коап ч 7": the number first. */
+const NUMBER_FIRST = new RegExp(`^(?!(?:19|20)\\d\\d )(\\d+(?: \\d+)*) (${SHORT_CODE}(?: рф)?)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
+/** "п 12 4 пдд". */
+const RULE_POINT = /^п(?:ункт\p{L}*)? (\d+(?: \d+)+) (?:пдд|правил\p{L}* дорожного движения)(?: рф| россии)?$/u;
+/** Codes of another country, region or time. */
+const OTHER_CODE = /^ ?(?:(?:г(?:ород\p{L}*)? )?москв|(?:г(?:ород\p{L}*)? )?санкт|спб|\p{L}+(?:ого|его) кра|рсфср|ссср|рб|рк|снг|республик|казахстан|беларус|украин|\p{L}+ области)/u;
 /** Words of every day that the file has as names. */
 const NO_NAMES = new Set(['договор', 'договоры', 'срок', 'сроки', 'связь']);
 /** "глава x", "глава iii 2", "раздел vi" (the letter х may be a Cyrillic one). */
@@ -139,6 +152,8 @@ function wordings(phrase: string): string[] {
   if (after) out.push(`${after[2].trim()} ${after[1]} ${after[3]}`);
   const bare = BARE_NUMBER.exec(phrase);
   if (bare) out.push(`${bare[3] ? `${bare[3].trim()} ` : ''}${bare[1].startsWith('пдд') ? 'п' : 'ст'} ${bare[2]} ${bare[1]}`);
+  const first = NUMBER_FIRST.exec(phrase);
+  if (first) out.push(`${first[3] ? `${first[3].trim()} ` : ''}ст ${first[1]} ${first[2]}`);
   const last = PART_LAST.exec(phrase);
   if (last) out.push(`${last[3].trim()} ${last[1]} ${last[2]}`);
   return out;
@@ -148,7 +163,12 @@ function wordings(phrase: string): string[] {
 export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   // Operators of the search make it no name.
   if (/[*|]/.test(text)) return undefined;
-  const phrase = phraseOf(text).replace(ROMAN, (r) => String(fromRoman(r)));
+  const phrase = withoutDate(names, phraseOf(text))
+    .replace(ROMAN, (r) => String(fromRoman(r)))
+    // "ст81 тк рф", "семейным кодексом ст 81".
+    .replace(/(?<![\p{L}\p{N}])(ст|гл|пп|п|ч)(?=\d)/gu, '$1 ')
+    .replace(/(\p{L}{3,}?)(?:ым|им|ому|ом)(?= (?:\p{L}+ )?кодекс(?:ом|у|е)(?!\p{L}))/gu, '$1ого')
+    .replace(/(?<=ого )кодекс(?:ом|у|е)(?!\p{L})/gu, 'кодекса');
   if (!phrase || NO_NAMES.has(phrase)) return undefined;
   const found = (p: string): NamedAct | undefined => {
     for (const wording of wordings(p)) {
@@ -159,11 +179,25 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   };
   const whole = found(phrase);
   if (whole) return whole;
-  const [place, ...more] = phrase.matchAll(AMONG_WORDS);
+  const [place, ...more] = [AMONG_WORDS, LAW_AMONG, CODE_FIRST].map((re) => [...phrase.matchAll(re)]).find((m) => m.length) ?? [];
   if (!place || more.length || place[0] === phrase) return undefined;
   const after = phrase.slice(place.index + place[0].length);
   if (OTHER_CODE.test(after) || /\d/.test(phrase.slice(0, place.index) + after)) return undefined;
   return found(place[0]);
+}
+
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+/** "5 апреля 2013" as "05 04 2013". */
+export const datesInFigures = (phrase: string): string =>
+  phrase.replace(new RegExp(`(?<!\\d)(\\d{1,2}) (${MONTHS.join('|')}) (?=\\d{4})`, 'gu'), (_, d: string, m: string) => `${d.padStart(2, '0')} ${String(MONTHS.indexOf(m) + 1).padStart(2, '0')} `);
+
+/** "Федеральный закон от 27 07 2006 n 152 фз" is "152 фз" when that law is of that day; the file has "n 152 фз от 27 07 2006". */
+function withoutDate(names: ActNames, phrase: string): string {
+  return datesInFigures(phrase).replace(/(?:федеральн\p{L}+ )?(?:закон\p{L}*|фз) от (\d\d \d\d \d{4})(?: г(?:ода)?)? n (\d+ фз)(?!\p{L})/u, (whole, day: string, number: string) => {
+    const [dated, short] = [names.get(`n ${number} от ${day}`), names.get(number)];
+    return dated && short && dated.id === short.id ? number : whole;
+  });
 }
 
 /** Levels of what stands below an article, the upper first. */
@@ -201,6 +235,8 @@ export function partIn(lines: string[], below: string): { at?: number; absent?: 
         }
       }
     }
+    // The parts of an article of the ТК have no numbers: its points stand in the first one as a rule.
+    if (hit < 0 && !numbered && level === 0 && n === '1' && asked.length > 1) continue;
     if (hit < 0) return numbered ? { absent: name } : {};
     at = hit;
     const own = numberOf(lines[hit])!.sign;
@@ -213,6 +249,9 @@ export function partIn(lines: string[], below: string): { at?: number; absent?: 
 
 function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
   // "п 2 ст 1064 гк рф": the file lists some points only.
+  const rule = RULE_POINT.exec(phrase);
+  const rules = rule && names.get('пдд');
+  if (rules) return { ...rules, point: rule[1].replace(/ /g, '.') };
   const point = POINT.exec(phrase)?.[0];
   const rest = point ? phrase.slice(point.length) : phrase;
   const article = point ? lookUp(names, rest) : undefined;
@@ -232,6 +271,14 @@ function articleOf(names: ActNames, phrase: string): NamedAct | undefined {
     if (act && !act.label) return { ...act, article: words.slice(0, n).join('.'), ...(unit ? { unit } : {}) };
   }
   return undefined;
+}
+
+/** The other parts of a code that was adopted in several: "Гражданский кодекс РФ (часть третья)". */
+export function otherParts(names: ActNames, act: NamedAct): NamedAct[] {
+  const code = act.name.split(' (часть ')[0];
+  if (code === act.name) return [];
+  const parts = new Map([...names.values()].filter((a) => !a.label && a.id !== act.id && a.name.startsWith(`${code} (часть `)).map((a) => [a.id, a]));
+  return [...parts.values()];
 }
 
 const loaded = new Map<string, { stamp: string; names: ActNames | undefined }>();

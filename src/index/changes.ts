@@ -23,6 +23,8 @@ export interface Line {
   acts?: string[];
   /** In an act without articles: key of the annex the paragraph stands in. */
   annex?: string;
+  /** Number of the row the first changed cell stands in: "43". */
+  row?: string;
   /** Cells of a table joined in one line; the same number on both sides of a change. */
   block?: number;
 }
@@ -241,6 +243,10 @@ function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: 
   // An act that amended these paragraphs before counts when more notes name it now.
   const times = (lines: Line[], act: string): number => lines.filter((l) => l.acts?.includes(act)).length;
   const noted = [...new Set(added.flatMap((l) => l.acts ?? []))];
+  // A note that only moved to another paragraph stands as often as before in the whole article.
+  const all = (lines: Line[], act: string): number => lines.reduce((n, l) => n + (l.acts ?? []).filter((a) => a === act).length, 0);
+  const risen = noted.filter((a) => all(now.lines, a) > all(old.lines, a));
+  if (risen.length) return risen;
   const first = noted.filter((a) => !times(gone, a));
   if (first.length) return first;
   const more = noted.filter((a) => times(added, a) > times(gone, a));
@@ -362,6 +368,8 @@ const CELL_CHARS = 80;
 const CELLS_IN_A_ROW = 8;
 /** Changed cells with no more unchanged ones between them are shown together. */
 const CELLS_BETWEEN = 3;
+/** The first cell of a row: "43.", "44(1).". */
+const ROW_NUMBER = /^(\d+(?:\(\d+\))*)\.$/;
 const isCell = (l: Line): boolean => l.text.length <= CELL_CHARS && essence(l.text) !== '';
 
 function hasTable(lines: Line[]): boolean {
@@ -382,7 +390,9 @@ function tableChanges(old: Line[], now: Line[], firstBlock: number): [Line[], Li
     if (start === end) return [];
     const cells = from.slice(start, end);
     const acts = cells.flatMap((l) => l.acts ?? []);
-    return [{ ...cells[0], text: [...from.slice(Math.max(0, start - 1), start), ...cells].map((l) => l.text).join(' | '), block, ...(acts.length ? { acts } : {}) }];
+    let row: string | undefined;
+    for (let i = start; !row && i >= Math.max(0, start - CELLS_IN_A_ROW); i--) row = ROW_NUMBER.exec(from[i].text)?.[1];
+    return [{ ...cells[0], text: [...from.slice(Math.max(0, start - 1), start), ...cells].map((l) => l.text).join(' | '), block, ...(row ? { row } : {}), ...(acts.length ? { acts } : {}) }];
   };
   return [joined.flatMap((r, i) => lineOf(old, r.a, firstBlock + i)), joined.flatMap((r, i) => lineOf(now, r.b, firstBlock + i))];
 }
@@ -599,6 +609,8 @@ export interface ChangedParagraph {
   part?: string;
   /** Point "2)" of the part the paragraph stands under. */
   point?: string;
+  /** Number of the row of a table: "43". */
+  row?: string;
   /** Index of the paragraph in the later edition. */
   paragraph?: number;
   was?: string;
@@ -675,8 +687,8 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
   for (const part of new Set(freeNow.filter((l) => !mate.has(l) && long(l)).map((l) => l.part))) {
     pairUp(freeNow.filter((l) => l.part === part && !mate.has(l) && long(l)), freeWas.filter((w) => !taken.has(w) && long(w) && w.part === (before.get(part) ?? oldPart(part))), OTHER_PART);
   }
-  // The first paragraph of a point shows its number itself.
-  const labels = (l: Line): { part?: string; point?: string } => ({ ...(l.part ? { part: l.part } : {}), ...(l.point && !l.head ? { point: `${l.point})` } : {}) });
+  // The first paragraph of a point shows its number itself, unless its beginning is left out.
+  const labels = (l: Line, begins = true): { part?: string; point?: string; row?: string } => ({ ...(l.part ? { part: l.part } : {}), ...(l.point && (!l.head || (l.head === 'point' && !begins)) ? { point: `${l.point})` } : {}), ...(l.row ? { row: l.row } : {}) });
   const out: (ChangedParagraph & { at: number })[] = [];
   let at = -1;
   for (const now of c.now) {
@@ -690,7 +702,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
       const changes = wordChanges(a, b);
       const old = excerpt(a, changes.map((x) => x.a), max);
       const late = excerpt(b, changes.map((x) => x.b), max);
-      out.push({ ...part, paragraph: now.at, was: old.text, now: late.text, ...(old.cut || late.cut ? { cut: true } : {}), at: now.at });
+      out.push({ ...labels(now, !late.text.startsWith('…')), paragraph: now.at, was: old.text, now: late.text, ...(old.cut || late.cut ? { cut: true } : {}), at: now.at });
     }
   }
   // What went away stands where it stood, by the order of the old text.
@@ -700,7 +712,33 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
     at = place.get(was) ?? at;
     if (!taken.has(was)) gone.push({ ...labels(was), was: cutEnd(was.text, max), ...(was.text.length > max ? { cut: true } : {}), at: at + 0.5 });
   }
-  return [...gone, ...out].sort((x, y) => x.at - y.at).map(({ at: _, ...p }) => p);
+  return rowsJoined(withoutMoved([...gone, ...out].sort((x, y) => x.at - y.at))).map(({ at: _, ...p }) => p);
+}
+
+type Placed = ChangedParagraph & { at: number };
+
+/** A heading between the rows of a table that only stands at another place is no change, as long as something else is. */
+function withoutMoved(all: Placed[]): Placed[] {
+  const moved = new Set<Placed>();
+  for (const p of all) {
+    if (p.now !== undefined || !p.was || p.was.length <= CELL_CHARS) continue;
+    const same = all.find((x) => x.was === undefined && x.now === p.was && !moved.has(x));
+    if (same) moved.add(p).add(same);
+  }
+  const rest = all.filter((p) => !moved.has(p));
+  return rest.length ? rest : all;
+}
+
+/** The figures of a new row are one line, not a paragraph each: "10,53 | 36,78 | 11,58". */
+function rowsJoined(all: Placed[]): Placed[] {
+  const out: Placed[] = [];
+  const isFigure = (p: Placed): boolean => p.was === undefined && !!p.now && /^[\d\s.,%()<>|-]+$/.test(p.now);
+  for (const p of all) {
+    const last = out.at(-1);
+    if (last && isFigure(last) && isFigure(p) && last.part === p.part && last.point === p.point) out[out.length - 1] = { ...last, now: `${last.now} | ${p.now}` };
+    else out.push(p);
+  }
+  return out;
 }
 
 /** The day the text of an edition began to apply, as far as its card tells. */

@@ -196,6 +196,20 @@ await call('get_card', { bank: 'ACN' }, isError);
 await call('list_values', { field: 'dispute', contains: 'неустойка поставка', bank: 'ACN' }, (t) => /О взыскании неустойки \(пени, штрафа\) \[[1-9]/.test(t));
 await call('list_values', { field: 'topic' }, (t) => t.includes('ГРАЖДАНСКОЕ ПРАВО'));
 await call('get_card', { bank: 'LAW', id: 62474 }, (t) => t.includes('6.2.8.5. Средний заработок'));
+// A court of a region is not one of a city without a region; the ruling that corrects a misprint overturned nothing.
+await call('search', { first_court: 'Арбитражный суд Новосибирской области', banks: ['AMS'], limit: 1 }, (t) => total(t) === 0);
+await call('get_card', { bank: 'AMS', id: 466759 }, (t) => t.includes('/ARB/783238') && !t.includes('/ARB/782975'));
+await call('get_card', { bank: 'MARB', id: 2862352 }, (t) => t.includes('/KSOJ002/134017'));
+// Acts by number and day, a chapter of another part of the code, a code of a region.
+await call('search', { query: 'Постановление Пленума Верховного Суда РФ от 08.11.2022 N 31', banks: ['LAW'], limit: 1 }, (t) => t.includes('/LAW/431215'));
+await call('search', { query: 'глава 70 ГК РФ', banks: ['LAW'], limit: 1 }, (t) => t.includes('"named_act"') && t.includes('/LAW/509417/'));
+await call('search', { query: 'ст. 3.13 КоАП Москвы', banks: ['LAW'], limit: 1 }, (t) => !t.includes('"named_act"'));
+await call('search', { query: 'aлименты', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 100 && t.includes('"spelling_note"'));
+// The fee the answer names has been another one since 2024; an act is no consultation.
+await call('get_card', { bank: 'KGL', id: 45823 }, (t) => t.includes('"norms_changed_since"') && t.includes('Статья 333.21') && t.includes('amended 2024-08-08'));
+await call('get_card', { bank: 'LAW', id: 541289 }, (t) => !t.includes('"norms_changed_since"'));
+await call('get_editions', { bank: 'LAW', id: 538093, article: '224', since: '2023-07-01', until: '2024-01-01' }, (t) => t.includes('N 389-ФЗ') && !t.includes('N 86-ФЗ'));
+await call('get_links', { bank: 'LAW', id: 541289, direction: 'incoming', paragraph: 1958, from_banks: ['арбитражная кассация'], limit: 1 }, (t) => t.includes('"earlier_editions"'));
 await call('search', { query: 'сл*во' }, isError);
 await call('search', {}, isError);
 await call('search', { query: 'штраф', database: 'nosuch' }, isError);
