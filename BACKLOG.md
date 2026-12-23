@@ -17,9 +17,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
-- SYSTEM\SM3.CFG, decoded but not used: what people call an act. Every byte XOR 0xba, then CP1251 JSON: LINK (name of the act or article), REFS
-  (bank, id of the first edition, paragraph label) and SYNS, phrases P with weights W: «пдд» 10764, «тк еаэс» 2665, «491» 3016, «зозпп».
-  11,703 entries, 56,292 phrases; LAW 10,028, STR 1,135, OTN 540. Would give the act itself for a title or a query that is one of the phrases.
+- Names of acts (src/index/actnames.ts): `named_act` answers only when the whole query is a name. A name inside a longer question
+  («осаго штраф») is not looked for: words such as «отпуск» are names of chapters too. 540 names lead to OTN and 1,135 to STR.
 - Changes of an act, decoded but not used: DT3 field 122 (LAW only). u32 id of the first edition, then events: u16 packed
   date, u8 type, u32 n, n x u32 steps between paragraph labels, ascending. Type 4 = new edition, 6 = changes took effect,
   1 = repealed, 2 = took effect, 7 = not applied, 9 = published (dictionary in LAW.KUB). The labels are the headings

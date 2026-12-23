@@ -16,6 +16,7 @@ import { unpackDate } from './format/dates.js';
 import type { Card } from './base/bank.js';
 import { actKey, higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
+import { actNamed, actNamesOf } from './index/actnames.js';
 import { ANSWER_BANKS, similarTitles } from './search/similar.js';
 import { fold, indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
@@ -281,6 +282,30 @@ function byLaws(results: Record<string, unknown>[]): string[] {
       }
     })
     .map((r) => `${r.bank} ${r.id}`);
+}
+
+/** The act or article people call so ("пдд", "ст 81 тк рф"), in the edition in force today. */
+function namedAct(base: Base, targets: Bank[], text: string): Record<string, unknown> | undefined {
+  const names = actNamesOf(base.baseDir);
+  const act = names && actNamed(names, text);
+  const b = act && targets.find((t) => t.name === act.bank);
+  if (!b || lib.updating(base)) return undefined;
+  try {
+    const chain = editions(b, act.id);
+    const id = chain.inForceId ?? chain.currentId ?? act.id;
+    const paragraph = act.label ? paragraphOfLabel(b, id, act.label) : null;
+    const { title, link } = brief(b, id, paragraph === null ? undefined : act.label);
+    return {
+      bank: b.name,
+      id,
+      ...(link ? { link } : { title }),
+      ...(paragraph === null ? {} : { place: act.name, paragraph }),
+      ...(chain.status === 'in force' ? {} : { status: chain.status }),
+      ...(paragraph === null && /\(часть /.test(act.name) && !/част/i.test(text) ? { note: 'the code has several parts, each of them a document of its own' } : {}),
+    };
+  } catch {
+    return undefined; // the act is not in this installation
+  }
 }
 
 /** Older answers are worth a check against the norm of today. */
@@ -912,8 +937,10 @@ part(
     // Laws have their own words ("камера" is not in КоАП): a question in everyday words then finds everything but the law.
     const narrowed = titles.length || a.banks?.length || a.number || a.party || a.kind || a.authority || chosen.length;
     const everyday = !!a.query && !a.offset && !narrowed && everydayWords(a.query);
+    const onlyWords = !a.offset && !!a.query !== !!a.title && !hasConditions(conditions);
+    const named = onlyWords ? namedAct(base, targets, (a.query || a.title)!) : undefined;
     let lawHint: string | undefined;
-    if (everyday && !results.slice(0, LAW_LOOKED_FOR).some(isLawInForce)) {
+    if (everyday && !named && !results.slice(0, LAW_LOOKED_FOR).some(isLawInForce)) {
       const lower = byLaws(results.slice(0, LAW_LOOKED_FOR));
       lawHint = (lower.length ? `Of the acts in force only by-laws or laws of regions are among these results (${lower.slice(0, 3).join(', ')}): the rule may be there. No code or federal law: ` : LAW_HINT) + FIND_LAW;
     }
@@ -960,6 +987,7 @@ part(
       law_hint: lawHint,
       old_answers: oldAnswers ? OLD_ANSWERS : undefined,
       similar_questions: similar?.length ? similar : undefined,
+      named_act: named,
       results: results.map(untitled),
       closest: closest?.map(untitled),
     };

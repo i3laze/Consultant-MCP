@@ -7,6 +7,8 @@ write only significant changes, as a chat using the server would notice them, no
 
 ## 1.5.0 (2026-12-23)
 
+- `named_act`: a query or title that is what people call an act or an article («ПДД», «ТК ЕАЭС», «44-ФЗ», «ст 81 ТК РФ», «491») brings
+  that very act in the edition in force, with the paragraph of the article. 56 thousand such names come with the database.
 - `similar_questions` in a search in everyday words: up to five guides and answers whose titles are close to the question, also when they do
   not hold every word of it («Муж не платит алименты» gives «Как заставить платить алименты на детей?»).
 - `old_answers`: a reminder to check answers and articles older than half a year against the norm in force today.
