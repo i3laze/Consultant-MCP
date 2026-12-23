@@ -210,6 +210,9 @@ await call('get_card', { bank: 'KGL', id: 45823 }, (t) => t.includes('"norms_cha
 await call('get_card', { bank: 'LAW', id: 541289 }, (t) => !t.includes('"norms_changed_since"'));
 await call('get_editions', { bank: 'LAW', id: 538093, article: '224', since: '2023-07-01', until: '2024-01-01' }, (t) => t.includes('N 389-ФЗ') && !t.includes('N 86-ФЗ'));
 await call('get_links', { bank: 'LAW', id: 541289, direction: 'incoming', paragraph: 1958, from_banks: ['арбитражная кассация'], limit: 1 }, (t) => t.includes('"earlier_editions"'));
+// A paper to draw up: its ready forms, with their files; a question about the law brings none.
+await call('search', { title: 'образец договор подряда', limit: 1 }, (t) => t.includes('"forms"') && t.includes('/PAP/90610') && t.includes('/PAP/90610/file/1'));
+await call('search', { query: 'срок подачи искового заявления', banks: ['LAW', 'PAP'], limit: 1 }, (t) => !t.includes('"forms"'));
 await call('search', { query: 'сл*во' }, isError);
 await call('search', {}, isError);
 await call('search', { query: 'штраф', database: 'nosuch' }, isError);

@@ -29,6 +29,121 @@ export const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|�
 const PLAIN_TITLE = 160;
 const OLD_YEARS = 5;
 const WORDS_OF_A_QUESTION = 10;
+/** Forms whose titles are read to choose among them. */
+const FORMS_READ = 300;
+/** Forms much further from the request than the first one are others. */
+const NEAR_THE_BEST = 0.55;
+
+interface TitleScore {
+  score: number;
+  words: number;
+}
+
+/** Whether a word of a title is a form of the word asked for. */
+function matcher(word: string): { prefixes: Set<string>; fits: (form: string) => boolean } {
+  const wordStems = stems(word);
+  const alternates = alternateStems(word, wordStems);
+  return {
+    prefixes: new Set([wordStems[wordStems.length - 1] ?? word, ...alternates.map((a) => a.stem)]),
+    fits: (form) => form === word || sameLexeme(word, form, wordStems) || alternateForm(form, alternates),
+  };
+}
+
+/** Documents with a word, in any form, in their titles. */
+function withTitleWord(bank: Bank, word: string): Set<number> {
+  const titles = indexOf(bank).titleWords();
+  const { prefixes, fits } = matcher(word);
+  const ids = new Set<number>();
+  for (const prefix of prefixes) {
+    for (const k of titles.keysWithPrefix(encodeKey(prefix)!, MAX_FORMS)) {
+      if (isWordKey(k.key) && fits(decodeKey(k.key))) for (const id of titles.lookup(k.key).ids) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/** Documents by the words of their titles, each word weighed by its rarity. */
+function titleScores(bank: Bank, words: string[]): { scores: Map<number, TitleScore>; weights: number[] } {
+  const documents = bank.documentCount();
+  const scores = new Map<number, TitleScore>();
+  const weights: number[] = [];
+  for (const word of words) {
+    const ids = withTitleWord(bank, word);
+    // A word no title has weighs as the rarest one.
+    const weight = Math.log(documents / Math.max(1, ids.size));
+    weights.push(Math.min(weight, 8));
+    for (const id of ids) {
+      const s = scores.get(id);
+      if (s) [s.score, s.words] = [s.score + weight, s.words + 1];
+      else scores.set(id, { score: weight, words: 1 });
+    }
+  }
+  return { scores, weights };
+}
+
+/** Papers that people ask to draw up. */
+const PAPER =
+  '(?:договор|соглашени|контракт|доверенност|приказ|распоряжени|заявлени|иск(?!лю)|жалоб|претензи|ходатайств|акт(?:а|у|ы|ов)?(?!\\p{L})|расписк|уведомлени|письм[оа]|справк|протокол|устав(?!н)|положени[ея] о|инструкци|деклараци|ведомост|отзыв|возражени|согласи[ея]|записк|накладн|оферт|резюме|завещани|анкет|смет|табел|рапорт|характеристик)';
+const ASKS_FOR_FORM = new RegExp(
+  [
+    '(?<!\\p{L})(?:бланк|образ(?:ец|ц)|шаблон|проформ)',
+    '(?<!\\p{L})(?:типов|пример|унифицированн)\\p{L}* (?:форм|договор|контракт)',
+    '^форм[ауы] (?!собственност|обучени|вины|правлени|сделк)',
+    `(?<!\\p{L})(?:подготов(?:ь|и)|состав(?:ь|и(?!тел))|сдела(?:й|ть)|оформи|напи(?:ши|са)|заполни|набросай|нужен|нужна|нужно)\\p{L}* (?!ли )(?:\\p{L}+ ){0,3}?${PAPER}`,
+  ].join('|'),
+  'iu',
+);
+/** Whether a request is for a paper to be drawn up, not for the law on it. */
+export const asksForForm = (text: string): boolean => ASKS_FOR_FORM.test(text.trim());
+
+/** Words of the request, not of the name of the paper. */
+const OF_REQUEST =
+  /^(?:БЛАНК|ОБРАЗ(?:ЕЦ|Ц)|ШАБЛОН|ПРОФОРМ|ФОРМ[АУЫ]?$|ФОРМОЙ$|ТИПОВ|ПРИМЕР|УНИФИЦИРОВАНН|ПОДГОТОВ|СОСТАВ(?:Ь|И)|СДЕЛА|ОФОРМИ|НАПИ(?:ШИ|СА)|ЗАПОЛН|НАБРОСА|НУЖ[ЕН]|ПОМОГ|ПОЖАЛУЙСТА|СКАЧА|ХОЧУ|ПРОШУ|ДАЙ|НАЙ[ДТ]И|ПОКАЖИ)/;
+/** Share of the weight of the words a form must hold in its title. */
+const ENOUGH_FOR_FORM = 0.55;
+/** "Форма:", "Форма с комментариями о рисках:". */
+const FORM_WRAP = /^[^:]{0,60}:\s/;
+/** What stands in brackets: the source, the parties, the paper it is an annex to. */
+const IN_BRACKETS = /\([^()]*(?:\([^()]*\)[^()]*)*\)/g;
+const IS_PAPER = new RegExp(`^${PAPER}`, 'iu');
+
+/** Forms in force whose names are close to the paper asked for, the plainest name first. */
+export function formsFor(banks: Bank[], query: string, limit: number): Similar[] {
+  const words = [...new Set(query.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w) && !OF_REQUEST.test(w));
+  const searched = banks.filter((b) => indexOf(b).searchable);
+  const documents = searched.reduce((n, b) => n + b.documentCount(), 0);
+  // Names of people and firms stand in no form: they do not count.
+  const known = words
+    .map((word) => ({ word, fits: matcher(word).fits, ids: searched.map((b) => withTitleWord(b, word)) }))
+    .map((w) => ({ ...w, weight: Math.log(documents / Math.max(1, w.ids.reduce((n, ids) => n + ids.size, 0))) }))
+    .filter((w) => w.ids.some((ids) => ids.size));
+  if (!known.length) return [];
+  const whole = known.map((w) => w.weight).sort((x, y) => y - x).slice(0, WORDS_OF_A_QUESTION).reduce((x, y) => x + y, 0);
+  const paper = known.find((w) => IS_PAPER.test(w.word));
+  const lastYear = packDate(new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10));
+  const best: Similar[] = [];
+  for (const [k, bank] of searched.entries()) {
+    const { dates, hidden, nonCurrent, notInForce } = indexOf(bank).requisites();
+    const scores = new Map<number, number>();
+    for (const w of known) for (const id of w.ids[k]) scores.set(id, (scores.get(id) ?? 0) + w.weight);
+    const fit = [...scores].filter(([id, score]) => score >= whole * ENOUGH_FOR_FORM && !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id));
+    for (const [id] of fit.sort((x, y) => y[1] - x[1] || (dates[y[0]] ?? 0) - (dates[x[0]] ?? 0)).slice(0, FORMS_READ)) {
+      const title = bank.card(id).title ?? '';
+      if (!title || /^Архив/i.test(title)) continue;
+      const name = title.toUpperCase().replace(/Ё/g, 'Е').replace(FORM_WRAP, '').replace(IN_BRACKETS, ' ').match(/[А-Я]{3,}/g) ?? [];
+      const inName = known.filter((w) => name.some(w.fits));
+      const score = known.reduce((n, w) => n + (inName.includes(w) ? w.weight : w.ids[k].has(id) ? w.weight / 2 : 0), 0) / whole;
+      // Of many contracts of lease the plain one, the paper itself and not its annex, and one that the editors keep up to date.
+      const plain = 0.5 + 0.5 * Math.min(1, inName.length / Math.max(1, name.length));
+      // A list of forms or an advert of the program's contract builder is no form.
+      const form = /^(?:Подборка форм|Создание и экспертиза)/i.test(title) ? 0.6 : 1;
+      const itself = !paper || name.slice(0, 2).some(paper.fits) ? 1 : 0.6;
+      best.push({ bank, id, score: score * plain * itself * form * ((dates[id] ?? 0) >= lastYear || /КонсультантПлюс, 20\d\d/.test(title) ? 1.15 : 1) / (1 + title.length / 2000) });
+    }
+  }
+  best.sort((x, y) => y.score - x.score);
+  return best.filter((f) => f.score >= best[0].score * NEAR_THE_BEST).slice(0, limit);
+}
 
 export function similarTitles(banks: Bank[], query: string, limit: number): Similar[] {
   const words = [...new Set(query.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w));
@@ -40,32 +155,8 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
   for (const bank of banks) {
     const idx = indexOf(bank);
     if (!idx.searchable) continue;
-    const titles = idx.titleWords();
     const { dates, hidden, nonCurrent, notInForce } = idx.requisites();
-    const documents = bank.documentCount();
-    const scores = new Map<number, { score: number; words: number }>();
-    const weights: number[] = [];
-    for (const word of words) {
-      const ids = new Set<number>();
-      const wordStems = stems(word);
-      const alternates = alternateStems(word, wordStems);
-      const prefixes = new Set([wordStems[wordStems.length - 1] ?? word, ...alternates.map((a) => a.stem)]);
-      for (const prefix of prefixes) {
-        for (const k of titles.keysWithPrefix(encodeKey(prefix)!, MAX_FORMS)) {
-          if (!isWordKey(k.key)) continue;
-          const form = decodeKey(k.key);
-          if (form === word || sameLexeme(word, form, wordStems) || alternateForm(form, alternates)) for (const id of titles.lookup(k.key).ids) ids.add(id);
-        }
-      }
-      // A word no title has weighs as the rarest one.
-      const weight = Math.log(documents / Math.max(1, ids.size));
-      weights.push(Math.min(weight, 8));
-      for (const id of ids) {
-        const s = scores.get(id);
-        if (s) [s.score, s.words] = [s.score + weight, s.words + 1];
-        else scores.set(id, { score: weight, words: 1 });
-      }
-    }
+    const { scores, weights } = titleScores(bank, words);
     // Of a long story no title has most of the words: as many as a question has are enough.
     const whole = weights.sort((x, y) => y - x).slice(0, WORDS_OF_A_QUESTION).reduce((x, y) => x + y, 0);
     for (const [id, s] of scores) {

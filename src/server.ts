@@ -18,7 +18,7 @@ import { actKey, higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
 import { actNamed, actNamesOf, datesInFigures, type NamedAct, otherParts, partIn, phraseOf, toRoman } from './index/actnames.js';
 import { NormChecker } from './index/outdated.js';
-import { ANSWER_BANKS, similarTitles } from './search/similar.js';
+import { ANSWER_BANKS, asksForForm, formsFor, similarTitles } from './search/similar.js';
 import { fold, indexOf, type RequisiteField } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { asksOneMagistrate, type CodeCondition, courtTest, hasConditions, judgeNames, judgeTests, listValues, packDate, type RequisiteQuery } from './search/requisites.js';
@@ -478,6 +478,19 @@ function inCyrillic(text: string, found: string[]): string {
 const MANY_WORDS = 12;
 /** With more they are not searched together at all. */
 const WORDS_OF_A_STORY = 25;
+
+/** Forms for a paper that is to be drawn up. */
+const FORM_BANKS = bankGroup('формы')!;
+const FORMS_SHOWN = 5;
+const FORM_FILES = 3;
+const FORMS_NOTE =
+  'forms: ready forms of the database, the closest first. To draw up a document take the one that fits, read its text, fill it in with what the user said, leave blanks for the rest, ' +
+  'and give the user the link to the form and to its file when it has one. Check the norms it cites against the law in force';
+function formEntry(b: Bank, id: number): Record<string, unknown> {
+  const files = safeAttachments(b, id).slice(0, FORM_FILES);
+  const linked = files.map((f) => (LINK_PORT ? markdownLink(f.name, `http://127.0.0.1:${LINK_PORT}/${b.name}/${id}/file/${f.number}`) : f.name));
+  return { ...brief(b, id), ...(linked.length ? { files: linked } : {}) };
+}
 
 /** Similar questions shown. */
 const SIMILAR = 5;
@@ -1351,7 +1364,13 @@ part(
       mixed.length ? `Latin letters were read as Cyrillic in: ${mixed.join(', ')}` : '',
       unknown.length ? `No document has ${unknown.map((w) => `"${w}"`).join(', ')}: check the spelling and search again` : '',
     ].filter(Boolean).join('. ');
-    const lawHint = everyday && !named && !tooMany && !unknown.length && !results.slice(0, LAW_LOOKED_FOR).some(isLawInForce) ? LAW_HINT : undefined;
+    // A paper to draw up: the forms of the database, whatever words the question came with.
+    const request = a.query || a.title || '';
+    const papers =
+      !a.offset && !conditioned && asksForForm(request)
+        ? withoutCopies(formsFor(targets.filter((b) => FORM_BANKS.test(b.name) && searchable(b) && !waitsForTables(b)), request, FORMS_SHOWN * 2), FORMS_SHOWN, (f) => formEntry(f.bank, f.id)).page
+        : [];
+    const lawHint = everyday && !papers.length && !named && !tooMany && !unknown.length && !results.slice(0, LAW_LOOKED_FOR).some(isLawInForce) ? LAW_HINT : undefined;
     // The act may be named by another word («предоставление услуг» for «оказание услуг»): a full page of articles does not tell.
     const actHint =
       a.title && !a.query && !a.offset && !conditioned && targets.some((b) => b.name === 'LAW') && !/(?<!\p{L})(?:законо)?проект(?:а|ы|ов)?(?!\p{L})/iu.test(a.title) && !named && !results.some((r) => isLawInForce(r) || isPlenumInForce(r) || isNamedWhole(r, a.title!)) && !byLaws(results).length
@@ -1413,6 +1432,8 @@ part(
       authority_note: authorityNote,
       law_hint: lawHint,
       act_hint: actHint,
+      forms: papers.length ? papers : undefined,
+      forms_note: papers.length ? FORMS_NOTE : undefined,
       norms_note: listedAnswers.some((r) => r.norms_changed_since) ? NORMS_NOTE : undefined,
       similar_questions: similar?.length ? similar : undefined,
       named_act: named,
@@ -2609,11 +2630,12 @@ server.registerTool(
       countryRule() +
       'Find documents by text words (query), title words (title) and requisites (number, kind, authority, dates); all conditions must hold. ' +
       'Russia: party = participant of a court case (company, person, ИНН, ОГРН); judge; first_court; dispute + outcome = court cases by category and result; topic = subject of any document. ' +
+      'To draw up a document (договор) ask for its «образец»: forms. ' +
       'A known act: title and/or number, not query. Syntax for query and title: space = all words; `|` joins forms of ONE word; ' +
       'alternative phrases in parentheses: "(одним гражданином)|(одним лицом)"; trailing `*` = any ending; "quoted words" stand together, in order. ' +
       'A Russian word alone also finds its case, number and tense forms, a changing stem (пёс / пса) needs both forms with `|`; ' +
       'morphology: false = exact; word_forms lists the forms searched. mode: document = anywhere; phrase = adjacent; near = within `distance` words; paragraph = one paragraph. ' +
-      'Current editions only unless all_editions. Nothing found: other_banks, closest, title_matches, without_filters, without_word say what is in the way. skipped_banks: damaged, not searched - tell the user. ' +
+      'Current editions only unless all_editions. Nothing found: the answer says what is in the way. skipped_banks: damaged, not searched - tell the user. ' +
       'The title of a court decision is an editors\' digest and may be wrong: check the reason in the text. ' +
       'Results carry snippet, paragraph and link: cite every act you name with it; files = attached files (read attachments); also_in = its copies. ' +
       'edition_from = date this edition took effect; not_in_force = not current law, or an overturned decision: status, status_reason say why; in_force_today = this edition has ended: read and cite that id instead. ' +

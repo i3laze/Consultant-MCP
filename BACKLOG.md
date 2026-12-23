@@ -52,7 +52,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Rubrics (src/index/rubricator.ts): the codes of fields 193, 196, 210, 211 and 269 stand in the card and in NX1, those
   of field 73 only in NX1. Every code of field 73 is named (127 banks of 132; IVRD, KGL, ORNN, PRSOJ and PRSSP have
   none); on ACN the index and the cards agree on field 193 for all documents.
-- Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file).
+- Attached files: text of XLS, DOC and PDF is not extracted (the link gives the file). Measured on samples: in LAW the text of the document holds
+  what its XLS do; in PAP (filled-in samples of official forms) and in SPB, MOB, MLAW (lists, cadastral values) it does not. PDF of SPB, MLAW and OTN are
+  mostly drawings without text; those of PNPA and PRJ have text. DOC is rare. XLS would be the first to read.
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),
   material (date 12, author 64).

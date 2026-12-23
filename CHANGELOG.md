@@ -19,6 +19,8 @@ write only significant changes, as a chat using the server would notice them, no
   `dispute`, `outcome` and the rest; `vocabulary` lists both. Several judges = all of them in one bench; a court is found under the name people
   give it («Арбитражный суд города Москвы», «Перовский районный суд г. Москвы»); when nothing is recorded under a name, `nearest_names` lists the names like it
   or says that judges known one by one never sat together. Surnames in any case («судьи Осинова», «Дубравы Д.И.») and short names of courts («АСГМ», «СПб и ЛО») are understood.
+- `forms` in `search`: a request to draw up a paper («образец договора подряда», «подготовить доверенность», «бланк приказа об увольнении») brings up to five
+  ready forms in force, the paper itself before its annexes, with links to the form and to its file (RTF, DOCX, XLS) when it has one.
 - `norms_changed_since` on a consultation (its card, its text, search results, `similar_questions`): the articles amended after it was written, in the very paragraph it
   refers to, or anywhere when it refers to the article as a whole. A 2023 answer about court fees is marked with ст. 333.21 НК РФ, amended 2024-08-08.
 - `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
