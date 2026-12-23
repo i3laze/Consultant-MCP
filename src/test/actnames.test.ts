@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { actNamed, actNamesOf, parseActNames } from '../index/actnames.js';
+import { actNamed, actNamesOf, fromRoman, parseActNames, toRoman } from '../index/actnames.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const base = Base.resolveBaseDir(ROOT) === undefined ? undefined : new Base(ROOT);
@@ -43,4 +43,24 @@ test('names of the database', { skip: !real }, () => {
   const article = actNamed(real!, 'статья 81 ТК РФ')!;
   assert.equal(article.id, id('ТК РФ'));
   assert.ok(article.label > 0);
+});
+
+test('Roman numbers of chapters', () => {
+  for (const [n, roman] of [[3, 'III'], [4, 'IV'], [9, 'IX'], [14, 'XIV'], [41, 'XLI']] as const) assert.deepEqual([toRoman(n), fromRoman(roman)], [roman, n]);
+  assert.equal(fromRoman('Х'), 10);
+});
+
+test('the act before its article, a part after it, a bare number', { skip: !real }, () => {
+  const same = (a: string, b: string): void => assert.deepEqual(actNamed(real!, a), actNamed(real!, b) ?? 'nothing', a);
+  same('НК РФ глава 26.2', 'глава 26.2 НК РФ');
+  same('44-ФЗ глава 3', 'глава 3 44-ФЗ');
+  same('223-ФЗ ст 3.2', 'ст 3.2 223-ФЗ');
+  same('КоАП 20.1', 'ст 20.1 КоАП');
+  same('ст 105 ч 2 УК', 'ч 2 ст 105 УК');
+  same('ст 93 ч 1 44-ФЗ', 'ч 1 ст 93 44-ФЗ');
+  same('КоАП РФ ст 12.9 ч 4', 'ч 4 ст 12.9 КоАП РФ');
+  same('ПДД 13.9', 'п 13.9 ПДД');
+  same('жилищный кодекс', 'жилищный кодекс РФ');
+  same('глава X закона о банкротстве', 'глава 10 закона о банкротстве');
+  assert.equal(actNamed(real!, 'трудовой кодекс 2026'), undefined);
 });

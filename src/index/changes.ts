@@ -13,8 +13,12 @@ export interface Line {
   text: string;
   /** Index in Bank.paragraphs of the edition. */
   at: number;
-  /** Number of the part or point the paragraph stands in: "4.1", '' before the first one. */
+  /** Number of the part or point the paragraph stands in: "4.1", '' before the first one; "примечание 2" of the notes of an article. */
   part: string;
+  /** Number of the point "2)" of the part. */
+  point?: string;
+  /** The paragraph that begins the part or the point. */
+  head?: 'part' | 'point';
   /** Acts named in the editors' note right after it. */
   acts?: string[];
   /** In an act without articles: key of the annex the paragraph stands in. */
@@ -60,6 +64,11 @@ const REPEALED = /^Статья \S+\s+(?:Утратила силу|Исключ�
 const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
 /** "7.", "7.1.", "2)", and "7(4)." of a point put in later. */
 const PART = /^(\d+(?:[.-]\d+)*(?:\(\d+(?:\.\d+)*\))?)[.)]\s/;
+
+/** "Примечания. 1. В настоящей статье ...", "Примечание. ...": the notes of an article have numbers of their own. */
+const REMARKS = /^Примечани[ея](?!\p{L})[\s.:]*(?:(\d+(?:\.\d+)*)\.\s)?/iu;
+/** "7) утратил силу. - Федеральный закон от ... N ...": the editors name the act in the text itself. */
+const NAMES_ITS_ACT = /(?:утратил|исключен|отменен)\p{L}*(?!\p{L}).*\sN\s/iu;
 
 const actsIn = (text: string): string[] => [...text.matchAll(ACT)].map((m) => `от ${m[1]} N ${m[2].replace(/\.$/, '')}`);
 /** "7.30.1", "7.30-1" and "7 30 1" are the same number. */
@@ -109,11 +118,14 @@ export function actText(paragraphs: string[], notes: Map<number, string> = new M
       }
     }
     let part = '';
+    let point = '';
+    let remarks = '';
+    const inArticle = number !== '' && !/^Приложение/.test(number);
     for (let i = from; i < to; i++) {
       const text = clean(paragraphs[i]);
       if (!text) continue;
       const annex = annexes.find((x) => i >= x.from && i < x.to);
-      if (annex?.from === i) part = '';
+      if (annex?.from === i) part = point = '';
       const heading = i === from && number !== '';
       if (heading && REPEALED.test(text)) unit.repealed = true;
       if (isNote(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
@@ -122,10 +134,16 @@ export function actText(paragraphs: string[], notes: Map<number, string> = new M
         if (above && actsIn(text).length) above.acts = [...(above.acts ?? []), ...actsIn(text)];
         continue;
       }
-      // Points of a part ("1)") do not end it.
       const numbered = PART.exec(text);
-      if (numbered && text[numbered[1].length] === '.') part = numbered[1];
-      unit.lines.push({ text, at: i, part, ...(annex ? { annex: unitKey(annex.number) } : {}) });
+      const remark = inArticle ? REMARKS.exec(text) : null;
+      let head: Line['head'];
+      if (remark) {
+        remarks = 'примечание ';
+        [part, point] = [`${remarks}${remark[1] ?? ''}`.trim(), ''];
+      } else if (numbered && text[numbered[1].length] === '.') {
+        [part, point, head] = [remarks + numbered[1], '', 'part'];
+      } else if (numbered) [point, head] = [numbered[1], 'point'];
+      unit.lines.push({ text, at: i, part, ...(point ? { point } : {}), ...(head ? { head } : {}), ...(annex ? { annex: unitKey(annex.number) } : {}) });
     }
   }
   return out;
@@ -141,9 +159,12 @@ export interface Scope {
 export function parseScope(text: string): Scope {
   const out: Scope = { articles: [], chapters: [] };
   let into = out.articles;
+  let annexes = false;
   for (const s of text.split(/[,;]|\s+и\s+/)) {
     const [, word = '', number] = /^\s*(глав[аыу]|гл\.?|стать[яию]|ст\.?|пункты?|п\.)?\s*(.*?)\s*$/i.exec(s)!;
-    const key = unitKey(number.replace(/\.$/, '').replace(/^(приложени)[ея]\s*(?:N|№)?\s*/i, '$1е '));
+    // "приложение 3, 4": annexes until another word comes.
+    annexes = /^приложени/i.test(number) || (annexes && !word && /^\d/.test(number));
+    const key = unitKey((annexes ? number.replace(/^(?=\d)/, 'приложение ') : number).replace(/\.$/, '').replace(/^(приложени)[ея]\s*(?:N|№)?\s*/i, '$1е '));
     if (!key) continue;
     // "главы 26.2, 26.5": the plural goes on, "глава 26.2, 145" does not.
     const chapter = /^гл/i.test(word);
@@ -194,7 +215,11 @@ function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: 
   const fresh = [...now.acts].filter((a) => !old?.acts.has(a));
   if (fresh.length || !old) return fresh;
   const before = new Set(gone.flatMap((l) => l.acts ?? []));
-  return [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
+  const noted = [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
+  if (noted.length) return noted;
+  const told = (lines: Line[]): string[] => lines.flatMap((l) => (NAMES_ITS_ACT.test(l.text) ? actsIn(l.text) : []));
+  const earlier = new Set(told(gone));
+  return [...new Set(told(added))].filter((a) => !earlier.has(a));
 }
 
 /** Unmatched parts of both texts more than this, multiplied, are not compared by their likeness. */
@@ -237,6 +262,47 @@ function alignParts(old: Line[], now: Line[]): Map<string, string> {
   }
   for (const p of [...after.keys()]) if (before.has(p)) pair(p, p);
   return parts;
+}
+
+/** Where a line stands: in the maps of parts, a point is under the number of its part. */
+const placeOf = (l: Line): string => (l.point ? `${l.part}\n${l.point}` : l.part);
+
+/** The same for the points "1)" of one part, which are inserted and renumbered more freely: a number alone says little. */
+function alignPoints(old: Line[], now: Line[], parts: Map<string, string>): void {
+  const heads = (lines: Line[]): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const l of lines) if (l.head === 'point' && !out.has(placeOf(l))) out.set(placeOf(l), l.text.replace(PART, ''));
+    return out;
+  };
+  const before = heads(old);
+  const after = heads(now);
+  const pair = (p: string, q: string): void => {
+    parts.set(p, q);
+    before.delete(q);
+    after.delete(p);
+  };
+  const numberOf = (place: string): string => place.slice(place.indexOf('\n'));
+  const sameNumber = (p: string): string | undefined => [...before.keys()].find((q) => numberOf(q) === numberOf(p));
+  for (const [p, head] of [...after]) {
+    const q = sameNumber(p);
+    if (q !== undefined && essence(before.get(q)!) === essence(head)) pair(p, q);
+  }
+  const byText = new Map([...before].map(([q, head]) => [essence(head), q]));
+  for (const [p, head] of [...after]) {
+    const q = byText.get(essence(head));
+    if (q !== undefined && before.has(q) && essence(head).length >= TELLING) pair(p, q);
+  }
+  const likest = (least: number): void => {
+    if (before.size * after.size > MOST_COMPARED) return;
+    const pairs = [...after].flatMap(([p, head]) => [...before].map(([q, was]) => ({ p, q, s: likeness(was, head) }))).filter((x) => x.s >= least);
+    for (const { p, q } of pairs.sort((x, y) => y.s - x.s)) if (after.has(p) && before.has(q)) pair(p, q);
+  };
+  likest(OTHER_PART);
+  for (const [p, head] of [...after]) {
+    const q = sameNumber(p);
+    if (q !== undefined && likeness(before.get(q)!, head) >= SAME_PART) pair(p, q);
+  }
+  likest(OTHER_POINT);
 }
 
 /** Lines of both texts left when equal ones have cancelled each other, one for one. */
@@ -287,17 +353,42 @@ function tableChanges(old: Line[], now: Line[], firstBlock: number): [Line[], Li
   return [joined.flatMap((r, i) => lineOf(old, r.a, firstBlock + i)), joined.flatMap((r, i) => lineOf(now, r.b, firstBlock + i))];
 }
 
+/** A line with an amount may stand under several points by chance; a long one hardly does. */
+const AMOUNT = /\d|рубл|процент/i;
+const LONG_LINE = 80;
+
+/** Lines that stand once in each text are the same line, wherever a new point has pushed it. */
+function movedLines(old: Line[], now: Line[], gone: Line[], added: Line[], fits: (l: Line) => boolean): Set<Line> {
+  const once = (lines: Line[]): Set<string> => {
+    const count = new Map<string, number>();
+    for (const l of lines) count.set(essence(l.text), (count.get(essence(l.text)) ?? 0) + 1);
+    return new Set([...count].filter(([, n]) => n === 1).map(([t]) => t));
+  };
+  const [inOld, inNow] = [once(old), once(now)];
+  const lost = new Map(gone.filter(fits).map((l) => [essence(l.text), l]));
+  const out = new Set<Line>();
+  for (const l of added) {
+    const was = fits(l) ? lost.get(essence(l.text)) : undefined;
+    if (was && inOld.has(essence(l.text)) && inNow.has(essence(l.text))) out.add(l).add(was);
+  }
+  return out;
+}
+
 /** The lines of two texts of one article that differ. */
 function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; parts: Map<string, string> } {
   const parts = new Map<string, string>();
   if (old.length === now.length && old.every((l, i) => l.text === now[i].text)) return { gone: [], added: [], parts };
-  for (const [p, q] of alignParts(old, now)) parts.set(p, q);
+  for (const [p, q] of alignParts(old, now)) {
+    parts.set(p, q);
+    alignPoints(old.filter((l) => l.part === q), now.filter((l) => l.part === p), parts);
+  }
   // One sentence may stand in several parts (a fine in the КоАП) and change in one of them: a part is compared with itself.
-  const wasPart = (l: Line): string => parts.get(l.part) ?? `new ${l.part}`;
+  const wasPlace = (l: Line): string => parts.get(placeOf(l)) ?? `new ${placeOf(l)}`;
   let gone = old;
   let added = now;
   const blocks: [Line[], Line[]] = [[], []];
-  for (const [p, q] of parts) {
+  for (const [p, q] of [...parts]) {
+    if (p.includes('\n')) continue;
     const a = old.filter((l) => l.part === q);
     const b = now.filter((l) => l.part === p);
     if (!hasTable(a) && !hasTable(b)) continue;
@@ -310,8 +401,20 @@ function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; pa
     gone = gone.filter((l) => !seen.has(l));
     added = added.filter((l) => !seen.has(l));
   }
-  [gone, added] = unmatched(gone, added, (l) => `${l.part}\n${l.text}`, (l) => `${wasPart(l)}\n${l.text}`);
-  [gone, added] = unmatched(gone, added, (l) => `${l.part}\n${essence(l.text)}`, (l) => `${wasPart(l)}\n${essence(l.text)}`);
+  [gone, added] = unmatched(gone, added, (l) => `${placeOf(l)}\n${l.text}`, (l) => `${wasPlace(l)}\n${l.text}`);
+  [gone, added] = unmatched(gone, added, (l) => `${placeOf(l)}\n${essence(l.text)}`, (l) => `${wasPlace(l)}\n${essence(l.text)}`);
+  const settle = (same: Set<Line>): void => {
+    if (!same.size) return;
+    gone = gone.filter((l) => !same.has(l));
+    added = added.filter((l) => !same.has(l));
+  };
+  for (const [p, q] of parts) {
+    if (p.includes('\n')) continue;
+    const [a, b] = [gone.filter((l) => l.part === q), added.filter((l) => l.part === p)];
+    if (a.length && b.length) settle(movedLines(old.filter((l) => l.part === q), now.filter((l) => l.part === p), a, b, (l) => !AMOUNT.test(l.text) || l.text.length >= LONG_LINE));
+  }
+  // A heading over the next points is counted to the point before it, whichever that is.
+  settle(movedLines(old, now, gone, added, (l) => !AMOUNT.test(l.text) && !/[.;:,]$/.test(l.text)));
   // A part put in before the last lines of another takes them over: several equal lines at the end of both are the same ones.
   const order = [...new Set(now.map((l) => l.part))];
   for (const [i, p] of order.entries()) {
@@ -322,9 +425,7 @@ function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; pa
     let n = 0;
     while (n < a.length && n < b.length && essence(a[a.length - 1 - n].text) === essence(b[b.length - 1 - n].text)) n++;
     if (n < 2) continue;
-    const moved = new Set([...a.slice(-n), ...b.slice(-n)]);
-    gone = gone.filter((l) => !moved.has(l));
-    added = added.filter((l) => !moved.has(l));
+    settle(new Set([...a.slice(-n), ...b.slice(-n)]));
   }
   // Paragraphs of a part that is only in one of the texts may have stood under another number or under none.
   const kept = new Set(parts.values());
@@ -437,6 +538,8 @@ const cutEnd = (s: string, max: number): string => (s.length <= max ? s : `${s.s
 export interface ChangedParagraph {
   /** Number of the part or point. */
   part?: string;
+  /** Point "2)" of the part the paragraph stands under. */
+  point?: string;
   /** Index of the paragraph in the later edition. */
   paragraph?: number;
   was?: string;
@@ -448,13 +551,14 @@ export interface ChangedParagraph {
 /** Likeness from which two paragraphs of one part, and of different parts, are one paragraph reworded. */
 const SAME_PART = 0.3;
 const OTHER_PART = 0.8;
+/** Points of one part under different numbers. */
+const OTHER_POINT = 0.6;
 
 /**
  * The changed paragraphs, old and new side by side, long ones cut to the words that differ. A paragraph is set against one
  * of the same part only: the penalty of a new part is not the penalty of another one raised. A renumbered part keeps its text.
  */
 export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, max: number): ChangedParagraph[] {
-  const own = (l: Line): string | undefined => PART.exec(l.text)?.[1];
   const body = (l: Line): string => l.text.replace(PART, '');
   const mate = new Map<Line, Line>();
   const taken = new Set<Line>();
@@ -472,26 +576,39 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
   for (const l of c.now) if (l.block !== undefined) pair(l, c.was.find((w) => w.block === l.block));
   const [freeWas, freeNow] = [c.was.filter((l) => l.block === undefined), c.now.filter((l) => l.block === undefined)];
   // Parts first: by their number, then by their text under another number.
-  const isHead = (l: Line): boolean => own(l) !== undefined && own(l) === l.part;
+  const isHead = (l: Line): boolean => l.head === 'part';
   const heads = freeNow.filter(isHead);
   const oldPart = (part: string): string | undefined => (c.parts ? c.parts.get(part) : part);
   for (const l of heads) pair(l, freeWas.find((w) => !taken.has(w) && isHead(w) && w.part === oldPart(l.part)));
   // Of a part that is only in one text: the same words under another number, or under none before.
-  const loose = freeWas.filter((w) => isHead(w) || (w.part === '' && own(w) === undefined));
+  const loose = freeWas.filter((w) => isHead(w) || (w.part === '' && !w.head));
   pairUp(heads.filter((l) => !mate.has(l)), loose.filter((w) => !taken.has(w)), OTHER_PART);
   const before = new Map<string, string>();
   for (const [now, was] of mate) if (heads.includes(now)) before.set(now.part, was.part);
+  const oldPlace = (l: Line): string | undefined => {
+    const part = before.get(l.part);
+    if (!l.point) return part ?? oldPart(l.part);
+    return part === undefined || c.parts?.has(placeOf(l)) ? oldPart(placeOf(l)) : `${part}\n${l.point}`;
+  };
   const groups = new Map<string, Line[]>();
-  for (const l of freeNow) if (!mate.has(l) && !heads.includes(l)) groups.set(`${l.part}\n${own(l) === undefined}`, [...(groups.get(`${l.part}\n${own(l) === undefined}`) ?? []), l]);
-  for (const lines of groups.values()) {
-    const part = before.get(lines[0].part) ?? oldPart(lines[0].part);
-    pairUp(lines, freeWas.filter((w) => w.part === part && !taken.has(w) && (own(w) === undefined) === (own(lines[0]) === undefined)), SAME_PART);
+  for (const l of freeNow) {
+    if (mate.has(l) || isHead(l)) continue;
+    if (l.head === 'point') pair(l, freeWas.find((w) => !taken.has(w) && w.head === 'point' && placeOf(w) === oldPlace(l)));
+    else groups.set(placeOf(l), [...(groups.get(placeOf(l)) ?? []), l]);
   }
+  for (const lines of groups.values()) pairUp(lines, freeWas.filter((w) => !w.head && !taken.has(w) && placeOf(w) === oldPlace(lines[0])), SAME_PART);
+  // A new point takes over what stood after the last one: only a long paragraph is known by its words.
+  const long = (l: Line): boolean => !l.head && l.text.length >= LONG_LINE;
+  for (const part of new Set(freeNow.filter((l) => !mate.has(l) && long(l)).map((l) => l.part))) {
+    pairUp(freeNow.filter((l) => l.part === part && !mate.has(l) && long(l)), freeWas.filter((w) => !taken.has(w) && long(w) && w.part === (before.get(part) ?? oldPart(part))), OTHER_PART);
+  }
+  // The first paragraph of a point shows its number itself.
+  const labels = (l: Line): { part?: string; point?: string } => ({ ...(l.part ? { part: l.part } : {}), ...(l.point && !l.head ? { point: `${l.point})` } : {}) });
   const out: (ChangedParagraph & { at: number })[] = [];
   let at = -1;
   for (const now of c.now) {
     const was = mate.get(now);
-    const part = now.part ? { part: now.part } : {};
+    const part = labels(now);
     if (!was) out.push({ ...part, paragraph: now.at, now: cutEnd(now.text, max), ...(now.text.length > max ? { cut: true } : {}), at: now.at });
     else if (was.text.length <= max / 2 && now.text.length <= max / 2) out.push({ ...part, paragraph: now.at, was: was.text, now: now.text, at: now.at });
     else {
@@ -508,7 +625,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
   const gone: typeof out = [];
   for (const was of c.was) {
     at = place.get(was) ?? at;
-    if (!taken.has(was)) gone.push({ ...(was.part ? { part: was.part } : {}), was: cutEnd(was.text, max), ...(was.text.length > max ? { cut: true } : {}), at: at + 0.5 });
+    if (!taken.has(was)) gone.push({ ...labels(was), was: cutEnd(was.text, max), ...(was.text.length > max ? { cut: true } : {}), at: at + 0.5 });
   }
   return [...gone, ...out].sort((x, y) => x.at - y.at).map(({ at: _, ...p }) => p);
 }

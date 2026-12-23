@@ -219,7 +219,7 @@ export class BankIndex {
       else merged.set(e.value, e.ids);
     }
     const list = [...merged].map(([value, ids]) => ({ value, ids, folded: fold(value) }));
-    if (list.length <= MAX_CACHED_VALUES) this.strings.set(field, list);
+    if (list.length <= MAX_CACHED_VALUES && !NOT_KEPT.has(field)) this.strings.set(field, list);
     return list;
   }
 
@@ -331,6 +331,7 @@ export class BankIndex {
       let any = false;
       for (const e of stringEntries(this.nx1, f)) {
         any = true;
+        if (e.value === NOT_RECORDED) continue;
         yield { value: e.value.replace(/\x0f/g, ' / '), ids: e.ids };
       }
       if (any) return;
@@ -349,9 +350,13 @@ const MAX_CACHED_VALUES = 50_000;
 /** Added to a field number to name a string section's page table in the cache (posting tables use the bare number). */
 const STRING_TABLE_TAG = 0x10000;
 
-const STRING_FIELDS = { authority: [4, 84, 64], kind: [5], number: [7] } as const;
-const PRACTICE_FIELDS: Record<RequisiteField, readonly number[]> = { authority: [64], kind: [4], number: [5] };
-export type RequisiteField = keyof typeof STRING_FIELDS;
+export type RequisiteField = 'authority' | 'kind' | 'number' | 'judge' | 'first_court';
+const STRING_FIELDS: Record<RequisiteField, readonly number[]> = { authority: [4, 84, 64], kind: [5], number: [7], judge: [], first_court: [] };
+const PRACTICE_FIELDS: Record<RequisiteField, readonly number[]> = { authority: [64], kind: [4], number: [5], judge: [39], first_court: [33] };
+/** Every decision stands under several values of these: millions of ids, not kept in memory. */
+const NOT_KEPT: ReadonlySet<RequisiteField> = new Set(['judge', 'first_court']);
+/** What the index has in the place of a value nobody recorded. */
+const NOT_RECORDED = '...';
 
 const cache = new WeakMap<Bank, BankIndex>();
 

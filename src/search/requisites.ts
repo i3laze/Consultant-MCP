@@ -15,6 +15,10 @@ export interface RequisiteQuery {
   number?: string;
   /** Participant of a court case: words of the name (and role), an ИНН or an ОГРН. */
   party?: string;
+  /** Judge of a court case: surname, with or without the initials. */
+  judge?: string;
+  /** Words of the name of the court that heard the case first. */
+  firstCourt?: string;
   /** Part of the document kind, e.g. "постановление". */
   kind?: string;
   /** Part of the issuing authority's name. */
@@ -27,7 +31,30 @@ export interface RequisiteQuery {
 }
 
 export function hasConditions(q: RequisiteQuery): boolean {
-  return Boolean(q.number || q.party || q.kind || q.authority || q.dateFrom || q.dateTo || q.codes?.length);
+  return Boolean(q.number || q.party || q.judge || q.firstCourt || q.kind || q.authority || q.dateFrom || q.dateTo || q.codes?.length);
+}
+
+/** "Осинова И.В.", "Осинова Ирина Викторовна", "Осинова": the surname first, any initials known must agree. */
+export function judgeTest(text: string): (folded: string) => boolean {
+  const [surname, ...given] = fold(text).match(/[А-Я]+(?:-[А-Я]+)*/g) ?? [];
+  if (!surname || surname.length < 2) throw new Error(`judge "${text}": give the surname first, then the initials: "Иванова А.Б."`);
+  const initials = given.slice(0, 2).map((g) => g[0]).join('');
+  return (v) => {
+    // "АРБИТРАЖНЫЙ СУД ... / ЛАЗАРЕВА И.В."
+    const name = v.slice(v.lastIndexOf(' / ') + 1).trim().replace(/^\/ /, '');
+    const [own, ...rest] = name.match(/[А-Я]+(?:-[А-Я]+)*/g) ?? [];
+    return own === surname && rest.map((r) => r[0]).join('').startsWith(initials);
+  };
+}
+
+/** All the words, as beginnings: "перовский районный". */
+export function courtTest(text: string): (folded: string) => boolean {
+  const words = fold(text).match(/[А-Я0-9]+/g) ?? [];
+  if (!words.length) throw new Error(`first_court "${text}": give words of the name of the court`);
+  return (v) => {
+    const has = v.match(/[А-Я0-9]+/g) ?? [];
+    return words.every((w) => has.some((h) => h.startsWith(w)));
+  };
 }
 
 /** ISO date -> the database's packed form (see format/dates.ts). */
@@ -54,6 +81,8 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
   };
   if (q.number) sets.push(idx.numberIds(q.number));
   if (q.party) sets.push(idx.parties.find(parseParty(q.party)));
+  if (q.judge) sets.push(idx.idsWhere('judge', judgeTest(q.judge)));
+  if (q.firstCourt) sets.push(idx.idsWhere('first_court', courtTest(q.firstCourt)));
   if (q.kind) byValue('kind', q.kind, false);
   if (q.authority) byValue('authority', q.authority, false);
 

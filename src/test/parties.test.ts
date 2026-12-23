@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
 import { indexOf } from '../search/bankindex.js';
 import { isParty, parseParty } from '../search/parties.js';
+import { courtTest, judgeTest } from '../search/requisites.js';
 
 // Only federal court practice lists participants; the index test is skipped on machines without it.
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -49,4 +50,13 @@ test('a number with the role of the participant', () => {
   assert.deepEqual(parseParty('ИНН 7708503727 (Ответчик)'), { code: 'ИНН 7708503727', role: 'ОТВЕТЧИК' });
   assert.ok(isParty('ИНН 7708503727 (Истец)', q));
   assert.ok(!isParty('ИНН 7708503727 (Ответчик)', q));
+});
+
+test('a judge by surname and initials, a court by its words', () => {
+  const value = 'АРБИТРАЖНЫЙ СУД / ИВАНОВА-ПЕТРОВА А.Б.';
+  for (const q of ['Иванова-Петрова', 'Иванова-Петрова А.', 'иванова-петрова а.б.', 'Иванова-Петрова Анна Борисовна']) assert.ok(judgeTest(q)(value), q);
+  for (const q of ['Иванова', 'Иванова-Петрова В.', 'Иванова-Петрова А.В.', 'Арбитражный']) assert.ok(!judgeTest(q)(value), q);
+  assert.throws(() => judgeTest('А.Б.'), /surname first/);
+  assert.ok(courtTest('перовский районный')('ПЕРОВСКИЙ РАЙОННЫЙ СУД Г. МОСКВЫ'));
+  assert.ok(!courtTest('перовский городской')('ПЕРОВСКИЙ РАЙОННЫЙ СУД'));
 });

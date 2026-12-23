@@ -70,11 +70,19 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - «Гражданин» with «граждан», «ребенок» with «дети» - 179c. Different stems; name both with |.
 - A ruling that passed the complaint on but is titled as a refusal (ARB 890297) - 179c. The title is an error of the database.
 - The role word in `party` for cases without recorded participants - 179c. The description says that not every case has them.
+- An overturned decision whose card has no status, only a note of the editors (SOCN 1815156); an overturning act overturned itself - d016. One case
+  each; errors or delays of the database, and the notes are shown in the card.
+- A sign that a question is not a legal one, by-laws named in `law_hint` - 18ae. Nothing tells the one, and the others were beside the point in 7 of 20.
+- «РСВ» and other abbreviations of forms, the year of a question in `similar_questions` - 18ae. No list of such abbreviations is in the database; date_from does the second.
+- `named_act` for «п. 40 Правил 354», «приказ 29н», «Пленум ВС 7 от 24.03.2016» - 6375. The list of names does not have them; number and title find the acts.
+- Rows of tables glued to the cell before them, points of a resolution and of its annexes under one number in `editions` - 0db4. The text has no marks of
+  rows; `article: "приложение 2"` tells the annexes apart.
 - The name of an act inside a longer question for `named_act` - dfed. Too many names are everyday words.
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
 - `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
-- A mark on a consultation whose norm has changed since - 2728, 1863. No field tells it; `old_answers` reminds to check.
+- A mark on a consultation whose norm has changed since - 2728, 1863. No field tells it. A reminder (`old_answers`) was taken out again - 18ae: it came with
+  every search and said nothing of the answer at hand.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.
 - A change of punctuation alone in `editions` - 041c. It is left out on purpose.

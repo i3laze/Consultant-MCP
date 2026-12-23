@@ -28,7 +28,7 @@ test('articles changed, added, repealed and removed, with the acts that did it',
 });
 
 test('an act without articles is compared as a whole; a new note alone is no change', () => {
-  assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '2. Два'])).map((c) => [c.number, c.kind, c.now]), [['', 'changed', [{ text: '2. Два', at: 1, part: '2' }]]]);
+  assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '2. Два'])).map((c) => [c.number, c.kind, c.now]), [['', 'changed', [{ text: '2. Два', at: 1, part: '2', head: 'part' }]]]);
   assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '(п. 1 в ред. Приказа от 01.02.2026 N 5)'])), []);
 });
 
@@ -167,4 +167,37 @@ test('annexes of an act without articles, their notes and the cells of their tab
   const [change] = compareTexts(narrow(before, scope), narrow(after, scope));
   assert.deepEqual(change.acts, ['от 05.11.2026 N 1458']);
   assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.was, p.now]), [['2021 | 18 месяцев', '2021 | 30 месяцев']]);
+});
+
+test('a fee of one point is not set against that of another', () => {
+  const people = (n: string): string => `для физических лиц - ${n} рублей;`;
+  const firms = (n: string): string => `для организаций - ${n} рублей;`;
+  const contracts = '2) при подаче искового заявления по спорам, возникающим при заключении договоров';
+  const orders = 'при подаче заявления об оспаривании нормативных правовых актов органов власти:';
+  const [change] = compareTexts(
+    actText(['Статья 1. Пошлина', '1. Уплачивается в следующих размерах:', `${contracts}, - 6 000 рублей;`, `2.1) ${orders}`, people('300'), firms('2 000')]),
+    actText(['Статья 1. Пошлина', '1. Уплачивается в следующих размерах:', `${contracts}:`, people('15 000'), firms('50 000'), `5) ${orders}`, people('10 000'), firms('60 000')]),
+  );
+  const shown = changedParagraphs(change, 500).map((p) => [p.point, p.was, p.now]);
+  assert.deepEqual(shown.filter(([, , now]) => now === people('15 000') || now === firms('50 000')), [['2)', undefined, people('15 000')], ['2)', undefined, firms('50 000')]]);
+  assert.deepEqual(shown.filter(([point]) => point === '5)'), [['5)', people('300'), people('10 000')], ['5)', firms('2 000'), firms('60 000')]]);
+});
+
+test('points of the notes of an article are no parts of it', () => {
+  const [change] = compareTexts(actText(['Статья 1. Счет', '1. Часть.']), actText(['Статья 1. Счет', '1. Часть.', 'Примечания. 1. Под счетом понимается запись.', '2. Для целей статьи запись ведется.']));
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => p.part), ['примечание 1', 'примечание 2']);
+});
+
+test('the act named in the text of a repealed point, a heading pushed down by new points', () => {
+  const [change] = compareTexts(
+    actText(['1. Порядок учета.', 'Правила хранения', '2. Срок хранения.']),
+    actText(['1. Порядок учета.', '1.1. Новый порядок описи.', 'Правила хранения', '2. Утратил силу. - Постановление Правительства РФ от 12.06.2024 N 792.']),
+  );
+  assert.deepEqual(change.acts, ['от 12.06.2024 N 792']);
+  assert.ok(![...change.was, ...change.now].some((l) => l.text === 'Правила хранения'));
+});
+
+test('annexes in a list', () => {
+  assert.deepEqual(parseScope('приложение 3, 4').articles, parseScope('приложение 3, приложение 4').articles);
+  assert.deepEqual(parseScope('приложение 3, п. 4').articles, ['ПРИЛОЖЕНИЕ-3', '4']);
 });

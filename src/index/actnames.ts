@@ -60,6 +60,7 @@ const WHOLE_ACT = /^(?:конституция|\S+(?: \S+)? кодекс|[а-я]{
 /** Short names the file has only together with an article or a code. */
 const ALIASES: Record<string, string> = {
   гк: 'гражданский кодекс рф',
+  'жилищный кодекс': 'жилищный кодекс российской федерации',
   коап: 'кодекс об административных правонарушениях',
   'упрощенная система налогообложения': 'усн нк рф',
 };
@@ -94,19 +95,55 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
 
 const POINT = /^(?:(?:пп|подп|подпункт\p{L}*|п|пункт\p{L}*|ч|част\p{L}*|абз|абзац\p{L}*) \d+(?: \d+)* )+(?=ст(?:ать\p{L}*)? \d)/u;
 
-const ACT_FIRST = /^(\p{L}.*?) ((?:(?:пп|подп\p{L}*|п|пункт\p{L}*|ч|част\p{L}*|абз\p{L}*) \d+(?: \d+)* )*ст(?:ать\p{L}*)? \d+(?: \d+)*)$/u;
+const UNIT = '(?:ст(?:ать\\p{L}*)?|гл(?:ав\\p{L}*)?) ';
+const BELOW = '(?:пп|подп\\p{L}*|п|пункт\\p{L}*|ч|част\\p{L}*|абз\\p{L}*) \\d+';
+/** "закон об осаго п 1 ст 12", "нк рф глава 26 2", "коап рф ст 12 9 ч 4": the act first. */
+const ACT_FIRST = new RegExp(`^(.*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${UNIT}\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
+/** "ст 105 ч 2 ук": the part after the article. */
+const PART_AFTER = new RegExp(`^(${UNIT}\\d+(?: \\d+)*?)((?: ${BELOW}(?: \\d+)*?)+) (.*\\p{L}.*)$`, 'u');
+/** "коап 20 1", "пдд 13 9": a code and a bare number, which is no year. */
+const BARE_NUMBER = /^((?:гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап|пдд|\S+(?: \S+)? кодекс)(?: рф)?) (?!(?:19|20)\d\d(?: |$))(\d+(?: \d+)*)$/u;
+/** "глава x", "глава iii 2" (the letter х may be a Cyrillic one). */
+const ROMAN = /(?<=(?:^| )гл(?:ав\p{L}*)? )[ivxlх]+(?= |$)/u;
+const ROMAN_DIGITS: Record<string, number> = { i: 1, v: 5, x: 10, х: 10, l: 50 };
+
+export function fromRoman(text: string): number {
+  const digits = [...text.toLowerCase()].map((c) => ROMAN_DIGITS[c] ?? 0);
+  return digits.reduce((n, d, i) => (d < (digits[i + 1] ?? 0) ? n - d : n + d), 0);
+}
+
+export function toRoman(n: number): string {
+  let out = '';
+  for (const [value, sign] of [[50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) for (; n >= value; n -= value) out += sign;
+  return out;
+}
+
+/** The orders in which people name an act and its place, the one of the file first. */
+function wordings(phrase: string): string[] {
+  const out = [phrase];
+  const act = ACT_FIRST.exec(phrase);
+  if (act) out.push(`${act[2]}${act[4] ? `${act[4].trim()} ` : ''}${act[3]} ${act[1]}`);
+  const after = PART_AFTER.exec(phrase);
+  if (after) out.push(`${after[2].trim()} ${after[1]} ${after[3]}`);
+  const bare = BARE_NUMBER.exec(phrase);
+  if (bare) out.push(`${bare[1].startsWith('пдд') ? 'п' : 'ст'} ${bare[2]} ${bare[1]}`);
+  return out;
+}
 
 /** The act or article a query is the name of, whole: "статья 81 тк" is written "ст 81 тк рф" in the file. */
 export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   // Operators of the search make it no name.
   if (/[*|]/.test(text)) return undefined;
-  const phrase = phraseOf(text);
+  const phrase = phraseOf(text).replace(ROMAN, (r) => String(fromRoman(r)));
   if (!phrase) return undefined;
-  const known = lookUp(names, phrase);
-  if (known) return known;
-  // "закон об осаго ст 12": the act first.
-  const turned = ACT_FIRST.exec(phrase);
-  if (turned) return actNamed(names, `${turned[2]} ${turned[1]}`);
+  for (const wording of wordings(phrase)) {
+    const act = lookUp(names, wording) ?? placeIn(names, wording);
+    if (act) return act;
+  }
+  return undefined;
+}
+
+function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
   // "п 2 ст 1064 гк рф": the file lists some points only.
   const point = POINT.exec(phrase)?.[0];
   const rest = point ? phrase.slice(point.length) : phrase;

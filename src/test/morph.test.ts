@@ -68,3 +68,8 @@ test('-ень loses its vowel in the other cases', () => {
   for (const [w, f] of [['ПЕРЕЧЕНЬ', 'ПЕРЕЧНЯ'], ['ПЕРЕЧНЯ', 'ПЕРЕЧЕНЬ'], ['УРОВЕНЬ', 'УРОВНЕМ'], ['УРОВНЯ', 'УРОВЕНЬ']]) assert.ok(joins(w, f), `${w} -> ${f}`);
   assert.ok(!joins('ПЕРЕЧЕНЬ', 'ПЕРЕЧНЫЙ'));
 });
+
+test('a letter is not to write, frequent is not a part', () => {
+  for (const [w, f] of [['ПИСЕМ', 'ПИСЬМО'], ['ЗЕМЕЛЬ', 'ЗЕМЛЯ'], ['ДЕНЕГ', 'ДЕНЬГИ'], ['СЕСТЕР', 'СЕСТРА'], ['ЧАСТЬ', 'ЧАСТЕЙ']]) assert.ok(sameLexeme(w, f), `${w} -> ${f}`);
+  for (const [w, f] of [['ПИСЕМ', 'ПИСАТЬ'], ['ЧАСТЫЙ', 'ЧАСТЬ'], ['ЧАСТЬ', 'ЧАСТНЫЙ'], ['ЧАЩЕ', 'ЧАЩА']]) assert.ok(!sameLexeme(w, f), `${w} -> ${f}`);
+});
