@@ -783,16 +783,7 @@ part(
     let taken = a.offset;
     for (; taken < hits.length && results.length < a.limit; taken++) {
       const r = present(hits[taken], true);
-      // The same title and date in another bank is the same document: the first one names the others.
-      const key = `${r.date}\n${r.bank === 'LAW' || isCourtBank(String(r.bank)) ? actKey(String(r.title)) : r.title}`;
-      const known = r.title ? copies.get(key) : undefined;
-      const others = (known?.also_in ?? []) as { bank: unknown; id: unknown }[];
-      if (known && known.bank !== r.bank && !others.some((o) => o.bank === r.bank)) {
-        known.also_in = [...others, { bank: r.bank, id: r.id }];
-        continue;
-      }
-      if (r.title) copies.set(key, r);
-      results.push(r);
+      if (!isCopy(copies, r, String(r.title ?? ''))) results.push(r);
     }
     // Nothing found: the documents that hold every word but not in the asked order, distance or paragraph.
     let closest: Record<string, unknown>[] | undefined;
@@ -1610,6 +1601,43 @@ part(
   }),
 );
 
+/**
+ * The same title and date in another bank is the same document: the first one names the others in `also_in`, and true is
+ * returned for a copy, which needs no entry of its own.
+ */
+function isCopy(copies: Map<string, Record<string, unknown>>, r: Record<string, unknown>, title: string): boolean {
+  if (!title) return false;
+  const key = `${r.date}\n${r.bank === 'LAW' || isCourtBank(String(r.bank)) ? actKey(title) : title}`;
+  const known = copies.get(key);
+  const others = (known?.also_in ?? []) as { bank: unknown; id: unknown }[];
+  if (known && known.bank !== r.bank && !others.some((o) => o.bank === r.bank)) {
+    known.also_in = [...others, { bank: r.bank, id: r.id }];
+    return true;
+  }
+  copies.set(key, r);
+  return false;
+}
+
+/** List entries from `offset` on, the copies of one document in one entry, and how many of the list were taken. */
+function withoutCopies<T extends { bank: Bank; id: number }>(from: Iterable<T>, limit: number, entry: (d: T) => Record<string, unknown>): { page: Record<string, unknown>[]; taken: number } {
+  const copies = new Map<string, Record<string, unknown>>();
+  const page: Record<string, unknown>[] = [];
+  let taken = 0;
+  for (const d of from) {
+    if (page.length >= limit) break;
+    taken++;
+    const r = entry(d);
+    let title = '';
+    try {
+      title = d.bank.card(d.id).title ?? '';
+    } catch {
+      // listed without a title
+    }
+    if (!isCopy(copies, r, title)) page.push(r);
+  }
+  return { page, taken };
+}
+
 /** Title, date and link of a document for a list entry; a document that cannot be read is still listed. */
 function brief(b: Bank, id: number, label?: number | null): Record<string, unknown> {
   const out: Record<string, unknown> = { bank: b.name, id };
@@ -1668,7 +1696,7 @@ part(
         if (l.targetLabel !== null) g.labels.add(l.targetLabel);
       }
       const all = [...groups.values()].sort((x, y) => y.links - x.links);
-      const page = all.slice(a.offset, a.offset + a.limit).map((g) => {
+      const { page, taken } = withoutCopies(all.slice(a.offset), a.limit, (g) => {
         const labels = [...g.labels].sort((x, y) => x - y);
         const to: number[] = [];
         try {
@@ -1691,7 +1719,7 @@ part(
       // References to other places of the same act are no documents: of one paragraph they are named, else counted.
       const places = a.paragraph === undefined ? [] : [...inside.labels].map((label) => paragraphOfLabel(b, a.id, label)).filter((p): p is number => p !== null);
       const own = inside.links ? { within_the_act: { links: inside.links, ...(places.length ? { to_paragraphs: places.slice(0, 12) } : {}) } } : {};
-      return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + page.length}`, documents: page, ...own };
+      return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + taken}`, documents: page, ...own };
     }
 
     let labels: number[] | undefined;
@@ -1719,10 +1747,12 @@ part(
     // The newest of every bank in turn, the banks by weight: one bank with thousands does not hide the others.
     lists.sort((x, y) => bankRank(x.bank.name) - bankRank(y.bank.name) || y.ids.length - x.ids.length);
     const total = lists.reduce((n, l) => n + l.ids.length, 0);
-    const flat: { bank: Bank; id: number }[] = [];
-    for (let round = 1; flat.length < Math.min(total, a.offset + a.limit); round++) {
-      for (const l of lists) if (round <= l.ids.length) flat.push({ bank: l.bank, id: l.ids[l.ids.length - round] });
-    }
+    const inTurn = function* (): Generator<{ bank: Bank; id: number }> {
+      let n = 0;
+      for (let round = 1; n < total; round++) {
+        for (const l of lists) if (round <= l.ids.length && n++ >= a.offset) yield { bank: l.bank, id: l.ids[l.ids.length - round] };
+      }
+    };
     let mostCited: unknown[] | undefined;
     if (cited.size) {
       const paragraphs = b.paragraphs(a.id);
@@ -1735,13 +1765,13 @@ part(
         })
         .filter((x) => x !== null);
     }
-    const page = flat.slice(a.offset, a.offset + a.limit).map((d) => brief(d.bank, d.id));
+    const { page, taken } = withoutCopies(inTurn(), a.limit, (d) => brief(d.bank, d.id));
     return {
       ...head,
       total,
       per_bank: perBank,
       ...(mostCited?.length ? { most_cited_paragraphs: mostCited } : {}),
-      showing: `${a.offset + 1}..${a.offset + page.length}`,
+      showing: `${a.offset + 1}..${a.offset + taken}`,
       documents: page,
     };
   }),
@@ -2034,7 +2064,7 @@ server.registerTool(
       'Documents connected to a legal document by the links of the database. direction=incoming: who refers to it - court practice, commentary, ' +
       'later acts; this is how to find судебная практика and разъяснения for a norm. direction=outgoing: what it refers to (acts it is based on, amends, mentions). ' +
       'Pass paragraph (an index from read) to get only the links from or to that paragraph, e.g. an article heading. Links address one edition of an act: ' +
-      'ask for the edition you quote (editions lists them). Without paragraph, incoming also returns the most cited paragraphs.',
+      'ask for the edition you quote (editions lists them). Without paragraph, incoming also returns the most cited paragraphs. also_in = copies of the same document in other banks; the next page: offset = the last number of showing.',
     inputSchema: parts.get('get_links')!.schema.shape,
     annotations: READ_ONLY,
   },

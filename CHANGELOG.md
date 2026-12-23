@@ -15,7 +15,8 @@ write only significant changes, as a chat using the server would notice them, no
   `left_out` appears only when a change is really left out (`shortened` = long paragraphs were cut).
 - `read what=find` names the `article` of every match in an act.
 - `law_hint` also for queries of two words and with quotes.
-- `links`: `within_the_act` = references to other places of the same act, which were left out without a word.
+- `links`: `within_the_act` = references to other places of the same act, which were left out without a word. Copies of one
+  document in several banks are one entry with `also_in`, as in `search`.
 - An empty search by number and conditions says which condition is in the way; `date_from` later than `date_to` and reading beyond the
   end of a document are errors; an edition without an end has `edition_to` = open in `card` too.
 

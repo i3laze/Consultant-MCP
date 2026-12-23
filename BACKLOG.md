@@ -59,11 +59,6 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   preferences ("legal questions: Consultant-MCP first") is the reliable fix.
 - CI: `.github/workflows/ci.yml` (build + unit tests; database tests skip without a database).
 
-
-- Word forms that still join different words through a shared ending - 76ea: «выплатить» / ВЫПЛАТУ, «делать» / ДЕЛУ,
-  «шумят» / ШУМУ. The ending У belongs to verbs and nouns alike; the stem alone cannot tell.
-- Copies of one document from several banks in `links` - 76ea, 6e50. `search` merges them, `links` lists every one.
-
 ## Not doing, and why
 
 - Amending acts left out by `in_force` - 282c. The database holds many of them to be in force, and they are what "who changed it" looks for.
@@ -108,3 +103,5 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - The outcome in the snippet - aa46, 6e50. The snippet shows the place of the words; `outcome` and the card tell how it ended.
 - The day an act expires in `search` - f038. It stands in the text («действует до»); no field of the card is known to hold it.
 - Alternatives in `read what=find` - 6e50. Two calls do it; the substrings of one call narrow the search together.
+- Keeping «выплатить» apart from ВЫПЛАТУ, «шумят» from ШУМУ - 76ea. In legal texts the verb and the noun are nearly always about
+  the same thing; the operator finds the extra forms useful.
