@@ -1,10 +1,12 @@
 import type { Bank } from '../base/bank.js';
+import { isCourtBank } from '../bankgroups.js';
 import { IdSet, type IdFilter } from './idset.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
 import { indexOf, type BankIndex } from './bankindex.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
+import { packDate } from './requisites.js';
 import { TopHits, type Keep } from './tophits.js';
 
 export type Mode = 'document' | 'phrase' | 'near' | 'paragraph';
@@ -436,7 +438,10 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
 
   const amending = amendingTitles(words, req);
   const acts = mainActs(idx, req);
+  // The title of a decision retells the whole case, and a repealed act is not what a question is about.
+  const named = isCourtBank(bank.name) ? undefined : namedByTitle(idx, req, groupKeys, (id) => want(id) && !notInForce.has(id));
 
+  const lately = packDate(new Date(Date.now() - LATELY_MS).toISOString().slice(0, 10));
   for (const id of near ?? candidates) {
     if (postings.some((m) => !m.has(id))) continue;
     const lists = listsOf(id);
@@ -454,6 +459,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     else if (lists.length > 1 && span < 20) score += 2;
     if (amending?.has(id)) score -= 8;
     else if (acts?.has(id)) score += 0.5;
+    if (named?.has(id)) score += NAMED * lists.length * ((dates[id] ?? 0) >= lately ? 1 : 0.5);
     found(id, score);
   }
   // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
@@ -469,6 +475,26 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     closest = nearest.list();
   }
   return result(closest);
+}
+
+/** What a word of the query adds when all of them stand in the title: «Что делать, если шумят соседи?» goes before books that use the words often. */
+const NAMED = 3;
+/** Five years: an older answer to the same question gets half of it. */
+const LATELY_MS = 5 * 365 * 86_400_000;
+
+/** Documents whose title holds every word of a text query. */
+function namedByTitle(idx: BankIndex, req: SearchRequest, groupKeys: Buffer[][], want: (id: number) => boolean): IdSet | undefined {
+  if (req.scope === 'title' || (req.keep && !req.keep.best)) return undefined;
+  let named: IdSet | undefined;
+  for (const keys of groupKeys) {
+    const before = named;
+    const ids = new IdSet();
+    const wanted = before ? (id: number): boolean => before.has(id) : want;
+    for (const key of keys) for (const id of idx.titleWords().lookup(key, false, wanted).ids) ids.add(id);
+    if (!ids.size) return undefined;
+    named = ids;
+  }
+  return named;
 }
 
 /** Occurrences of a word beyond this many add nothing to a document's score. */
@@ -655,14 +681,14 @@ function smallestSpan(lists: number[][]): number {
   }
 }
 
-/** Fewer words are a term, not a question. */
-const QUESTION_WORDS = 3;
+/** One word is a term, not a question. */
+const QUESTION_WORDS = 2;
 
 /**
- * Whether a query reads as a question in everyday words: several plain words, nothing in quotes, none with a star or
- * alternatives. Someone who writes those knows the wording that is looked for.
+ * Whether a query may be a question in everyday words: several words, none with a star or alternatives. Someone who
+ * writes those knows the wording that is looked for.
  */
 export function everydayWords(query: string): boolean {
-  if (query.search(QUOTES) >= 0 || /[|*()]/.test(query)) return false;
+  if (/[|*()]/.test(query)) return false;
   return (query.match(/\p{L}{4,}/gu) ?? []).length >= QUESTION_WORDS;
 }

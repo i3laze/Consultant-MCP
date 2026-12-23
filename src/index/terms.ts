@@ -108,6 +108,8 @@ function definitionScore(paragraph: string, matchers: Matcher[]): number {
     if (instrumental && /(?:имену|называ)[ею]тся\s+["«]?$/i.test(before) && /^["»]?\s*[.;]?\s*$/.test(after)) return 3;
     // "Судьями являются лица, наделенные ..."
     if (opens && instrumental && /^["»]?(?:\s+[\p{L}]+){0,4}\s+явля[ею]тся(?!\p{L})/iu.test(after) && !/(?<!\p{L})не\s+явля/iu.test(near)) best = Math.max(best, 2);
+    // "близкими родственниками (родственниками по прямой линии ...)" in a list of what a norm is about.
+    if (opens && instrumental && /^["»]?\s\([^()]{25,}/.test(after)) best = Math.max(best, 1);
     // "Under children's placement is understood" defines the placement: the term itself has to be in the case.
     const under = /(^|\s)под\s+(?:(термином|понятием|словом|словами)\s+)?["«]?$/i.exec(before);
     if (under && (instrumental || under[2]) && /понима|подразумева/i.test(paragraph.slice(last.index))) return 3;
@@ -122,7 +124,24 @@ const FIELD_OF_TERM = /^(\S+(?:\s+\S+)*?)\s+(?:на|в|во|по|при|для|�
 /** The paragraph that defines the term, or undefined when none looks like it: a likely one is worse than none. */
 export function definitionIn(paragraphs: string[], term: string): number | undefined {
   const short = FIELD_OF_TERM.exec(term)?.[1];
-  return definitionOf(paragraphs, term) ?? (short ? definitionOf(paragraphs, short) : undefined);
+  return definitionOf(paragraphs, term) ?? (short ? definitionOf(paragraphs, short) : undefined) ?? underHeading(paragraphs, term);
+}
+
+/** Paragraphs under a heading among which the definition is looked for. */
+const UNDER_HEADING = 6;
+
+/** "Статья 45. Заинтересованность в совершении обществом сделки": the article named after the term defines it in other words. */
+function underHeading(paragraphs: string[], term: string): number | undefined {
+  const matchers = wordsOf(term).map(formsOf);
+  if (matchers.length < 2) return undefined;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const name = /^Статья\s+\S+\s+(.+)$/.exec(paragraphs[i].trim())?.[1];
+    if (!name || name.length > 200) continue;
+    const words = wordsOf(name);
+    if (words.length !== matchers.length || !covers(words, matchers)) continue;
+    for (let k = i + 1; k <= i + UNDER_HEADING && k < paragraphs.length; k++) if (/(?<!не )(?:призна|понима)[ею]тся/i.test(paragraphs[k].slice(0, 250))) return k;
+  }
+  return undefined;
 }
 
 function definitionOf(paragraphs: string[], term: string): number | undefined {

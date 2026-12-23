@@ -5,6 +5,20 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.4.2 (2026-12-23)
+
+- A document whose title holds all the words of the query goes first: «шумят соседи» gives «Что делать, если шумят соседи?»,
+  «неустойка поставка» the guides to court practice. Titles of court decisions, repealed acts and old documents weigh less or nothing.
+- `matched_date` in a search by dates: the other date of a decision (hearing, operative part) that lies in the range when the one shown does not.
+- `editions` with `article`: every article names the acts that amended it (`amended_by`), an article without changes is named beside
+  its neighbour («26, 26.1»), an editors' line «Абзац исключен. - Федеральный закон…» is no longer shown as a new text, and
+  `left_out` appears only when a change is really left out (`shortened` = long paragraphs were cut).
+- `read what=find` names the `article` of every match in an act.
+- `law_hint` also for queries of two words and with quotes.
+- `links`: `within_the_act` = references to other places of the same act, which were left out without a word.
+- An empty search by number and conditions says which condition is in the way; `date_from` later than `date_to` and reading beyond the
+  end of a document are errors; an edition without an end has `edition_to` = open in `card` too.
+
 ## 1.4.1 (2026-12-23)
 
 - A word no longer finds other words with the same beginning: «вернуть» / «верный», «часть» / «час», «судья» / «суд», «предложены» /

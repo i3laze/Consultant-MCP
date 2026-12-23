@@ -31,7 +31,7 @@ import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
 import { changedParagraphs, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
 import { actRank, definitionIn, findTerms, isGlossary, type Term } from './index/terms.js';
-import { editions, today, type EditionChain } from './index/editions.js';
+import { editions, OPEN_ENDED, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
 import { bankTitle, formerLabels, incomingLinks, labelOfParagraph, outgoingLinks, paragraphOfLabel } from './index/links.js';
 import { linkPort, startLinkServer } from './linkserver.js';
@@ -262,6 +262,20 @@ function isLawInForce(r: Record<string, unknown>): boolean {
   }
 }
 
+/** The date in the asked range when it is not the one shown: a decision has the day of the hearing or of the operative part too. */
+function matchedDate(b: Bank, h: Hit, from?: string, to?: string): string | undefined {
+  if (!from && !to) return undefined;
+  const inside = (d: string | null): d is string => !!d && (!from || d >= from) && (!to || d <= to);
+  if (inside(unpackDate(h.date))) return undefined;
+  const { ids, codes } = indexOf(b).requisites().otherDates;
+  for (let k = 0; k < ids.length; k++) {
+    const day = ids[k] === h.id ? unpackDate(codes[k]) : null;
+    if (inside(day)) return day;
+  }
+  return undefined;
+}
+const SECOND_DATES = 'matched_date = another date of the same decision (hearing, or operative part announced) lies in the range asked for; date is that of the full text and may be outside it';
+
 /** Drafts of acts and bills: they have no status, so the condition in_force alone lets them through. */
 const DRAFT_BANKS = new Set(['PNPA', 'PRJ']);
 /** For a search of which only the number of documents is wanted. */
@@ -475,6 +489,8 @@ part(
   },
   guarded(({ bank, id, from_paragraph, max_chars }: { bank: string; id: number; from_paragraph: number; max_chars: number }) => {
     const b = resolveBank(bank);
+    const size = b.paragraphs(id).length;
+    if (from_paragraph && from_paragraph >= size) throw new CallError(`the document has ${size} paragraphs (0..${size - 1})`);
     const page = b.page(id, from_paragraph, max_chars);
     const card = b.card(id);
     const header = {
@@ -520,6 +536,11 @@ part(
       .filter(([i, note]) => i >= from_paragraph && (next === undefined || i < next) && lows.every((c) => note.toLowerCase().includes(c)))
       .slice(0, limit)
       .map(([index, note]) => ({ index, note: aroundMatches(note, contains) ?? note, url: urlOf(b, id, Math.min(index, all.length - 1)) }));
+    const headings = outline(all);
+    const articleOf = (index: number): { article?: string } => {
+      const h = headings.filter((x) => x.paragraph <= index).pop();
+      return h?.unit === 'article' ? { article: h.number } : {};
+    };
     // With context the matches near each other make one passage, or the same paragraphs would come several times.
     const around = (): Record<string, unknown>[] =>
       passages(hits, context, all.length).map(({ from, to, matches }) => {
@@ -527,7 +548,7 @@ part(
         for (let i = from; i < to; i++) {
           if (all[i].trim()) lines.push(...noteLine(notes, i), `[${i}] ${aroundMatches(all[i], contains) ?? all[i]}`);
         }
-        return { matches: matches.map((index) => ({ index, url: urlOf(b, id, index) })), text: lines.join('\n') };
+        return { matches: matches.map((index) => ({ index, ...articleOf(index), url: urlOf(b, id, index) })), text: lines.join('\n') };
       });
     return {
       bank: b.name,
@@ -541,7 +562,8 @@ part(
       paragraphs: context ? undefined : hits.map((h) => {
         const note = notes.get(h.index);
         const cut = aroundMatches(h.text, contains);
-        return { ...h, ...(cut ? { text: cut, whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
+        const { index, ...rest } = h;
+        return { index, ...articleOf(index), ...rest, ...(cut ? { text: cut, whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
       }),
       ...(inNotes.length ? { in_editors_notes: inNotes } : {}),
     };
@@ -603,6 +625,7 @@ part(
     const queryNote = suspicious.length
       ? `"|" joins forms of ONE word, so ${suspicious.map((s) => `"${s}"`).join(', ')} was searched as one word with those forms. For alternative phrases write (одним гражданином)|(одним лицом).`
       : undefined;
+    if (a.date_from && a.date_to && a.date_from > a.date_to) throw new CallError(`date_from ${a.date_from} is later than date_to ${a.date_to}`);
     // Checked here, or a wrong ИНН would be reported once per bank as a bank that could not be searched.
     const party = a.party?.trim() ? parseParty(a.party) : undefined;
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
@@ -708,9 +731,15 @@ part(
     if (a.sort === 'date') hits.sort((x, y) => y.date - x.date || y.score - x.score);
     const disputes = chosen.find((c) => c.facet === 'dispute');
     const askedDisputes = disputes && new Set(disputes.rubrics.map(rubricPath));
+    let secondDates = false;
     const present = (h: Hit, wordOrder: boolean): Record<string, unknown> => {
       const bank = lib.findBank(h.bank)!.bank;
       const out: Record<string, unknown> = { bank: h.bank, id: h.id, date: unpackDate(h.date) };
+      const matched = matchedDate(bank, h, a.date_from, a.date_to);
+      if (matched) {
+        out.matched_date = matched;
+        secondDates = true;
+      }
       if (h.notInForce) out.not_in_force = true;
       const files = safeAttachments(bank, h.id).length;
       if (files) out.files = files;
@@ -792,14 +821,15 @@ part(
       }
       return found;
     };
-    if (!hits.length && hasConditions(conditions) && (groups.length || titles.length)) {
-      const { documents, newest } = await count({ conditions: {} });
+    if (!hits.length && hasConditions(conditions)) {
+      const worded = groups.length > 0 || titles.length > 0;
+      const { documents, newest } = worded ? await count({ conditions: {} }) : { documents: 0, newest: 0 };
       const dropped = Object.entries({ number: a.number, party: a.party, kind: a.kind, authority: a.authority, topic: a.topic, dispute: a.dispute, outcome: a.outcome, date_from: a.date_from, date_to: a.date_to })
         .filter(([, v]) => v)
         .map(([k]) => k);
-      withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
+      if (worded) withoutFilters = { documents, ...(newest ? { newest_date: unpackDate(newest) } : {}), filters_left_out: dropped };
       // Several conditions: which of them alone keeps the documents out.
-      if (documents && dropped.length > 1) {
+      if ((documents || !worded) && dropped.length > 1) {
         const only: Record<string, number> = {};
         for (const name of dropped) {
           if (outOfTime()) break;
@@ -807,7 +837,7 @@ part(
           without.codes = chosen.filter((c) => c.facet !== name).map((c) => c.condition);
           only[name] = (await count({ conditions: without })).documents;
         }
-        withoutFilters.without_only = only;
+        withoutFilters = { ...withoutFilters, without_only: only };
       }
     }
     // Court practice names the court in the title only.
@@ -843,6 +873,7 @@ part(
       per_bank: perBank,
       alternatives: alternatives.length > 1 ? alternatives.map((gs) => gs.map((g) => g.join('|')).join(' ')) : undefined,
       query_note: queryNote,
+      date_note: secondDates ? SECOND_DATES : undefined,
       rubrics: chosen.length
         ? Object.fromEntries(chosen.map(({ facet, rubrics }) => [facet, { matched: rubrics.length, first: rubrics.slice(0, SHOWN_RUBRICS).map(rubricPath) }]))
         : undefined,
@@ -1173,6 +1204,9 @@ function higherCourtsOf(base: Base, cases: Hit[], shown: Record<string, unknown>
   };
 }
 
+/** The end of an edition as `editions` writes it. */
+const endOf = (c: { editionTo: string | null }): string | null => (c.editionTo && OPEN_ENDED.has(c.editionTo) ? 'open' : c.editionTo);
+
 /**
  * An edition whose period has passed: when it ended and, with `find`, which edition is in force today. The database marks
  * as current the edition of the day of its update, and a new one may have come into force since.
@@ -1264,7 +1298,7 @@ function cardView(b: Bank, id: number) {
     registration: c.registrationNumber ? { number: c.registrationNumber, date: c.registrationDate } : null,
     edition_date: c.editionDate,
     edition_from: c.editionFrom,
-    edition_to: c.editionTo,
+    edition_to: endOf(c),
     first_edition: c.firstEdition,
     topics: c.topics.length ? c.topics : cardTopics(b, id),
     ...(dispute.length ? { dispute } : {}),
@@ -1300,7 +1334,7 @@ function briefCard(bankName: string, id: number): Record<string, unknown> {
       authority: c.authority.join('; '),
       date: c.date,
       edition_from: c.editionFrom,
-      edition_to: c.editionTo,
+      edition_to: endOf(c),
       dispute: dispute.map(ownName),
       outcome: outcome.map(ownName),
       ...(REFUSED_REVIEW.test(c.title) ? { review_refused: REFUSED_NOTE } : {}),
@@ -1614,9 +1648,15 @@ part(
 
     if (a.direction === 'outgoing') {
       const groups = new Map<string, { bank: Bank; id: number; links: number; kinds: Set<string>; from: Set<number>; labels: Set<number> }>();
-      for (const l of outgoingLinks(base, b, a.id, { resolve: true })) {
+      const inside = { links: 0, labels: new Set<number>() };
+      for (const l of outgoingLinks(base, b, a.id, { resolve: true, internal: true })) {
         if (!l.targetBank) continue;
         if (a.paragraph !== undefined && l.paragraph !== a.paragraph) continue;
+        if (l.internal) {
+          if (l.inText) inside.links++;
+          if (l.inText && l.targetLabel !== null) inside.labels.add(l.targetLabel);
+          continue;
+        }
         const target = base.bank(l.targetBank);
         if (!target || target.problem()) continue;
         const key = `${l.targetBank}#${l.targetId}`;
@@ -1648,7 +1688,10 @@ part(
           ...(to.length ? { to_paragraphs: to, to_paragraphs_total: labels.length } : {}),
         };
       });
-      return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + page.length}`, documents: page };
+      // References to other places of the same act are no documents: of one paragraph they are named, else counted.
+      const places = a.paragraph === undefined ? [] : [...inside.labels].map((label) => paragraphOfLabel(b, a.id, label)).filter((p): p is number => p !== null);
+      const own = inside.links ? { within_the_act: { links: inside.links, ...(places.length ? { to_paragraphs: places.slice(0, 12) } : {}) } } : {};
+      return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + page.length}`, documents: page, ...own };
     }
 
     let labels: number[] | undefined;
@@ -1732,6 +1775,7 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
   const single = history.entries.length === 1;
   let room = single ? ONE_EDITION_CHARS : HISTORY_CHARS;
   let left = false;
+  let shortened = false;
   type Change = EditionChanges['changes'][number];
   const texts = (c: Change): Record<string, unknown> => {
     const pairs = changedParagraphs(c, single ? ONE_PARAGRAPH_CHARS : CHANGED_CHARS);
@@ -1742,7 +1786,8 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
       room -= size;
       shown.push(p);
     }
-    left ||= pairs.length > shown.length || (!single && shown.some((p) => p.cut));
+    left ||= pairs.length > shown.length;
+    shortened ||= shown.some((p) => p.cut);
     return { ...(shown.length ? { paragraphs: shown } : {}), ...(pairs.length > shown.length ? { paragraphs_left_out: pairs.length - shown.length } : {}) };
   };
   const kindOf = (c: Change): Record<string, unknown> => (c.kind === 'changed' ? {} : { article_was: c.kind });
@@ -1764,7 +1809,9 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
     const first = changes.length === 1 ? changes[0].now[0]?.at : undefined;
     const url = urlOf(b, e.id, first);
     if (changes.length === 1 && ((scope?.articles.length === 1 && !scope.chapters.length) || !changes[0].number)) return { ...head, ...kindOf(changes[0]), ...texts(changes[0]), url };
-    if (scope) return { ...head, articles: changes.map((c) => ({ article: c.number, ...kindOf(c), ...texts(c) })), url };
+    // Several acts made the edition: which of them amended which article.
+    const perArticle = (c: Change): Record<string, unknown> => (changes.length > 1 && acts.length > 1 ? { amended_by: c.acts.length ? c.acts : null } : {});
+    if (scope) return { ...head, articles: changes.map((c) => ({ article: c.number, ...perArticle(c), ...kindOf(c), ...texts(c) })), url };
     const lists: Record<string, unknown> = {};
     const most = single ? Infinity : CHANGED_ARTICLES;
     for (const kind of ['changed', 'added', 'repealed', 'removed'] as const) {
@@ -1779,7 +1826,7 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
   const asked = scope ? scopeNames(scope) : [];
   const missing = history.compared ? asked.filter((s) => !history.seen.has(s)) : [];
   const touched = new Set(history.entries.flatMap((e) => e.changes.map((c) => unitKey(c.number))));
-  const same = asked.length > 1 && changes.length ? (scope?.articles ?? []).filter((a) => !touched.has(a) && ![...touched].some((t) => t.startsWith(`${a}-`))).map((a) => a.replace(/-/g, '.')).filter((a) => !missing.includes(a)) : [];
+  const same = asked.length > 1 && changes.length ? (scope?.articles ?? []).filter((a) => !touched.has(a) ).map((a) => a.replace(/-/g, '.')).filter((a) => !missing.includes(a)) : [];
   const unfinished = history.stoppedAt && `Editions valid from ${history.stoppedAt} and earlier are NOT compared yet: call again with until=${history.stoppedAt} for them.`;
   return {
     bank: b.name,
@@ -1794,7 +1841,8 @@ async function changesAnswer(b: Bank, id: number, chain: EditionChain, q: { arti
     ...(unfinished ? { unfinished } : {}),
     ...(missing.length ? { not_found: `${missing.join(', ')}: not in the editions compared, see read what=outline` } : {}),
     ...(same.length ? { unchanged: same.join(', ') } : {}),
-    ...(left ? { left_out: 'Some changes are not shown. For all of one edition call with since and until = its valid_from; article takes a number, several, or a chapter.' } : {}),
+    ...(shortened && !left ? { shortened: 'All changes are listed; paragraphs with cut=true are longer than shown: read them whole with read' } : {}),
+    ...(left ? { left_out: 'Some changes are not shown (paragraphs_left_out). For all of one edition call with since and until = its valid_from; article takes a number, several, or a chapter.' } : {}),
     // An empty list reads as "never changed".
     ...(changes.length || !history.compared ? { changes } : { result: unfinished ? 'no change in the editions compared so far; earlier ones are open' : 'the text is the same in all editions compared' }),
   };

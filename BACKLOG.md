@@ -60,6 +60,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - CI: `.github/workflows/ci.yml` (build + unit tests; database tests skip without a database).
 
 
+- Word forms that still join different words through a shared ending - 76ea: «выплатить» / ВЫПЛАТУ, «делать» / ДЕЛУ,
+  «шумят» / ШУМУ. The ending У belongs to verbs and nouns alike; the stem alone cannot tell.
+- Copies of one document from several banks in `links` - 76ea, 6e50. `search` merges them, `links` lists every one.
+
 ## Not doing, and why
 
 - Amending acts left out by `in_force` - 282c. The database holds many of them to be in force, and they are what "who changed it" looks for.
@@ -99,3 +103,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A tool for the current value of a reference figure (базовая величина) - d984. Too narrow: the справка
   «Размер базовой величины в Республике Беларусь» (BELAW 112723) is found by a title search.
 - Server instructions as a fix for deferred tools - 8d13, 17f4. The server sends them; the client bridge drops them.
+- A wrong or incomplete `outcome` of a ruling - aa46 (ARB 880774, 898248). The classifier of the database says so; the
+  description of search tells to check in the text.
+- The outcome in the snippet - aa46, 6e50. The snippet shows the place of the words; `outcome` and the card tell how it ended.
+- The day an act expires in `search` - f038. It stands in the text («действует до»); no field of the card is known to hold it.
+- Alternatives in `read what=find` - 6e50. Two calls do it; the substrings of one call narrow the search together.

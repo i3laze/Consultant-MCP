@@ -19,3 +19,8 @@ test('a long paragraph is cut to the places of the match, a short one is not', (
   assert.ok(cut.length < 1500 && cut.startsWith('[…] ') && cut.endsWith(' […]'));
   assert.ok(cut.includes('статья 7.30') && cut.includes('статья 9.1'));
 });
+
+test('a title in capitals is joined over its lines', () => {
+  const p = ['Глава 49.1. ОСОБЕННОСТИ РЕГУЛИРОВАНИЯ ТРУДА', 'ДИСТАНЦИОННЫХ РАБОТНИКОВ', '(введена Федеральным законом)', 'Глава 50. Прочее', 'ТЕКСТ'];
+  assert.deepEqual(outline(p).map((h) => h.text), ['Глава 49.1. ОСОБЕННОСТИ РЕГУЛИРОВАНИЯ ТРУДА ДИСТАНЦИОННЫХ РАБОТНИКОВ', 'Глава 50. Прочее']);
+});

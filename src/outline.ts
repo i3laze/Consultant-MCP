@@ -39,6 +39,8 @@ function match(text: string): { unit: Unit; number: string } | undefined {
   return undefined;
 }
 
+const inCapitals = (s: string): boolean => /[А-ЯЁ]{3}/.test(s) && !/[а-яё]/.test(s);
+
 /** Headings of the document in order. A heading whose title is on the following lines gets them joined. */
 export function outline(paragraphs: string[]): Heading[] {
   const out: Heading[] = [];
@@ -57,6 +59,14 @@ export function outline(paragraphs: string[]): Heading[] {
         const next = paragraphs[j].trim();
         if (!next || match(next)) break;
         text += `. ${next}`;
+      }
+    }
+    // A title in capitals goes on in the next line: "Глава 49.1. ОСОБЕННОСТИ РЕГУЛИРОВАНИЯ ТРУДА" / "ДИСТАНЦИОННЫХ РАБОТНИКОВ".
+    else if (m.unit !== 'article' && m.unit !== 'part' && inCapitals(line.replace(/^\S+\s?\S+\s*/, ''))) {
+      for (let j = i + 1; j < paragraphs.length && j <= i + 4; j++) {
+        const next = paragraphs[j].trim();
+        if (!inCapitals(next) || match(next)) break;
+        text += ` ${next}`;
       }
     }
     out.push({ paragraph: i, unit: m.unit, level: LEVEL[m.unit], number: m.number, text: text.replace(/\s+/g, ' ') });

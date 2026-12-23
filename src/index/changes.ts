@@ -44,6 +44,9 @@ export interface UnitChange {
 const clean = (p: string): string => p.replace(/\s+/g, ' ').trim();
 /** A note of the editors in parentheses: "(в ред. Федерального закона от ... N ...)", "(п. 5 введен ...)". */
 const NOTE = /^\((?=.*(?:в ред\.|в редакции|введен|утратил|исключен)).*\)$/i;
+/** "Абзац исключен. - Федеральный закон от ... N ...": what the editors leave in the place of a paragraph. */
+const GONE = /^абзац(?:ы\s[^.]{3,60})?\s(?:исключен|утратил|отменен|не применяется)[^.]*\.\s-\s.*\sN\s/i;
+const isNote = (text: string): boolean => NOTE.test(text) || GONE.test(text);
 const REPEALED = /^Статья \S+\s+(?:Утратила силу|Исключена|Отменена)/i;
 const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
 const PART = /^(\d+(?:[.-]\d+)*)[.)]\s/;
@@ -82,8 +85,8 @@ export function actText(paragraphs: string[]): ActText {
       if (!text) continue;
       const heading = i === from && number !== '';
       if (heading && REPEALED.test(text)) unit.repealed = true;
-      if (NOTE.test(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
-      if (NOTE.test(text)) {
+      if (isNote(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
+      if (isNote(text)) {
         const above = unit.lines[unit.lines.length - 1];
         if (above && actsIn(text).length) above.acts = [...(above.acts ?? []), ...actsIn(text)];
         continue;

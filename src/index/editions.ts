@@ -35,7 +35,7 @@ const F_UNTIL_PARTIAL = 87;
 const F_UNTIL = 97;
 
 const NOT_SET = 0x0101;
-const OPEN_ENDED = new Set(['2035-12-31', '2099-12-31']);
+export const OPEN_ENDED: ReadonlySet<string> = new Set(['2035-12-31', '2099-12-31']);
 
 export type EditionPlace = 'current' | 'superseded' | 'future' | 'unknown';
 export type ActStatus = 'in force' | 'no longer in force' | 'not yet in force' | 'lost force in fact' | 'unknown';

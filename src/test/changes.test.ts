@@ -107,3 +107,9 @@ test('a law that amended the article before is named by the note under the parag
   const [change] = compareTexts(actText(['Статья 1. Счет', '1. Первый.', note, '2. Утверждает Правительство.', old]), actText(['Статья 1. Счет', '1. Первый.', note, '2. Утверждает служба.', both]));
   assert.deepEqual(change.acts, ['от 28.11.2025 N 425-ФЗ']);
 });
+
+test('the line left in the place of a paragraph is a note, not a text', () => {
+  const [change] = compareTexts(actText(['Статья 1. Вычет', 'Первый.', 'Второй абзац.']), actText(['Статья 1. Вычет', 'Первый.', 'Абзац утратил силу с 1 января 2025 года. - Федеральный закон от 12.07.2024 N 176-ФЗ.']));
+  assert.deepEqual([change.acts, change.was.map((l) => l.text), change.now], [['от 12.07.2024 N 176-ФЗ'], ['Второй абзац.'], []]);
+  assert.deepEqual(compareTexts(actText(['Статья 1. Вычет', 'Первый.']), actText(['Статья 1. Вычет', 'Первый.', 'Абзац исключен. - Федеральный закон от 29.12.2000 N 166-ФЗ.'])), []);
+});

@@ -64,6 +64,6 @@ test('phrases joined by "|" are alternatives with or without parentheses', () =>
 });
 
 test('a question in everyday words is told from a term and from a prepared query', () => {
-  for (const q of ['штраф за превышение скорости с камеры', 'соседи сверху затопили квартиру']) assert.ok(everydayWords(q), q);
-  for (const q of ['неустойка подряд', '"гарантийное удержание" договор подряда', 'расторжен* договор подряда', 'пени|неустойка договор подряда', 'А40-16212/2023']) assert.ok(!everydayWords(q), q);
+  for (const q of ['штраф за превышение скорости с камеры', 'шумят соседи', 'возврат "фактически понесенных расходов"']) assert.ok(everydayWords(q), q);
+  for (const q of ['неустойка', 'расторжен* договор подряда', 'пени|неустойка договор подряда', 'А40-16212/2023']) assert.ok(!everydayWords(q), q);
 });
