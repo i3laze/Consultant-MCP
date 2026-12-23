@@ -94,7 +94,7 @@ const LINES_OF_APPROVAL = 9;
 const LONGEST_NAME = 120;
 
 /** Name of the rules that begin with this paragraph: "ПРАВИЛА ОБУЧЕНИЯ ПО ОХРАНЕ ТРУДА". */
-function approvedName(paragraphs: string[], at: number): string | undefined {
+export function approvedName(paragraphs: string[], at: number): string | undefined {
   if (!APPROVED.test(paragraphs[at]) || paragraphs[at].length > 80) return undefined;
   let i = at + 1;
   while (i < at + LINES_OF_APPROVAL && !IN_CAPITALS.test(clean(paragraphs[i] ?? ''))) i++;

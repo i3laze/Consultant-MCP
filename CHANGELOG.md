@@ -15,19 +15,26 @@ write only significant changes, as a chat using the server would notice them, no
   a law among other words («закупка у единственного поставщика 44-ФЗ»), chapters and sections of every part of the ГК and НК, notes («примечание к ст. 158 УК РФ»),
   points of the ПДД («п. 12.4 ПДД»), chapters with Roman numbers («глава 3 закона о защите прав потребителей»), sections («раздел III ГК РФ»), and an article of a code with the
   subject after it («ст 333 ГК РФ уменьшение неустойки»), points of decrees and rulings («п. 148 ПП 354», «п. 38 Пленума 25»), the name and the number together
-  («закон о банкротстве 127-ФЗ ст. 213.4 п. 4»), laws of Moscow, its region and Saint Petersburg («КоАП Москвы ст. 8.25»). The part asked for is found in the article, or the note says the article has none.
+  («закон о банкротстве 127-ФЗ ст. 213.4 п. 4»), laws of Moscow, its region and Saint Petersburg («КоАП Москвы ст. 8.25»). A year or a sum in the
+  query does not hide the act («закон о рекламе 2027»); annexes («приложение 2 к ПП 354»), subpoints («пп. "б" п. 34 ПП 354»), §, notes by number, sections of the ПДД and points such as 42(1) are found, a repealed point is marked,
+  and a point of a decree says whose it is, the decree's own one before that of the rules it approves. The part asked for is found in the article, or the note says the article has none.
 - `judge` and `first_court` in `search`: court decisions by the judge who made them and by the court where the case began, together with
   `dispute`, `outcome` and the rest; `vocabulary` lists both. Several judges = all of them in one bench; a court is found under the name people
   give it («Арбитражный суд города Москвы», «Перовский районный суд г. Москвы»); when nothing is recorded under a name, `nearest_names` lists the names like it
   or says that judges known one by one never sat together. Surnames in any case («судьи Осинова», «Дубравы Д.И.») and short names of courts («АСГМ», «СПб и ЛО») are understood.
+- `known_as` in `search`: documents the editors of the database call by an everyday name («время тишины», «прожиточный минимум», «код вычета», «районный коэффициент»).
+- `next_edition` on an act, in the search, the card, the text and `named_act`: the edition that takes over on a known day within a year, for questions about the time after it.
 - `forms` in `search`: a request to draw up a paper («образец договора подряда», «подготовить доверенность», «бланк приказа об увольнении») brings up to five
   ready forms in force, the paper itself before its annexes, with links to the form and to its file (RTF, DOCX, XLS) when it has one.
-  Sums, terms and everyday words in the request («за 45000 рублей в месяц», «на машину», «в магазин») do not spoil the choice; `forms_note` says when none is close.
+  Sums, dates, terms and everyday words in the request («с 15 января 2027 года», «за свой счет», «в долг», «на машину») do not spoil the choice, plain and general forms go before those for one case,
+  and a form for the opposite («без условия об испытательном сроке») is not put first; `forms_note` says when none is close or none was found.
 - `read what=attachments` reads the text of PDF, DOC and XLS too: forms with comments on their risks, filled-in samples of official forms, tariffs, regional lists. Dates and percents of XLS and XLSX
   come as they are shown (23.12.2026, not 46379), and the characters of official forms that stand in a box each come as words.
-  Empty cells keep the values under their headings. `contains` gives only the lines of the file with these words.
+  Tables of a PDF are read by their ruling lines, values filled into the fields of a form and the comments in its margin are in the text, pages are marked, DOC has the automatic numbers of its points, XLS the notes of its cells.
+  A page that is only a drawing or a scan is named, so that the user can be given the link.
+  Empty cells keep the values under their headings. `contains` gives only the lines of the file with these words, also when a phrase goes over the end of a line.
 - `norms_changed_since` on a consultation (its card, its text, search results, `similar_questions`): the articles amended after it was written, in the very paragraph it
-  refers to with all its points, or anywhere when it refers to the article as a whole; the day is that of the amendment of this very place, and `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ, amended 2024-08-08.
+  refers to with all its points, or anywhere when it refers to the article as a whole; «changed from» is the first day of the new text, with the date of the amending act, which may be older than the consultation; `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ.
 - `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
 - `editions` compares every part of an article with itself, also after renumbering: it no longer misses a change when the old sentence
   still stands in another part (fines in ст. 12.15 and 12.16 КоАП). It compares annexes too, those of government rules («приложение 1(1)»)
@@ -45,7 +52,10 @@ write only significant changes, as a chat using the server would notice them, no
 - A title search puts the act above the decisions about it, also when the title names only a part of the act («Правила содержания общего
   имущества» gives the постановление N 491), treats rulings of a plenum as acts, puts letters about an act, acts that only amend others, drafts, acts of regions, repealed and long untouched acts lower
   (unless the title asks for them: «проект …», «о внесении изменений …», the whole name of a letter or of a repealed act). A law that also amends others («Об автомобильных
-  дорогах … и о внесении изменений …») is no longer put below. The search also names the word that leaves it empty (`without_word`).
+  дорогах … и о внесении изменений …») is no longer put below. Amendments of a code of rules («Изменение N 4 СП 59.13330») are below the code itself. The search also names the word that leaves it empty (`without_word`).
+- An empty answer says more: `party_note` names participants with a similar name or a mistyped ИНН / ОГРН, `kind_note` the kinds like the one asked for, a misspelt `topic`, `dispute` or `outcome` brings the near ones;
+  `query_note` tells when words in parentheses were not searched as a phrase or a quotation mark has no pair, and an offset past the end is said to be so.
+- `read what=find` finds a number written in another way («450 миллионов» for «450 млн.», «1 раза» for «одного раза») and says so in `found_as`.
 - `party` takes a number with a role («7708503727 истец», «7708503727 третье лицо»), `number` takes «N 29н».
 - `vocabulary field=term` no longer shows the definition of another term.
 - `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in
@@ -55,7 +65,7 @@ write only significant changes, as a chat using the server would notice them, no
   also for decisions of УФАС and for numbers such as 304-ЭС25-9600(1,2).
 - `card` with `items` marks an edition that has ended or is not yet in force.
 - `editions` finds points such as 7(4) and 2.1.1(2), tells the points of a decree from those of the rules it approves («5, ПРАВИЛА ОБУЧЕНИЯ …»), gives the former
-  number of a point that moved (`was_part`), and shows a changed cell with its whole row.
+  number of a point that moved (`was_part`, `renumbered` when its text is the same), says when the act itself is not applied any more and why, and shows a changed cell with its whole row.
 - `editions` with several editions shows the main change of each, names the row of a table («43»), and `links` gives `earlier_editions` for points and with `from_banks` too.
 - Verbs whose stem changes are found in their forms: «найти» finds «нашел», «украсть» finds «украл», «взыскать» finds «взыщет», «должен» finds «должна».
 - `spelling_note`: Latin letters typed within a Russian word are read as Cyrillic, and a word that no document has is named. A question of more than 25 words

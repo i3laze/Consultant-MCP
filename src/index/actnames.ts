@@ -23,6 +23,11 @@ export interface NamedAct {
   point?: string;
   /** The point or part asked for, when the file knows only its article. */
   unmatched?: string;
+  /** Places the request names besides: an annex, a note to the article by its number, a § of the chapter, a subpoint of the point. */
+  annex?: string;
+  note?: string;
+  sign?: string;
+  subpoint?: string;
 }
 
 export type ActNames = Map<string, NamedAct>;
@@ -65,6 +70,8 @@ const ALIASES: Record<string, string> = {
   'жилищный кодекс': 'жилищный кодекс российской федерации',
   коап: 'кодекс об административных правонарушениях',
   'упрощенная система налогообложения': 'усн нк рф',
+  'правила содержания общего имущества': '491',
+  'правила содержания общего имущества в многоквартирном доме': '491',
 };
 /** The codes a chapter is looked up in when its name stands alone: "усн нк рф", "аренда гк рф". */
 const CODES = ['нк рф', 'гк рф'];
@@ -111,7 +118,7 @@ const ACT_FIRST = new RegExp(`^(\\P{L}*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${U
 /** "ст 105 ч 2 ук": the part after the article. */
 const PART_AFTER = new RegExp(`^(${UNIT}\\d+(?: \\d+)*?)((?: ${BELOW}(?: \\d+)*?)+) (.*\\p{L}.*)$`, 'u');
 /** "ст 30 1 коап ч 3": the part after the act. */
-const PART_LAST = new RegExp(`^(${UNIT}\\d+(?: \\d+)*) (.*\\p{L}.*?)((?: ${BELOW}(?: \\d+)*)+)$`, 'u');
+const PART_LAST = new RegExp(`^(${UNIT}\\d+(?: \\d+)*) (\\P{L}*\\p{L}.*?)((?: ${BELOW}(?: \\d+)*)+)$`, 'u');
 const SHORT_CODE = '(?:гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап)';
 /** "коап 20 1", "пдд 13 9", "коап 12 15 ч 4": a code and a bare number, which is no year. */
 const BARE_NUMBER = new RegExp(`^((?:${SHORT_CODE}|пдд|\\S+(?: \\S+)? кодекс)(?: рф)?) (?!(?:19|20)\\d\\d(?: |$))(\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
@@ -126,7 +133,7 @@ const LAW_AMONG = new RegExp(
   'gu',
 );
 /** "гпк 131 содержание искового заявления": an article by its bare number, and what it is about; not "ук 500 рублей". */
-const CODE_FIRST = new RegExp(`^${SHORT_CODE}(?: рф)? \\d+(?: \\d+)*(?= (?!рубл|процент|лет|год|дн|месяц|тыс|млн|стат|част|глав|раздел)\\p{L}{3})`, 'gu');
+const CODE_FIRST = new RegExp(`^${SHORT_CODE}(?: рф)? \\d+(?: \\d+)*(?: ${BELOW}(?: \\d+)*)*(?= (?!рубл|процент|лет|год|дн|месяц|тыс|млн|стат|част|пункт|подп|глав|раздел)\\p{L}{3})`, 'gu');
 /** "12 9 коап ч 7": the number first. */
 const NUMBER_FIRST = new RegExp(`^(?!(?:19|20)\\d\\d )(\\d+(?: \\d+)*) (${SHORT_CODE}(?: рф)?)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
 /** "п 12 4 пдд". */
@@ -178,8 +185,10 @@ function wordings(phrase: string): string[] {
 export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   // Operators of the search make it no name.
   if (/[*|]/.test(text)) return undefined;
-  const phrase = withoutDate(names, phraseOf(text))
+  // "п. 60(1)": the brackets are part of the number.
+  const phrase = withoutDate(names, phraseOf(text.replace(/(?<=\d)\((\d+)\)/g, '.$1')))
     .replace(ROMAN, (r) => String(fromRoman(r)))
+    .replace(/^(?:закон\p{L}* )?(?:n )?2300 1(?= (?:ст|п|ч))/u, 'закон о защите прав потребителей')
     // "ст81 тк рф", "семейным кодексом ст 81".
     .replace(/(?<![\p{L}\p{N}])(ст|гл|пп|п|ч)(?=\d)/gu, '$1 ')
     .replace(/(\p{L}{3,}?)(?:ым|им|ому|ом)(?= (?:\p{L}+ )?кодекс(?:ом|у|е)(?!\p{L}))/gu, '$1ого')
@@ -271,7 +280,7 @@ function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
   if (pointed) {
     const act = pointed[2];
     const nominative = act.replace(/^постановления(?= )/, 'постановление').replace(/^пленума(?= )/, 'пленум').replace(/^приказа(?= )/, 'приказ').replace(/^правил(?= )/, 'правила').replace(/^положения(?= )/, 'положение');
-    for (const name of [act, nominative, act.replace(/^(?:правил|положени|порядк)\p{L}* /u, '')]) {
+    for (const name of [act, nominative, nominative.replace(/^(пленум (?:n )?\d+) об? .*$/, '$1'), act.replace(/^(?:правил|положени|порядк)\p{L}* /u, '')]) {
       const found = lookUp(names, name);
       if (found && !found.label) return { ...found, point: pointed[1].replace(/ /g, '.') };
     }

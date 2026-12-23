@@ -4,6 +4,11 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Open
 
+- Fields of the cards read but not used (surveyed 2026-12-24): 99 abbreviations of codes; 123 the beginning of an edition in words; 37 the date of «с изм. от»; 27, 28 dates and
+  kinds of corrections of the text (probable); 197 search phrases of the banks PSV* and PF*; 252 words of the source; 36 parties and prosecutors, 202 names (SIP); 189 links to materials
+  of other banks; DT4 179 beginnings of annexes; 117, 124, 144 layout. Not explained: 22, 45, 55, 58, 88, 91 and the binary sections 0, 1, 100, 110, 191, 216, 255.
+- A PDF whose table has no ruling lines may have its rows torn (PNPA 4279), and some lines with spaced letters stay so (PNPA 100682, file 2) - 642a.
+
 - Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel, and in -ень (перечень / перечня);
   sixteen common nouns (день / дня, мать, пеня, брат) have their forms listed (PARADIGMS), other alternations are not joined. The native program takes its forms from a library built into it (libmorph, in vr402502.res);
   no file of the installation lists them. The native program also joins derived words
@@ -52,8 +57,6 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Rubrics (src/index/rubricator.ts): the codes of fields 193, 196, 210, 211 and 269 stand in the card and in NX1, those
   of field 73 only in NX1. Every code of field 73 is named (127 banks of 132; IVRD, KGL, ORNN, PRSOJ and PRSSP have
   none); on ACN the index and the cards agree on field 193 for all documents.
-- Attached files: text of PDF and DOC is not extracted (the link gives the file). Measured on samples: PDF of SPB, MLAW and OTN are mostly drawings
-  without text; those of PNPA and PRJ have text, less than half of which stands in the document. DOC is rare.
 - Card layouts: act (date 6; Belarus authority 4, federal 84), practice = court decisions and BEARB (kind 4,
   numbers 5, date 10, publication 14, court/author 64, first instance 33/66, judges 39, digest 256..266),
   material (date 12, author 64).
@@ -145,3 +148,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   The mark compares the texts of the linked paragraphs; without a link to the changed place there is nothing to compare.
 - «алименты» without quotes taking the exact rubric in `dispute` - b451. The quotes do it, and the description says so.
 - Numbers of XLS as the format of the cell rounds them, the name of the sheet in the header - 3aee. The value is exact as it is, and the text names the sheets when there are several.
+- The change of point 14 of the fire rules told in one way with and without `article` - f215. Three points became one; both answers are true, and the texts of the points are shown.
+- One day of difference between «до 1 января 2027 года включительно» and the end of the edition - 5764. Both come from the database as they are.
+- A cut of `similar_questions` by closeness - 5764. The irrelevant ones have the same rare words as the good ones; the titles show what they are about.
+- `authority` for the rulings of the bank ARB, «новое рассмотрение» missing in an `outcome` - 358f. The database does not record them.
+- The folder of the database in the answers over all banks - 358f. With two databases it tells which one was searched.
+- A mark that a commentary quotes a norm replaced before it was published (PBI 371189) - 5764. Nothing links its words to an older edition.

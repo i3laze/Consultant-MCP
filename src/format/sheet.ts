@@ -6,6 +6,8 @@ export interface Sheet {
   name: string;
   /** Cells by row, each with its column. */
   rows: Map<number, Row>;
+  /** Notes to cells of a row, each with the column. */
+  notes?: Map<number, Row>;
 }
 
 type Row = [column: number, text: string][];
@@ -90,8 +92,13 @@ function withEmptyCells(lines: Row[]): void {
     if (table.filter((l) => l.length >= TABLE).length >= TABLE) {
       const columns = [...used].filter(([c, n]) => n > 1 || head.has(c)).map(([c]) => c).sort((a, b) => a - b);
       for (const line of table) {
-        const own = new Map(line);
-        const last = line[line.length - 1][0];
+        // A cell that begins inside of a wider column stands in that column.
+        const own = new Map<number, string>();
+        for (const [c, text] of line) {
+          const place = head.has(c) || (used.get(c) ?? 0) > 1 ? c : (columns.findLast((x) => x < c) ?? c);
+          own.set(own.has(place) || line.some(([x]) => x === place) ? c : place, text);
+        }
+        const last = Math.max(...own.keys());
         const all = [...new Set([...columns.filter((c) => c < last), ...own.keys()])].sort((a, b) => a - b);
         line.splice(0, line.length, ...all.map((c): [number, string] => [c, own.get(c) ?? '']));
       }
@@ -104,7 +111,8 @@ function withEmptyCells(lines: Row[]): void {
       continue;
     }
     const shared = line.filter(([c]) => used.has(c)).length;
-    if (table.length && shared < Math.min(line.length, used.size) * 0.7) end();
+    // The rows of a heading share fewer columns: a cell may span several of the row below.
+    if (table.length && shared < Math.min(line.length, used.size) * (table.length < TABLE ? 0.5 : 0.7)) end();
     if (line.length < TABLE && !table.length) continue;
     titles = 0;
     table.push(line);
@@ -123,9 +131,15 @@ export function sheetsText(sheets: Sheet[]): string {
   for (const sheet of sheets) {
     if (!sheet.rows.size) continue;
     if (sheets.length > 1) out.push(`# ${sheet.name}`);
-    const lines = [...sheet.rows].sort((x, y) => x[0] - y[0]).map(([, line]) => unboxed(line.sort((x, y) => x[0] - y[0]), boxed));
+    const rows = [...sheet.rows].sort((x, y) => x[0] - y[0]);
+    // The cell a note belongs to is named before cells are put together.
+    const notes = rows.map(([row, line]) => (sheet.notes?.get(row) ?? []).map(([column, text]) => {
+      const to = line.find(([c]) => c === column)?.[1];
+      return `[note${to ? ` to "${to.slice(0, 60)}"` : ''}: ${text.replace(/\s+/g, ' ').trim()}]`;
+    }));
+    const lines = rows.map(([, line]) => unboxed(line.sort((x, y) => x[0] - y[0]), boxed));
     withEmptyCells(lines);
-    for (const line of lines) out.push(line.map(([, text]) => text).join(CELL).replace(/ +/g, ' ').trim());
+    lines.forEach((line, i) => out.push(line.map(([, text]) => text).join(CELL).replace(/ +/g, ' ').trim(), ...notes[i]));
   }
   return out.join('\n');
 }

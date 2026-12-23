@@ -19,6 +19,8 @@ export interface ChangedNorm {
   label: number;
   /** Day of the latest act that amended this very place, after the consultation; "" when its notes name none. */
   amended: string;
+  /** First day of the present text of the place: a law of July may work from September of the next year. */
+  from?: string;
 }
 
 interface Act {
@@ -35,6 +37,9 @@ const DAY = /от (\d\d)\.(\d\d)\.(\d{4})/g;
 const KEPT_ACTS = 6;
 /** A book refers to hundreds of norms. */
 const MOST_LINKS = 60;
+/** A law adopted before the consultation may have come into force after it: notes of this many days before are looked at too. */
+const ADOPTED_BEFORE = 730;
+const daysBefore = (day: string, days: number): string => new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10);
 
 /** "2.", "4)", "4.1)", "а)": the number of a part or a point. */
 const NUMBERED = /^\s*(?:\d+(?:[.-]\d+)*([.)])|[а-я](\)))\s/;
@@ -104,13 +109,51 @@ export class NormChecker {
       // Of several places of one article the one whose notes give the day.
       const known = now && place && out.get(`${now.id}#${place.number}`);
       if (!now || !place || known?.amended) continue;
-      if (latestNote(now.paragraphs.slice(place.from, place.to)) <= day || !this.textChanged(link.targetId, link.targetLabel, day, now)) continue;
-      const noted = latestNote(now.paragraphs.slice(place.at, place.at === place.from ? place.to : endOfPlace(now.paragraphs, place.at, place.to)));
-      const amended = noted > day ? noted : '';
+      if (latestNote(now.paragraphs.slice(place.from, place.to)) <= daysBefore(day, ADOPTED_BEFORE) || !this.textChanged(link.targetId, link.targetLabel, day, now)) continue;
+      const noted = this.noted(now, link.targetLabel);
+      const before = this.edition(link.targetId, day);
+      const amended = noted > day || (before && noted > this.noted(before, link.targetLabel)) ? noted : '';
       if (known && !amended) continue;
       out.set(`${now.id}#${place.number}`, { bank: law, id: now.id, article: `Статья ${place.number}`, paragraph: place.at, label: link.targetLabel, amended });
     }
     return [...out.values()];
+  }
+
+  /** The day the place got its present text; undefined when there is no time to look. */
+  changedFrom(norm: ChangedNorm, bank: Bank, id: number): string | undefined {
+    const day = bank.card(id).date;
+    const now = this.edition(norm.id);
+    if (!day || !now) return undefined;
+    try {
+      const chain = editions(this.law!, norm.id).editions;
+      const end = chain.find((e) => e.id === now.id)?.from;
+      if (!end) return undefined;
+      const between = chain.filter((e) => e.from && e.from > day && e.from <= end).sort((x, y) => x.from!.localeCompare(y.from!));
+      const present = this.textOf(now, norm.label);
+      let [lo, hi] = [0, between.length - 1];
+      while (lo < hi) {
+        if (performance.now() > this.deadline) return undefined;
+        const mid = (lo + hi) >> 1;
+        const act = between[mid].id === now.id ? now : this.read(between[mid].id);
+        if (act && this.textOf(act, norm.label) === present) hi = mid;
+        else lo = mid + 1;
+      }
+      return between[lo]?.from ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The latest act named by the notes of the place. */
+  private noted(act: Act, label: number): string {
+    const place = this.article(act, label);
+    return place ? latestNote(act.paragraphs.slice(place.at, place.at === place.from ? place.to : endOfPlace(act.paragraphs, place.at, place.to))) : '';
+  }
+
+  /** What a reference to the label means: the paragraph with all below it, or the whole article for its heading. */
+  private textOf(act: Act, label: number): string | undefined {
+    const place = this.article(act, label);
+    return place && act.paragraphs.slice(place.at, place.at === place.from ? place.to : endOfPlace(act.paragraphs, place.at, place.to)).map(essence).join('');
   }
 
   private textChanged(target: number, label: number, day: string, now: Act): boolean {
@@ -137,7 +180,10 @@ export class NormChecker {
       }
       this.inForce.set(key, id);
     }
-    if (id === null) return undefined;
+    return id === null ? undefined : this.read(id);
+  }
+
+  private read(id: number): Act | undefined {
     let act = this.acts.get(id);
     if (act === undefined) {
       try {

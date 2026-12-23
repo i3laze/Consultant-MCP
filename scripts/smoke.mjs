@@ -206,7 +206,11 @@ await call('search', { query: 'глава 70 ГК РФ', banks: ['LAW'], limit: 
 await call('search', { query: 'ст. 3.13 КоАП Москвы', banks: ['LAW'], limit: 1 }, (t) => !t.includes('"named_act"'));
 await call('search', { query: 'aлименты', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 100 && t.includes('"spelling_note"'));
 // The fee the answer names has been another one since 2024; an act is no consultation.
-await call('get_card', { bank: 'KGL', id: 45823 }, (t) => t.includes('"norms_changed_since"') && t.includes('Статья 333.21') && t.includes('amended 2024-08-08'));
+await call('get_card', { bank: 'KGL', id: 45823 }, (t) => t.includes('"norms_changed_since"') && t.includes('Статья 333.21') && t.includes('changed from 2024-09-08 (act of 2024-08-08)'));
+await call('search', { query: 'время тишины', banks: ['LAW'], limit: 1 }, (t) => t.includes('"known_as"') && t.includes('тишины и покоя'));
+await call('search', { party: '7736050004', banks: ['MARB'], limit: 1 }, (t) => t.includes('"party_note"') && t.includes('check digit'));
+await call('search', { query: 'закон о рекламе 2027', banks: ['LAW'], limit: 1 }, (t) => t.includes('"named_act"') && t.includes('38-ФЗ'));
+await call('find_in_document', { bank: 'LAW', id: 538093, contains: ['200000 рублей'] }, (t) => t.includes('"found_as"'));
 await call('get_card', { bank: 'LAW', id: 541289 }, (t) => !t.includes('"norms_changed_since"'));
 await call('get_editions', { bank: 'LAW', id: 538093, article: '224', since: '2023-07-01', until: '2024-01-01' }, (t) => t.includes('N 389-ФЗ') && !t.includes('N 86-ФЗ'));
 await call('get_links', { bank: 'LAW', id: 541289, direction: 'incoming', paragraph: 1958, from_banks: ['арбитражная кассация'], limit: 1 }, (t) => t.includes('"earlier_editions"'));

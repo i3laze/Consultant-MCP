@@ -1,5 +1,6 @@
 /** Text of an old Word document (.doc, Word 97 to 2003). The file is a compound file: the stream "WordDocument" holds the text in pieces, "0Table" or "1Table" the list of them. */
 import { streams } from './compound.js';
+import { listNumbers, paragraphProperties } from './doclists.js';
 import { CELL } from './sheet.js';
 
 const CP1251 = new TextDecoder('windows-1251');
@@ -8,9 +9,6 @@ const MAGIC = 0xa5ec;
 const WORD_97 = 101;
 const ENCRYPTED = 0x0100;
 const TABLE_1 = 0x0200;
-/** Property "this paragraph ends a row of a table", switched on. */
-const ROW_END = Buffer.from([0x17, 0x24, 1]);
-const PAGE = 512;
 
 interface Piece {
   from: number;
@@ -18,26 +16,6 @@ interface Piece {
   /** Place of its first character in the stream. */
   at: number;
   wide: boolean;
-}
-
-/** Places in the stream after which a row of a table ends. */
-function rowEnds(main: Buffer, table: Buffer): Set<number> {
-  const out = new Set<number>();
-  const at = main.readUInt32LE(0x102);
-  const count = Math.floor((main.readUInt32LE(0x106) - 4) / 8);
-  for (let i = 0; i < count; i++) {
-    const from = table.readUInt32LE(at + (count + 1) * 4 + i * 4) * PAGE;
-    const page = main.subarray(from, from + PAGE);
-    if (page.length < PAGE) continue;
-    const runs = page[PAGE - 1];
-    for (let r = 0; r < runs; r++) {
-      const offset = page[(runs + 1) * 4 + r * 13] * 2;
-      if (!offset) continue;
-      const [start, size] = page[offset] ? [offset + 1, page[offset] * 2 - 1] : [offset + 2, page[offset + 1] * 2];
-      if (page.subarray(start + 2, start + size).includes(ROW_END)) out.add(page.readUInt32LE((r + 1) * 4));
-    }
-  }
-  return out;
 }
 
 /** One line per paragraph or table row, or null for a file that is not read (a password, an older format, damage). */
@@ -62,8 +40,21 @@ export function doc(data: Buffer): string | null {
       const narrow = (place & 0x40000000) !== 0;
       pieces.push({ from: table.readUInt32LE(at + i * 4), to: table.readUInt32LE(at + i * 4 + 4), at: narrow ? (place & 0x3fffffff) >>> 1 : place, wide: !narrow });
     }
-    const ends = rowEnds(main, table);
+    const properties = paragraphProperties(main, table);
+    const numberOf = listNumbers(main, table);
     let out = '';
+    /** Where the paragraph begins in `out`. */
+    let start = 0;
+    let waiting = '';
+    const ended = (place: number, mark: string): void => {
+      const number = numberOf(properties.get(place)) || waiting;
+      // A number alone in a cell belongs to the text of the next one.
+      const text = out.slice(start);
+      if (number && text.trim()) out = `${out.slice(0, start)}${number} ${text}`;
+      waiting = text.trim() ? '' : number;
+      out += mark;
+      start = out.length;
+    };
     // Of a field only the result is text: \x13 instruction \x14 result \x15.
     const fields: boolean[] = [];
     for (const p of pieces) {
@@ -77,8 +68,9 @@ export function doc(data: Buffer): string | null {
         else if (c === '\x14') fields[fields.length - 1] = false;
         else if (c === '\x15') fields.pop();
         else if (fields.includes(true)) continue;
-        else if (c === '\x07') out += ends.has(p.at + (i + 1) * step) ? '\n' : CELL;
-        else if (c === '\r' || c === '\x0b' || c === '\x0c') out += '\n';
+        else if (c === '\x07') ended(p.at + (i + 1) * step, properties.get(p.at + (i + 1) * step)?.rowEnd ? '\n' : CELL);
+        else if (c === '\r') ended(p.at + (i + 1) * step, '\n');
+        else if (c === '\x0b' || c === '\x0c') out += '\n';
         else if (c === '\x1e') out += '-';
         else if (c >= ' ' || c === '\t') out += c;
       }

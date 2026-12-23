@@ -4,7 +4,7 @@
  * Files with encryption are not read.
  */
 import * as zlib from 'node:zlib';
-import { CELL } from './sheet.js';
+import { type Area, type Glyph, linesOf, pageText, type Ruler } from './layout.js';
 
 /** A name is a string "/Name"; the text of a string object is kept in a class of its own. */
 class Str {
@@ -301,9 +301,9 @@ class Objects {
         seen.add(node.num);
       }
       const page = this.dict(node);
-      const resources = page.Resources === undefined ? above : page;
+      const resources = { Resources: page.Resources ?? above.Resources, MediaBox: page.MediaBox ?? above.MediaBox, CropBox: page.CropBox ?? above.CropBox };
       if (Array.isArray(this.get(page.Kids))) for (const kid of this.list(page.Kids)) walk(kid, resources);
-      else if (page.Contents !== undefined) out.push({ ...page, Resources: resources.Resources });
+      else if (page.Contents !== undefined) out.push({ ...page, ...resources });
     };
     const roots = [...this.s.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)].map((m) => Number(m[1]));
     for (const num of [...new Set(roots.reverse())]) {
@@ -390,7 +390,16 @@ function unicodeTable(s: string): { codes: Map<number, string>; oneByte: boolean
   return { codes, oneByte };
 }
 
+/** Fonts whose characters are bars. */
+const BARCODE = /barcode|ean-?\d|code[ _-]?(?:39|93|128)|2of5|pdf417|c39hr/i;
+
 function fontOf(objects: Objects, dict: Dict): Font {
+  const name = String(objects.get(dict.BaseFont) ?? '');
+  const font = readFont(objects, dict);
+  return BARCODE.test(name) ? { ...font, text: () => '' } : font;
+}
+
+function readFont(objects: Objects, dict: Dict): Font {
   let table: ReturnType<typeof unicodeTable> | undefined;
   const map = objects.raw(dict.ToUnicode);
   if (objects.isStream(map)) {
@@ -447,24 +456,47 @@ const times = (a: Matrix, b: Matrix): Matrix => [
   a[4] * b[1] + a[5] * b[3] + b[5],
 ];
 
-/** A character on the page: along its line, down the page, its end and its size. */
-interface Glyph {
-  text: string;
-  x: number;
-  end: number;
-  y: number;
-  size: number;
+/** What a page draws. */
+interface Drawn {
+  /** By the direction of the text in quarters of a turn. */
+  glyphs: Map<number, Glyph[]>;
+  /** Straight lines along the axes of the page: x or y, from, to. */
+  rules: { upright: boolean; at: number; from: number; to: number }[];
+  /** Curves and pictures: a page made of them has text that is not read. */
+  curves: number;
+  images: number;
 }
 
-/** What a page draws, by the direction of the text in quarters of a turn. */
-function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: () => boolean): Map<number, Glyph[]> {
+const TURNS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+/** A filled box thinner than this is a line. */
+const THIN = 2.5;
+
+function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: () => boolean): Drawn {
   const out = new Map<number, Glyph[]>();
+  const drawn: Drawn = { glyphs: out, rules: [], curves: 0, images: 0 };
   const draw = (content: string, resources: Dict, start: Matrix, depth: number): void => {
     const lexer = new Lexer(content);
     const usable = objects.dict(resources.Font);
     let stack: Value[] = [];
     let state = { ctm: start, font: undefined as Font | undefined, size: 0, char: 0, word: 0, scale: 1, lead: 0, rise: 0 };
     const saved: (typeof state)[] = [];
+    let path: Drawn['rules'] = [];
+    let pen: [number, number] | undefined;
+    let begun: [number, number] | undefined;
+    const point = (x: number, y: number): [number, number] => [x * state.ctm[0] + y * state.ctm[2] + state.ctm[4], x * state.ctm[1] + y * state.ctm[3] + state.ctm[5]];
+    const rule = ([x1, y1]: [number, number], [x2, y2]: [number, number]): void => {
+      if (Math.abs(x1 - x2) < 0.5 && Math.abs(y1 - y2) > 0.5) path.push({ upright: true, at: (x1 + x2) / 2, from: Math.min(y1, y2), to: Math.max(y1, y2) });
+      else if (Math.abs(y1 - y2) < 0.5 && Math.abs(x1 - x2) > 0.5) path.push({ upright: false, at: (y1 + y2) / 2, from: Math.min(x1, x2), to: Math.max(x1, x2) });
+    };
+    const box = (x: number, y: number, w: number, h: number): void => {
+      const [a, b, c, d] = [point(x, y), point(x + w, y), point(x + w, y + h), point(x, y + h)];
+      const [wide, high] = [Math.max(Math.abs(b[0] - a[0]), Math.abs(d[0] - a[0])), Math.max(Math.abs(b[1] - a[1]), Math.abs(d[1] - a[1]))];
+      if (wide < THIN && high < THIN) return;
+      const middle: [number, number] = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+      if (high < THIN) rule([middle[0] - wide / 2, middle[1]], [middle[0] + wide / 2, middle[1]]);
+      else if (wide < THIN) rule([middle[0], middle[1] - high / 2], [middle[0], middle[1] + high / 2]);
+      else for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) rule(p, q);
+    };
     let line = UNMOVED;
     let text = UNMOVED;
     const n = (back: number): number => {
@@ -487,7 +519,7 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
         const letters = font.text(code).replace(/[\x00-\x1f\u00ad\ufeff\ufffd\ue000-\uf8ff]/g, '');
         if (letters && along) {
           const turn = ((Math.round(Math.atan2(at[1] * size, at[0] * size) / (Math.PI / 2)) % 4) + 4) % 4;
-          const [cos, sin] = [[1, 0], [0, 1], [-1, 0], [0, -1]][turn];
+          const [cos, sin] = TURNS[turn];
           const [px, py] = [at[4] + rise * at[2], at[5] + rise * at[3]];
           const x = px * cos + py * sin;
           const width = Math.abs(((font.width(code) / 1000) * size * scale) * along);
@@ -514,6 +546,45 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
           break;
         case 'cm':
           state.ctm = times(matrix(), state.ctm);
+          break;
+        case 'm':
+          pen = begun = point(n(2), n(1));
+          break;
+        case 'l': {
+          const to = point(n(2), n(1));
+          if (pen) rule(pen, to);
+          pen = to;
+          break;
+        }
+        case 'h':
+          if (pen && begun) rule(pen, begun);
+          pen = begun;
+          break;
+        case 'c':
+        case 'v':
+        case 'y':
+          drawn.curves++;
+          pen = point(n(2), n(1));
+          break;
+        case 're':
+          box(n(4), n(3), n(2), n(1));
+          break;
+        case 'S':
+        case 's':
+        case 'f':
+        case 'F':
+        case 'f*':
+        case 'B':
+        case 'B*':
+        case 'b':
+        case 'b*':
+          if (drawn.rules.length < 20_000) drawn.rules.push(...path);
+          path = [];
+          pen = undefined;
+          break;
+        case 'n':
+          path = [];
+          pen = undefined;
           break;
         case 'BT':
           line = text = UNMOVED;
@@ -579,6 +650,7 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
         }
         case 'Do': {
           const form = objects.raw(objects.dict(resources.XObject)[String(stack[stack.length - 1] ?? '').slice(1)]);
+          if (objects.isStream(form) && objects.get(form.dict.Subtype) === '/Image') drawn.images++;
           if (depth >= MAX_DEPTH || !objects.isStream(form) || objects.get(form.dict.Subtype) !== '/Form') break;
           const m = objects.list(form.dict.Matrix).map((x) => Number(objects.get(x)));
           try {
@@ -602,84 +674,89 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
     }
   });
   draw(whole.join('\n'), objects.dict(page.Resources), UNMOVED, 0);
-  return out;
+  return drawn;
 }
 
-/** In sizes of the letter: a gap that parts words, and one that parts columns. */
-const WORD_GAP = 0.18;
-const COLUMN_GAP = 1.5;
-/** The same between two figures: the thousands of a number stand closer. */
-const FIGURE_GAP = 0.7;
-/** Letters no further down than this stand on the same line. */
-const SAME_LINE = 0.45;
-
-interface Line {
-  text: string;
-  x: number;
-  end: number;
-  y: number;
-  size: number;
+/** A string for people: UTF-16 with its mark, or one byte a character. */
+function phrase(v: Value): string {
+  if (typeof v === 'string') return v.slice(1);
+  if (!(v instanceof Str)) return '';
+  const b = Buffer.from(v.bytes, 'latin1');
+  if (b[0] === 0xfe && b[1] === 0xff) return Buffer.from(b.subarray(2, b.length & ~1)).swap16().toString('utf16le');
+  if (b[0] === 0xff && b[1] === 0xfe) return b.toString('utf16le', 2);
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return b.toString('utf8', 3);
+  return CP1251.decode(b);
 }
 
-function linesOf(glyphs: Glyph[]): Line[] {
-  const sorted = [...glyphs].sort((a, b) => a.y - b.y);
-  const rows: Glyph[][] = [];
-  let y = -Infinity;
-  for (const g of sorted) {
-    const row = rows[rows.length - 1];
-    if (row && g.y - y <= SAME_LINE * Math.max(g.size, row[0].size)) row.push(g);
-    else {
-      rows.push([g]);
-      y = g.y;
-    }
-  }
-  const out: Line[] = [];
-  for (const row of rows) {
-    row.sort((a, b) => a.x - b.x);
-    let text = '';
-    let last: Glyph | undefined;
-    let first: Glyph | undefined;
-    for (const g of row) {
-      if (!g.text.trim()) continue;
-      // Bold type may be made by drawing a letter twice.
-      if (last && last.text === g.text && g.x - last.x < (g.end - g.x) * 0.3) continue;
-      if (last) {
-        const gap = (g.x - last.end) / Math.max(1e-6, Math.min(g.size, last.size));
-        if (gap > COLUMN_GAP || (gap > FIGURE_GAP && /[\d%]$/.test(last.text) && /^\d/.test(g.text))) text += CELL;
-        else if (gap > WORD_GAP) text += ' ';
+const HIDDEN = 2;
+
+/** What is filled in on the page: values of its form fields and notes typed over it, each at its place. */
+function filledIn(objects: Objects, page: Dict): Map<number, Glyph[]> {
+  const out = new Map<number, Glyph[]>();
+  for (const ref of objects.list(page.Annots)) {
+    const note = objects.dict(ref);
+    const kind = objects.get(note.Subtype);
+    if ((kind !== '/Widget' && kind !== '/FreeText') || Number(objects.get(note.F)) & HIDDEN) continue;
+    // A field may be described by those above it.
+    const of = (key: string): Value => {
+      let field = note;
+      for (let depth = 0; depth < 10; depth++) {
+        const value = objects.get(field[key]);
+        if (value !== undefined && value !== null) return value;
+        field = objects.dict(field.Parent);
       }
-      text += g.text;
-      if (!last || g.end > last.end) last = g;
-      first ??= g;
+      return undefined;
+    };
+    let text = '';
+    if (kind === '/FreeText') text = phrase(objects.get(note.Contents));
+    else if (of('FT') === '/Btn') {
+      const state = objects.get(note.AS);
+      text = typeof state === 'string' && state !== '/Off' ? '[x]' : '';
+    } else if (of('FT') === '/Tx' || of('FT') === '/Ch') {
+      const value = of('V');
+      text = Array.isArray(value) ? value.map((v) => phrase(objects.get(v))).join(', ') : phrase(value);
     }
-    if (first && last) out.push({ text, x: first.x, end: last.end, y: row[0].y, size: first.size });
+    const lines = text.split(/\r\n|\r|\n/).map((l) => l.replace(/\s+/g, ' ').trim());
+    const sides = objects.list(note.Rect).map((v) => Number(objects.get(v)));
+    if (!lines.some(Boolean) || sides.length < 4) continue;
+    const turn = ((Math.round(Number(objects.get(objects.dict(note.MK).R) ?? 0) / 90) % 4) + 4) % 4 || 0;
+    const [cos, sin] = TURNS[turn];
+    const [xs, ys] = [[sides[0], sides[2]], [sides[1], sides[3]]];
+    const along = xs.flatMap((x) => ys.map((y) => x * cos + y * sin)).sort((a, b) => a - b);
+    const down = xs.flatMap((x) => ys.map((y) => x * sin - y * cos)).sort((a, b) => a - b);
+    const [left, right, top, bottom] = [along[0], along[3], down[0], down[3]];
+    const asked = Number(/([\d.]+)\s+Tf/.exec(phrase(of('DA')))?.[1] ?? 0);
+    const step = (bottom - top) / lines.length;
+    const size = Math.max(4, Math.min(asked || 9, step * 0.9));
+    const list = out.get(turn) ?? [];
+    out.set(turn, list);
+    lines.forEach((l, i) => {
+      if (l) list.push({ text: l, x: left, end: Math.min(right, left + Math.max(size, l.length * size * 0.55)), y: top + step * (i + 0.5) + size * 0.35, size });
+    });
   }
   return out;
 }
 
-const SENTENCE_GOES_ON = /[^.;:!?|]$/;
+/** The visible part of the page as the text of this direction sees it. */
+function areaOf(objects: Objects, page: Dict, turn: number): Area | undefined {
+  const box = objects.list(page.CropBox ?? page.MediaBox).map((v) => Number(objects.get(v)));
+  if (box.length < 4 || !box.every(Number.isFinite)) return undefined;
+  const [cos, sin] = TURNS[turn];
+  const corners = [box[0], box[2]].flatMap((x) => [box[1], box[3]].map((y) => [x * cos + y * sin, x * sin - y * cos]));
+  const [xs, ys] = [corners.map((c) => c[0]), corners.map((c) => c[1])];
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
 
-/** Lines of one paragraph as one. */
-function paragraphsOf(lines: Line[]): string[] {
-  const plain = lines.filter((l) => !l.text.includes(CELL));
-  const ends = plain.map((l) => l.end).sort((a, b) => a - b);
-  const right = ends[Math.floor(ends.length * 0.9)] ?? 0;
-  const left = Math.min(...plain.map((l) => l.x));
-  const out: string[] = [];
-  let above: Line | undefined;
-  for (const l of lines) {
-    const near = above && l.y - above.y <= 2 * Math.max(l.size, above.size) && Math.abs(l.size - above.size) <= 0.15 * l.size;
-    const full = above && above.end >= right - (right - left) * 0.12;
-    const cells = above && (above.text.includes(CELL) || l.text.includes(CELL));
-    // A line that begins further to the right opens a paragraph, one with a number a point.
-    const opens = above && ((l.x > above.x + l.size && !/^\p{Ll}/u.test(l.text)) || /^(?:\d+(?:\.\d+)*[.)]|[-–—•])\s/.test(l.text));
-    if (above && near && full && !cells && !opens && (SENTENCE_GOES_ON.test(above.text) || l.x < above.x - l.size || Math.abs(l.x - above.x) < l.size)) {
-      const whole = out[out.length - 1];
-      out[out.length - 1] = /\p{L}-$/u.test(whole) && /^\p{Ll}/u.test(l.text) ? whole.slice(0, -1) + l.text : `${whole} ${l.text}`;
-    } else out.push(l.text);
-    above = l;
-  }
-  return out;
+function rulersOf(rules: Drawn['rules'], turn: number): Ruler[] {
+  const [cos, sin] = TURNS[turn];
+  return rules.map((r) => {
+    const along = (turn % 2 === 0) !== r.upright;
+    // The place of an upright line is its x, of the other its y.
+    const at = along ? (turn % 2 === 0 ? -r.at * cos : r.at * sin) : turn % 2 === 0 ? r.at * cos : r.at * sin;
+    const turned = along ? (turn % 2 === 0 ? cos : sin) : turn % 2 === 0 ? -cos : sin;
+    const ends = [r.from * turned, r.to * turned].sort((a, b) => a - b);
+    return { along, at, from: ends[0], to: ends[1] };
+  });
 }
 
 /** Share of words like "npeACTaBmleTCS'l", and how many words tell. */
@@ -695,6 +772,23 @@ function isGarbled(text: string): boolean {
   return words.filter((w) => /[a-z][A-Z\d<>~]|[A-Z][a-z]+[A-Z]|\d[a-z]/.test(w)).length / words.length > GARBLED;
 }
 
+/** The mark of the program on every page. */
+const STAMP = /Подготовлено с использованием системы КонсультантПлюс/g;
+/** A page with fewer letters and a picture is a picture; with so many curves its letters are drawn. */
+const FEW_LETTERS = 250;
+const DRAWN_CURVES = 1500;
+
+/** "1-4, 7" */
+function ranges(numbers: number[]): string {
+  const out: [number, number][] = [];
+  for (const n of numbers) {
+    const last = out[out.length - 1];
+    if (last && last[1] === n - 1) last[1] = n;
+    else out.push([n, n]);
+  }
+  return out.map(([a, b]) => (a === b ? String(a) : `${a}-${b}`)).join(', ');
+}
+
 /** Text of the file; "" when its pages hold pictures only or were recognised badly, null when it cannot be read (encrypted, damaged). */
 export function pdf(data: Buffer): string | null {
   try {
@@ -703,22 +797,46 @@ export function pdf(data: Buffer): string | null {
     const started = performance.now();
     const late = (): boolean => performance.now() - started > TIME_LIMIT;
     const fonts = new Map<Value, Font>();
-    const out: string[] = [];
     const pages = objects.pages();
     if (!pages.length) return null;
+    const notes: string[] = [];
+    /** Text of the pages, and what is filled in on them alone: all there is when the page itself was recognised badly. */
+    const whole: string[][] = [];
+    const filled: string[][] = [];
+    const drawnText: string[] = [];
+    const pictures: number[] = [];
     for (const [i, page] of pages.entries()) {
       if (late()) {
-        out.push(`[pages ${i + 1}-${pages.length} were not read: the file is too large]`);
+        notes.push(`[pages ${i + 1}-${pages.length} were not read: the file is too large]`);
         break;
       }
       try {
-        for (const glyphs of glyphsOf(objects, page, fonts, late).values()) out.push(...paragraphsOf(linesOf(glyphs)));
+        const drawn = glyphsOf(objects, page, fonts, late);
+        const values = filledIn(objects, page);
+        const text: string[] = [];
+        for (const turn of new Set([...drawn.glyphs.keys(), ...values.keys()])) {
+          const glyphs = drawn.glyphs.get(turn) ?? [];
+          if (values.has(turn)) drawnText.push(...linesOf(glyphs).map((l) => l.text));
+          text.push(...pageText([...glyphs, ...(values.get(turn) ?? [])], rulersOf(drawn.rules, turn), areaOf(objects, page, turn)));
+        }
+        const own = text.map((l) => l.replace(STAMP, '').trim()).filter(Boolean);
+        const letters = own.join('').length;
+        if (drawn.curves > DRAWN_CURVES || (letters < FEW_LETTERS && (drawn.images > 0 || drawn.curves > DRAWN_CURVES / 5))) pictures.push(i + 1);
+        whole.push(own);
+        filled.push([...values.values()].flatMap((v) => linesOf(v).map((l) => l.text)));
       } catch {
-        out.push(`[page ${i + 1} is damaged and was not read]`);
+        notes.push(`[page ${i + 1} is damaged and was not read]`);
+        whole.push([]);
+        filled.push([]);
       }
     }
-    const text = out.join('\n');
-    return isGarbled(text) ? '' : text;
+    const paged = (texts: string[][]): string[] => texts.flatMap((t, i) => (t.length && pages.length > 1 ? [`[page ${i + 1}]`, ...t] : t));
+    const garbled = isGarbled((drawnText.length ? drawnText : whole.flat()).join('\n'));
+    const text = paged(garbled ? filled : whole);
+    if (!text.length) return notes.join('\n');
+    if (garbled) notes.push('[The printed text of this form is a picture; below is only what is filled in, in the order of the page.]');
+    else if (pictures.length) notes.push(`[Page${pictures.length > 1 ? 's' : ''} ${ranges(pictures)}: drawings or a scan whose text is not here; give the user the link to the file.]`);
+    return [...notes, ...text].join('\n');
   } catch {
     return null;
   }

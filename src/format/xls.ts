@@ -86,6 +86,9 @@ function record(book: Buffer, at: number): Rec | undefined {
 }
 
 const CONTINUE = 0x3c;
+const OBJECT = 0x5d;
+const OBJECT_TEXT = 0x1b6;
+const NOTE = 0x1c;
 /** The record with those that continue it. */
 function continued(book: Buffer, rec: Rec): Parts {
   const parts = [rec.body];
@@ -151,7 +154,11 @@ function workbook(data: Buffer): string | null {
   let cells = 0;
   for (const sheet of sheets) {
     const rows: Sheet['rows'] = new Map();
-    read.push({ name: `${sheet.name}${sheet.hidden ? ' (скрытый лист)' : ''}`, rows });
+    const notes: NonNullable<Sheet['notes']> = new Map();
+    read.push({ name: `${sheet.name}${sheet.hidden ? ' (скрытый лист)' : ''}`, rows, notes });
+    /** Texts of notes by the number of their drawing; the text follows the drawing. */
+    const texts = new Map<number, string>();
+    let drawing = 0;
     const put = (row: number, column: number, text: string | undefined): void => {
       const clean = text?.replace(/\s+/g, ' ').trim();
       if (!clean || ++cells > MAX_CELLS) return;
@@ -170,6 +177,18 @@ function workbook(data: Buffer): string | null {
       if (r.id === 0x809) depth++;
       else if (r.id === 0x0a) depth--;
       if (depth !== 1 || b.length < 2) continue;
+      if (r.id === OBJECT && b.length >= 8) drawing = b.readUInt16LE(6);
+      else if (r.id === OBJECT_TEXT && b.length >= 12 && unicode) {
+        const next = record(book, r.next);
+        if (next?.id === CONTINUE) {
+          const p = continued(book, next);
+          texts.set(drawing, p.chars(b.readUInt16LE(10), (p.u8() & 1) === 1));
+        }
+      } else if (r.id === NOTE && b.length >= 8) {
+        const text = texts.get(b.readUInt16LE(6))?.trim();
+        const row = b.readUInt16LE(0);
+        if (text) notes.set(row, [...(notes.get(row) ?? []), [b.readUInt16LE(2), text]]);
+      }
       if (r.id === 0x207) {
         if (formula) put(...formula, unicode ? ((p) => p.text(p.u16()))(continued(book, r)) : string8(b, 2, b.readUInt16LE(0)));
         formula = undefined;
