@@ -18,6 +18,7 @@ import { actKey, higherCourts } from './index/highercourts.js';
 import { isCourtBank } from './bankgroups.js';
 import { actNamed, actNamesOf } from './index/actnames.js';
 import { ANSWER_BANKS, similarTitles } from './search/similar.js';
+import { headingsLike } from './search/headings.js';
 import { fold, indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { type CodeCondition, hasConditions, listValues } from './search/requisites.js';
@@ -327,6 +328,32 @@ function namedAct(base: Base, targets: Bank[], text: string): Record<string, unk
   } catch {
     return undefined; // the act is not in this installation
   }
+}
+
+/** Articles shown whose headings are close to the question. */
+const ARTICLES = 5;
+const ARTICLES_NOTE = 'chosen by the words of their headings only: read an article to see whether it is about the question; the right one may be missing';
+
+/** Articles of the laws by their headings, in the editions in force today. */
+function articlesToCheck(targets: Bank[], query: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const b of targets) {
+    if (!LAW_BANKS.has(b.name)) continue;
+    try {
+      for (const h of headingsLike(b, query, ARTICLES)) {
+        const label = labelOfParagraph(b, h.id, h.paragraph);
+        const now = editions(b, h.id).inForceId ?? h.id;
+        const paragraph = now === h.id ? h.paragraph : label === null ? null : paragraphOfLabel(b, now, label);
+        // The article is not in the edition of today.
+        if (paragraph === null) continue;
+        const { title, link } = brief(b, now, label);
+        out.push({ bank: b.name, id: now, ...(link ? { link } : { title }), place: h.text, paragraph });
+      }
+    } catch (e) {
+      process.stderr.write(`consultant-mcp: contents of ${b.name}: ${(e as Error).message}\n`);
+    }
+  }
+  return out;
 }
 
 /** Older answers are worth a check against the norm of today. */
@@ -987,6 +1014,7 @@ part(
       const lower = byLaws(results.slice(0, LAW_LOOKED_FOR));
       lawHint = (lower.length ? `Of the acts in force only by-laws or laws of regions are among these results (${lower.slice(0, 3).join(', ')}): the rule may be there. No code or federal law: ` : LAW_HINT) + FIND_LAW;
     }
+    const articles = everyday && !named && a.mode === 'document' ? articlesToCheck(targets.filter((b) => searchable(b) && !waitsForTables(b)), a.query!) : [];
     // The act may be named by another word («предоставление услуг» for «оказание услуг»): a full page of articles does not tell.
     const actHint =
       a.title && !a.query && !a.offset && !a.banks?.length && !a.number && !a.party && !a.kind && !a.authority && !chosen.length && !named && results.length && !results.some(isLawInForce) && !byLaws(results).length
@@ -1035,6 +1063,8 @@ part(
       law_hint: lawHint,
       act_hint: actHint,
       old_answers: oldAnswers ? OLD_ANSWERS : undefined,
+      articles_to_check: articles.length ? articles : undefined,
+      articles_note: articles.length ? ARTICLES_NOTE : undefined,
       similar_questions: similar?.length ? similar : undefined,
       named_act: named,
       results: results.map(untitled),

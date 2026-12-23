@@ -13,9 +13,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   documents found at all (the КоАП has no «камера», the consumer law no «маркетплейс»), so another order cannot help and `law_hint` says what to do; for
   «размер алиментов», «отпуск без сохранения заработной платы» it is found. Related: a title of common words finds
   articles before the act itself («ФСБУ "Основные средства"», f909).
-- Files of the database that are known but not used. NX3 / RX3 field 243 (COMMON_INDEX_OGL): word index of the
-  contents headings, could rank an act higher when the words stand in its headings: to be measured on
-  everyday questions first. CONSREFS.NX0 (BACK_REF): NX4 of all
+- Files of the database that are known but not used. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
 - Names of acts (src/index/actnames.ts): `named_act` answers only when the whole query is a name. A name inside a longer question

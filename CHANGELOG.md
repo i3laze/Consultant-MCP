@@ -16,6 +16,8 @@ write only significant changes, as a chat using the server would notice them, no
 - `validity_note`: an act formally in force whose notes say it is not applied or loses force on a day to come. The status of a document
   stands in every part of it that is read, not only in the card.
 - `act_hint` in a title search that found no act in force: its name may use another word («предоставление» for «оказание»).
+- `articles_to_check` in a search in everyday words: up to five articles of codes and laws in force whose headings are close to the question
+  («размер алиментов на ребенка» gives ст. 81 СК РФ). Chosen by the heading only, so read an article before relying on it.
 - `similar_questions` in a search in everyday words: up to five guides and answers whose titles are close to the question, also when they do
   not hold every word of it («Муж не платит алименты» gives «Как заставить платить алименты на детей?»).
 - `old_answers`: a reminder to check answers and articles older than half a year against the norm in force today.

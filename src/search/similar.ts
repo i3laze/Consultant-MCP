@@ -24,7 +24,7 @@ const ENOUGH = 0.4;
 /** The same for a guide of «Азбука права»: its title names the subject alone ("Как взыскать алименты?"). */
 const ENOUGH_FOR_GUIDE = 0.25;
 /** Words of any question; they say nothing about the subject. */
-const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|ЗАЧЕМ|КУДА|ДЕЛАТЬ|СДЕЛАТЬ|МОЖНО|НУЖНО|НАДО|ЛИ|ЕСЛИ|ЕСТЬ|БЫТЬ|БЫЛ|БЫЛО|ИМЕЕТ|ИМЕЮ|ПРАВО|МЕНЯ|МНЕ|МОЙ|МОЯ|МОИ|ОНА|ОНИ|ЕГО|ЭТО|ЭТОТ|ДЛЯ|ПРИ|БЕЗ|ИЛИ|КАКОЙ|КАКИЕ|КАКАЯ|СКОЛЬКО)$/;
+export const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|ЗАЧЕМ|КУДА|ДЕЛАТЬ|СДЕЛАТЬ|МОЖНО|НУЖНО|НАДО|ЛИ|ЕСЛИ|ЕСТЬ|БЫТЬ|БЫЛ|БЫЛО|ИМЕЕТ|ИМЕЮ|ПРАВО|МЕНЯ|МНЕ|МОЙ|МОЯ|МОИ|ОНА|ОНИ|ЕГО|ЭТО|ЭТОТ|ДЛЯ|ПРИ|БЕЗ|ИЛИ|КАКОЙ|КАКИЕ|КАКАЯ|СКОЛЬКО)$/;
 /** Titles longer than this tell a story, and hold many words by chance. */
 const PLAIN_TITLE = 160;
 const OLD_YEARS = 5;
