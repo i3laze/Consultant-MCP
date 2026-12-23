@@ -9,7 +9,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   (убыток + убыточный) and may differ by a few percent; homographs of other parts of speech can be joined
   (ПРАВ → ПРАВАЯ). Synonyms of the native program are not reproduced.
 - Everyday words do not find the law - d303. Measured on six questions, 50 results each: for four the wanted act is not among the
-  documents found at all (the КоАП has no «камера», the consumer law no «маркетплейс»), so another order cannot help; for
+  documents found at all (the КоАП has no «камера», the consumer law no «маркетплейс»), so another order cannot help and `law_hint` says what to do; for
   «размер алиментов», «отпуск без сохранения заработной платы» it is found. Related: a title of common words finds
   articles before the act itself («ФСБУ "Основные средства"», f909).
 - Files of the database that are known but not used. NX3 / RX3 field 243 (COMMON_INDEX_OGL): word index of the

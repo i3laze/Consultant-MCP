@@ -650,3 +650,15 @@ function smallestSpan(lists: number[][]): number {
     if (++at[loList] >= lists[loList].length) return best;
   }
 }
+
+/** Fewer words are a term, not a question. */
+const QUESTION_WORDS = 3;
+
+/**
+ * Whether a query reads as a question in everyday words: several plain words, nothing in quotes, none with a star or
+ * alternatives. Someone who writes those knows the wording that is looked for.
+ */
+export function everydayWords(query: string): boolean {
+  if (query.search(QUOTES) >= 0 || /[|*()]/.test(query)) return false;
+  return (query.match(/\p{L}{4,}/gu) ?? []).length >= QUESTION_WORDS;
+}

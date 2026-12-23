@@ -18,6 +18,8 @@ write only significant changes, as a chat using the server would notice them, no
   is no position of the Supreme Court.
 - `vocabulary field=term` recognises more definitions («Судьями являются…», «именуется брокером», «Под конфликтом
   интересов… понимается») and shows as many terms as `limit` asks for.
+- `law_hint` in a search in everyday words: no code or law in force is among the first documents, find the act by its title or
+  search in the words of the law.
 - `card` with `items` says how many files are attached; court decisions with several dates have their date, number and court.
 - After five minutes without a call the server gives its memory back: about 60 MB instead of 500 and more.
 

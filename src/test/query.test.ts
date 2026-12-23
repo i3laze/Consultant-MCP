@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandAlternatives, MAX_ALTERNATIVES, parseQuery, phraseSpans, suspiciousAlternatives, tidyQuery } from '../search/search.js';
+import { everydayWords, expandAlternatives, MAX_ALTERNATIVES, parseQuery, phraseSpans, suspiciousAlternatives, tidyQuery } from '../search/search.js';
 
 // Pure functions: no database needed.
 
@@ -61,4 +61,9 @@ test('phrases joined by "|" are alternatives with or without parentheses', () =>
   assert.deepEqual(plain('«неустойка снижена»|пени'), ['неустойка снижена', 'пени']);
   assert.deepEqual(phraseSpans(expandAlternatives(tidyQuery('"неустойка снижена"|"неустойка уменьшена"'))[1]), [[0, 1]]);
   for (const q of ['"брокер"|"дилер" сделка', '(а б)|(в г) д', '"а б" "в г"']) assert.equal(tidyQuery(q), q);
+});
+
+test('a question in everyday words is told from a term and from a prepared query', () => {
+  for (const q of ['штраф за превышение скорости с камеры', 'соседи сверху затопили квартиру']) assert.ok(everydayWords(q), q);
+  for (const q of ['неустойка подряд', '"гарантийное удержание" договор подряда', 'расторжен* договор подряда', 'пени|неустойка договор подряда', 'А40-16212/2023']) assert.ok(!everydayWords(q), q);
 });

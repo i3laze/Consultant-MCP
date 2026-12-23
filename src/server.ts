@@ -19,7 +19,7 @@ import { isCourtBank } from './bankgroups.js';
 import { fold, indexOf } from './search/bankindex.js';
 import { isParty, parseParty } from './search/parties.js';
 import { type CodeCondition, hasConditions, listValues } from './search/requisites.js';
-import { MAIN_KINDS, CLOSEST, expandAlternatives, expandPrefix, parseQuery, phraseSpans,
+import { MAIN_KINDS, CLOSEST, everydayWords, expandAlternatives, expandPrefix, parseQuery, phraseSpans,
   courtNames, tidyQuery, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
@@ -245,6 +245,21 @@ const idArg = z.number().int().positive().describe('Document id inside the bank'
 
 /** Title hits whose cards are read to rerank them (about 1 ms a card); the rest keep their index score. */
 const TITLE_RERANK = 3000;
+/** Best hits among which a code or a law is looked for before the hint below is given. */
+const LAW_LOOKED_FOR = 50;
+const LAW_HINT =
+  `No code or law in force is among the first ${LAW_LOOKED_FOR} documents: laws word things differently from people. If the question is about a rule, find the act by title ` +
+  '(title="кодекс об административных правонарушениях") and its article with read what=find, or search again in the words of the law ' +
+  '(«камера» = «работающими в автоматическом режиме специальными техническими средствами»).';
+
+function isLawInForce(h: Hit): boolean {
+  try {
+    return !h.notInForce && MAIN_KINDS.test(lib.findBank(h.bank)!.bank.card(h.id).kind[0]?.trim() ?? '');
+  } catch {
+    return false;
+  }
+}
+
 /** For a search of which only the number of documents is wanted. */
 const NO_HITS = { best: 0, newest: 0 };
 /** Longest query whose words are left out one by one when it finds nothing. */
@@ -803,6 +818,9 @@ part(
       }
       if (Object.keys(found).length) withoutWord = found;
     }
+    // Laws have their own words ("камера" is not in КоАП): a question in everyday words then finds everything but the law.
+    const narrowed = titles.length || a.banks?.length || a.number || a.party || a.kind || a.authority || chosen.length;
+    const lawHint = a.query && !a.offset && !narrowed && everydayWords(a.query) && !hits.slice(0, LAW_LOOKED_FOR).some(isLawInForce) ? LAW_HINT : undefined;
     // A title and a text query that found nothing together: how many documents the title alone matched.
     const titleMatches = !hits.length && titles.length && groups.length ? titleInTargets : undefined;
     const higher = searchedBases.size === 1 ? higherCourtsOf([...searchedBases][0], newestCases.sort((x, y) => y.date - x.date).slice(0, CASES_READ), results) : undefined;
@@ -833,6 +851,7 @@ part(
       without_word: withoutWord,
       higher_courts: higher,
       authority_note: authorityNote,
+      law_hint: lawHint,
       results: results.map(untitled),
       closest: closest?.map(untitled),
     };
