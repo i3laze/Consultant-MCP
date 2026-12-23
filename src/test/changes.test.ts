@@ -183,6 +183,22 @@ test('an inserted paragraph does not take the old text of the next one', () => {
   assert.deepEqual(changedParagraphs(change, 1000).map((p) => [p.was, p.now]), [[undefined, added], [old, now]]);
 });
 
+test('the act and the rules it approves number their points apart, a moved point names its former number', () => {
+  const act = (own: string, rule: string): string[] => ['1. Утвердить правила.', `5. ${own}`, 'Утверждены', 'постановлением Правительства', 'ПРАВИЛА', 'ХРАНЕНИЯ', '1. Общее.', `5. ${rule}`];
+  const [before, after] = [actText(act('Срок до 2026 г.', 'Хранить на складе.')), actText(act('Срок до 2032 г.', 'Хранить в шкафу.'))];
+  assert.deepEqual(compareTexts(before, after).map((c) => c.number), ['', 'ПРАВИЛА ХРАНЕНИЯ']);
+  assert.deepEqual(compareTexts(narrow(before, parseScope('5')), narrow(after, parseScope('5'))).map((c) => c.number), ['5', '5, ПРАВИЛА ХРАНЕНИЯ']);
+  const text = 'Газовые баллоны располагаются вне зданий в шкафах у глухого простенка стены';
+  const [change] = compareTexts(actText(['1. Общее.', `57. ${text}.`]), actText(['1. Общее.', `40(1). ${text} на видных местах.`]));
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.part, p.was_part]), [['40(1)', '57']]);
+});
+
+test('a changed cell is shown with its row, a dash is a cell', () => {
+  const table = (...rows: string[]): string[] => ['1. Общее.', 'Приложение 7', '1.', 'Топор', '1', '1', '2.', 'Багор', '1', '-', ...rows];
+  const [change] = compareTexts(actText(table('3.', 'Ведро', '2', '1')), actText(table('3.', 'Ведро', '2', '-')));
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.row, p.was, p.now]), [['3', '3. | Ведро | 2 | 1', '3. | Ведро | 2 | -']]);
+});
+
 test('annexes of an act without articles, their notes and the cells of their tables', () => {
   const table = (x: string): string[] => ['1. Общие положения.', 'Приложение N 1(1)', 'Год', 'Срок', '2019', '6 месяцев', '2020', '12 месяцев', '2021', x, '2022', '30 месяцев'];
   const scope = parseScope('приложение N 1(1)');

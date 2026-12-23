@@ -61,6 +61,12 @@ test('number formats: dates, percents, leading zeros', () => {
   assert.equal(shown(-5, 'date'), '-5');
 });
 
+test('an empty cell of a table keeps the values under their headings', () => {
+  const line = (...cells: (string | undefined)[]): [number, string][] => cells.flatMap((c, i): [number, string][] => (c === undefined ? [] : [[i, c]]));
+  const rows = [line('Район', 'Тариф', 'Льгота'), line('Северный', '10', '5'), line('Южный', undefined, '7'), line('Западный', '12', '6')];
+  assert.equal(sheetsText([{ name: '1', rows: new Map(rows.map((r, i) => [i, r])) }]).split('\n')[2], 'Южный | | 7');
+});
+
 test('characters in boxes make words, single figures of a table stay apart', () => {
   const row = (from: number, step: number, s: string): [number, string][] => [...s].map((c, i): [number, string] => [from + i * step, c]).filter(([, c]) => c !== ' ');
   const form = { name: '1', rows: new Map([[0, [[0, 'Имя'], ...row(3, 2, 'ИВАН ИЛЬИЧ')] as [number, string][]], [1, [...row(0, 1, '77'), ...row(9, 1, '05')]]]) };

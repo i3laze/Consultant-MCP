@@ -141,3 +141,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Alternatives in `read what=find` - 6e50. Two calls do it; the substrings of one call narrow the search together.
 - Keeping «выплатить» apart from ВЫПЛАТУ, «шумят» from ШУМУ - 76ea. In legal texts the verb and the noun are nearly always about
   the same thing; the operator finds the extra forms useful.
+- `norms_changed_since` for a consultation whose link leads to another article than the changed one (KGL 51222) and for rulings of the Constitutional Court on its norms - 99f4.
+  The mark compares the texts of the linked paragraphs; without a link to the changed place there is nothing to compare.
+- «алименты» without quotes taking the exact rubric in `dispute` - b451. The quotes do it, and the description says so.
+- Numbers of XLS as the format of the cell rounds them, the name of the sheet in the header - 3aee. The value is exact as it is, and the text names the sheets when there are several.

@@ -37,7 +37,7 @@ export interface UnitText {
   repealed: boolean;
   /** Number of the chapter the article stands in. */
   chapter: string;
-  /** In an act without articles: its annexes by key, with the acts that amended them. */
+  /** In an act without articles: its annexes and the rules it approves by key, with the acts that amended them. */
   annexes?: Map<string, { number: string; acts: Set<string> }>;
 }
 
@@ -88,6 +88,23 @@ const essence = (s: string): string => s.toLowerCase().replace(/(?<=\d) (?=\d{3}
 /** The note under the heading of an annex; it is kept apart from the text. */
 const AMENDED = /^Список изменяющих документов/i;
 
+/** "Утверждены постановлением ..." over rules, and their name in capitals below it. */
+const APPROVED = /^\s*(?:Утвержден|УТВЕРЖДЕН)[аоы]?(?!\p{L})/iu;
+const LINES_OF_APPROVAL = 9;
+const LONGEST_NAME = 120;
+
+/** Name of the rules that begin with this paragraph: "ПРАВИЛА ОБУЧЕНИЯ ПО ОХРАНЕ ТРУДА". */
+function approvedName(paragraphs: string[], at: number): string | undefined {
+  if (!APPROVED.test(paragraphs[at]) || paragraphs[at].length > 80) return undefined;
+  let i = at + 1;
+  while (i < at + LINES_OF_APPROVAL && !IN_CAPITALS.test(clean(paragraphs[i] ?? ''))) i++;
+  const name: string[] = [];
+  for (; IN_CAPITALS.test(clean(paragraphs[i] ?? '')); i++) name.push(clean(paragraphs[i]));
+  const whole = name.join(' ');
+  return whole.length <= LONGEST_NAME ? whole || undefined : `${whole.slice(0, whole.lastIndexOf(' ', LONGEST_NAME))} …`;
+}
+const IN_CAPITALS = /^(?!УТВЕРЖДЕН|[IVX]+\.)(?=.*[А-ЯЁ]{4})[^а-яё]+$/;
+
 const newUnit = (chapter: string): UnitText => ({ lines: [], acts: new Set(), repealed: false, chapter });
 
 export function actText(paragraphs: string[], notes: Map<number, string> = new Map()): ActText {
@@ -106,6 +123,13 @@ export function actText(paragraphs: string[], notes: Map<number, string> = new M
   const annexActs = (from: number, to: number): string[] => [...notes].flatMap(([at, text]) => (at >= from && at < to && AMENDED.test(text) ? actsIn(text) : []));
   // An act without articles is compared by its points, whatever annexes it has.
   const annexes = headings.some((h) => h.unit === 'article') ? [] : units.splice(0);
+  if (!units.length) {
+    paragraphs.forEach((_, i) => {
+      const name = approvedName(paragraphs, i);
+      if (name) annexes.push({ number: name, from: i, to: paragraphs.length, chapter: '' });
+    });
+    annexes.sort((a, b) => a.from - b.from).forEach((x, i) => (x.to = annexes[i + 1]?.from ?? paragraphs.length));
+  }
   if (!units.length) units.push({ number: '', from: 0, to: paragraphs.length, chapter: '' });
   else {
     // The heading of the act lists the acts that amended it.
@@ -227,8 +251,10 @@ export function narrow(text: ActText, scope: Scope): ActText {
         out.set(annex.number, { ...whole, lines: whole.lines.filter((l) => l.annex === a), acts: annex.acts });
         continue;
       }
-      const lines = whole.lines.filter((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`));
-      if (lines.length) out.set(a.replace(/-/g, '.'), { ...whole, lines, acts: new Set() });
+      // The act and each of the rules in it number their points anew.
+      const byText = new Map<string | undefined, Line[]>();
+      for (const l of whole.lines) if (unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`)) byText.set(l.annex, [...(byText.get(l.annex) ?? []), l]);
+      for (const [key, lines] of byText) out.set(`${a.replace(/-/g, '.')}${key === undefined ? '' : `, ${whole.annexes?.get(key)?.number ?? key}`}`, { ...whole, lines, acts: new Set() });
     }
   }
   return out;
@@ -369,8 +395,22 @@ const CELLS_IN_A_ROW = 8;
 /** Changed cells with no more unchanged ones between them are shown together. */
 const CELLS_BETWEEN = 3;
 /** The first cell of a row: "43.", "44(1).". */
-const ROW_NUMBER = /^(\d+(?:\(\d+\))*)\.$/;
-const isCell = (l: Line): boolean => l.text.length <= CELL_CHARS && essence(l.text) !== '';
+const ROW_NUMBER = /^(\d+(?:\(\d+\))*(?:\s?[-–]\s?\d+(?:\(\d+\))*)?)\.$/;
+/** A row no longer than this is shown whole. */
+const CELLS_OF_A_ROW = 14;
+/** A dash is a cell too: "1" that became "-". */
+const inCell = (l: Line): string => essence(l.text) || (/^[-–—]$/.test(l.text) ? '-' : '');
+const isCell = (l: Line): boolean => l.text.length <= CELL_CHARS && inCell(l) !== '';
+
+/** The row a stretch of cells lies in, from its number to the next one. */
+function rowAround(cells: Line[], [start, end]: [number, number]): [number, number] | undefined {
+  let from = start;
+  while (from >= 0 && start - from < CELLS_OF_A_ROW && !ROW_NUMBER.test(cells[from]?.text ?? '')) from--;
+  if (from < 0 || !ROW_NUMBER.test(cells[from]?.text ?? '')) return undefined;
+  let to = from + 1;
+  while (to < cells.length && !ROW_NUMBER.test(cells[to].text)) to++;
+  return to - from <= CELLS_OF_A_ROW && end <= to ? [from, to] : undefined;
+}
 
 function hasTable(lines: Line[]): boolean {
   let row = 0;
@@ -379,11 +419,15 @@ function hasTable(lines: Line[]): boolean {
 
 /** Cells of a table compared in their order ("V + 30" stands in many rows): each changed stretch as one line, after the cell before it. */
 function tableChanges(old: Line[], now: Line[], firstBlock: number): [Line[], Line[]] {
-  const ranges = wordChanges(old.map((l) => essence(l.text)), now.map((l) => essence(l.text)));
+  const ranges = wordChanges(old.map(inCell), now.map(inCell));
   const joined: typeof ranges = [];
-  for (const r of ranges) {
+  for (const range of ranges) {
+    const [rowA, rowB] = [rowAround(old, range.a), rowAround(now, range.b)];
+    // A changed cell is told by its row; a row that came or went is one already.
+    const whole = rowA && rowB && old[rowA[0]].text === now[rowB[0]].text && (range.a[0] > rowA[0] || range.b[0] > rowB[0]);
+    const r = whole ? { a: rowA, b: rowB } : range;
     const last = joined[joined.length - 1];
-    if (last && r.a[0] - last.a[1] <= CELLS_BETWEEN) (last.a[1] = r.a[1]), (last.b[1] = r.b[1]);
+    if (last && (r.a[0] < last.a[1] || r.b[0] < last.b[1] || (!whole && r.a[0] - last.a[1] <= CELLS_BETWEEN))) (last.a[1] = Math.max(last.a[1], r.a[1])), (last.b[1] = Math.max(last.b[1], r.b[1]));
     else joined.push({ a: [...r.a], b: [...r.b] });
   }
   const lineOf = (from: Line[], [start, end]: [number, number], block: number): Line[] => {
@@ -392,7 +436,7 @@ function tableChanges(old: Line[], now: Line[], firstBlock: number): [Line[], Li
     const acts = cells.flatMap((l) => l.acts ?? []);
     let row: string | undefined;
     for (let i = start; !row && i >= Math.max(0, start - CELLS_IN_A_ROW); i--) row = ROW_NUMBER.exec(from[i].text)?.[1];
-    return [{ ...cells[0], text: [...from.slice(Math.max(0, start - 1), start), ...cells].map((l) => l.text).join(' | '), block, ...(row ? { row } : {}), ...(acts.length ? { acts } : {}) }];
+    return [{ ...cells[0], text: [...(ROW_NUMBER.test(cells[0].text) ? [] : from.slice(Math.max(0, start - 1), start)), ...cells].map((l) => l.text).join(' | '), block, ...(row ? { row } : {}), ...(acts.length ? { acts } : {}) }];
   };
   return [joined.flatMap((r, i) => lineOf(old, r.a, firstBlock + i)), joined.flatMap((r, i) => lineOf(now, r.b, firstBlock + i))];
 }
@@ -504,13 +548,29 @@ function byAnnex(before: ActText, after: ActText): [ActText, ActText] {
   return [split(old), split(now)];
 }
 
+/** Rules under a new name are the same rules, when no others came or went: later name to earlier one. */
+function renamedRules(before: ActText, after: ActText, annexed: boolean): Map<string, string> {
+  const kindOf = (n: string): string | undefined => (n.includes(', ') && /^\d/.test(n) ? n.slice(0, n.indexOf(', ')) : annexed && n && !/^Приложение/i.test(n) ? 'rules' : undefined);
+  const only = (a: ActText, b: ActText): Map<string, string[]> => {
+    const out = new Map<string, string[]>();
+    for (const n of a.keys()) {
+      const kind = b.has(n) ? undefined : kindOf(n);
+      if (kind) out.set(kind, [...(out.get(kind) ?? []), n]);
+    }
+    return out;
+  };
+  const [gone, come] = [only(before, after), only(after, before)];
+  return new Map([...come].flatMap(([kind, names]) => (names.length === 1 && gone.get(kind)?.length === 1 ? [[names[0], gone.get(kind)![0]] as const] : [])));
+}
+
 /** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
 export function compareTexts(wholeBefore: ActText, wholeAfter: ActText): UnitChange[] {
   const out: UnitChange[] = [];
   const [before, after] = byAnnex(wholeBefore, wholeAfter);
   const annexed = after !== wholeAfter ? { annexed: true as const } : {};
+  const renamed = renamedRules(before, after, !!annexed.annexed);
   for (const [number, now] of after) {
-    const old = before.get(number);
+    const old = before.get(renamed.get(number) ?? number);
     const { gone, added, parts } = old ? difference(old.lines, now.lines) : { gone: [], added: now.lines, parts: undefined };
     if (old ? !added.length && !gone.length : !now.lines.length) continue;
     out.push({
@@ -524,7 +584,7 @@ export function compareTexts(wholeBefore: ActText, wholeAfter: ActText): UnitCha
     });
   }
   for (const [number, old] of before) {
-    if (!after.has(number) && old.lines.length) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [], ...annexed });
+    if (!after.has(number) && ![...renamed.values()].includes(number) && old.lines.length) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [], ...annexed });
   }
   return out;
 }
@@ -607,6 +667,8 @@ const cutEnd = (s: string, max: number): string => (s.length <= max ? s : `${s.s
 export interface ChangedParagraph {
   /** Number of the part or point. */
   part?: string;
+  /** Number of the part the old text stood under, when it was another one. */
+  was_part?: string;
   /** Point "2)" of the part the paragraph stands under. */
   point?: string;
   /** Number of the row of a table: "43". */
@@ -693,7 +755,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
   let at = -1;
   for (const now of c.now) {
     const was = mate.get(now);
-    const part = labels(now);
+    const part = { ...labels(now), ...(was?.head === 'part' && now.head === 'part' && was.part !== now.part ? { was_part: was.part } : {}) };
     if (!was) out.push({ ...part, paragraph: now.at, now: cutEnd(now.text, max), ...(now.text.length > max ? { cut: true } : {}), at: now.at });
     else if (was.text.length <= max / 2 && now.text.length <= max / 2) out.push({ ...part, paragraph: now.at, was: was.text, now: now.text, at: now.at });
     else {
@@ -702,7 +764,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
       const changes = wordChanges(a, b);
       const old = excerpt(a, changes.map((x) => x.a), max);
       const late = excerpt(b, changes.map((x) => x.b), max);
-      out.push({ ...labels(now, !late.text.startsWith('…')), paragraph: now.at, was: old.text, now: late.text, ...(old.cut || late.cut ? { cut: true } : {}), at: now.at });
+      out.push({ ...part, ...labels(now, !late.text.startsWith('…')), paragraph: now.at, was: old.text, now: late.text, ...(old.cut || late.cut ? { cut: true } : {}), at: now.at });
     }
   }
   // What went away stands where it stood, by the order of the old text.

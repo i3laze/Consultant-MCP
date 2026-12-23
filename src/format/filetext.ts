@@ -1,7 +1,10 @@
-/** Plain text of an attached office file: DOCX, XLSX, XLS, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
+/** Plain text of an attached office file: DOCX, DOC, PDF, XLSX, XLS, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
 import * as zlib from 'node:zlib';
 import { CELL, type Shape, type Sheet, shapeOf, sheetsText, shown } from './sheet.js';
-import { isCompoundFile, xls } from './xls.js';
+import { isCompoundFile } from './compound.js';
+import { doc } from './doc.js';
+import { pdf } from './pdf.js';
+import { xls } from './xls.js';
 
 const MAX_ENTRY = 64 * 1024 * 1024;
 
@@ -171,16 +174,34 @@ function rtf(data: Buffer): string {
   return out.join('');
 }
 
-/** Text of the file, recognised by its content (names lie), or null for a kind that is not read (PDF, DOC, a workbook with a password). */
+const WORD_STREAM = Buffer.from('WordDocument', 'utf16le');
+
+/** What a file is whose text is not read. */
+export function unreadKind(data: Buffer): string {
+  const head = data.toString('latin1', 0, 1024);
+  if (head.includes('%PDF')) return 'a PDF with a password or damaged';
+  if (isCompoundFile(data)) return data.includes(WORD_STREAM) ? 'an old Word document with a password, or older than Word 97' : 'an old Office file, perhaps with a password';
+  if (/^(?:\xff\xd8|\x89PNG|GIF8|BM|II\*|MM\0)/.test(head)) return 'a picture';
+  return 'of a kind the server does not read';
+}
+
+/** Text of the file, recognised by its content (names lie), or null for a kind that is not read (a picture, a file with a password); "" when there is none, as in a scan. */
 export function fileText(data: Buffer): string | null {
   const head = data.toString('latin1', 0, 512);
   let text: string | null = null;
-  if (head.startsWith('PK')) text = docx(data) ?? xlsx(data);
-  else if (isCompoundFile(data) || head.startsWith('\x09\x08')) text = xls(data);
+  // Rows of a spreadsheet are ready lines: an empty cell at the beginning counts.
+  let rows: string | null = null;
+  if (head.startsWith('PK')) {
+    text = docx(data);
+    if (text === null) rows = xlsx(data);
+  }
+  else if (head.includes('%PDF')) text = pdf(data);
+  else if (isCompoundFile(data) && data.includes(WORD_STREAM)) text = doc(data);
+  else if (isCompoundFile(data) || head.startsWith('\x09\x08')) rows = xls(data);
   else if (head.startsWith('{\\rt')) text = rtf(data);
   else if (head.startsWith('<?xml') && data.includes('<w:body>')) text = word(/<w:body>[\s\S]*<\/w:body>/.exec(data.toString('utf8'))?.[0] ?? '');
   else if (/<html|<!doctype html|<body|<table/i.test(head)) text = html(data);
-  if (text === null) return null;
+  if (text === null) return rows;
   return text
     .split('\n')
     .map((l) => l.replace(/[^\S\n]+/g, ' ').replace(/^[\s|]+|[\s|]+$/g, ''))

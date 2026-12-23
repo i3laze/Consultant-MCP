@@ -84,6 +84,13 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
     const act = p && names.get(p);
     if (act) return act.label && WHOLE_ACT.test(short) ? { ...act, label: 0 } : act;
   }
+  const both = NAME_AND_NUMBER.exec(short);
+  if (both) {
+    const byNumber = names.get(both[2] ?? both[3]);
+    const byName = lookUp(names, both[1] ?? `закон ${both[4]}`);
+    // The number tells the law, unless the name is that of another one.
+    if (byNumber && !byNumber.label && (!byName || byName.id === byNumber.id)) return byNumber;
+  }
   // "Об основах охраны здоровья": the beginning of one name only.
   if (!/^об? \S+ \S+ \S+/.test(about)) return undefined;
   let only: NamedAct | undefined;
@@ -100,7 +107,7 @@ const UNIT = '(?:ст(?:ать\\p{L}*)?|гл(?:ав\\p{L}*)?|разд(?:ел\\p{
 const BELOW = '(?:пп|подп\\p{L}*|п|пункт\\p{L}*|ч|част\\p{L}*|абз\\p{L}*) (?:\\d+|[а-я](?= |$))';
 const POINT = new RegExp(`^(?:${BELOW}(?: \\d+)* )+(?=ст(?:ать\\p{L}*)? \\d)`, 'u');
 /** "закон об осаго п 1 ст 12", "нк рф глава 26 2", "коап рф ст 12 9 ч 4": the act first. */
-const ACT_FIRST = new RegExp(`^(.*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${UNIT}\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
+const ACT_FIRST = new RegExp(`^(\\P{L}*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${UNIT}\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
 /** "ст 105 ч 2 ук": the part after the article. */
 const PART_AFTER = new RegExp(`^(${UNIT}\\d+(?: \\d+)*?)((?: ${BELOW}(?: \\d+)*?)+) (.*\\p{L}.*)$`, 'u');
 /** "ст 30 1 коап ч 3": the part after the act. */
@@ -124,6 +131,12 @@ const CODE_FIRST = new RegExp(`^${SHORT_CODE}(?: рф)? \\d+(?: \\d+)*(?= (?!р�
 const NUMBER_FIRST = new RegExp(`^(?!(?:19|20)\\d\\d )(\\d+(?: \\d+)*) (${SHORT_CODE}(?: рф)?)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
 /** "п 12 4 пдд". */
 const RULE_POINT = /^п(?:ункт\p{L}*)? (\d+(?: \d+)+) (?:пдд|правил\p{L}* дорожного движения)(?: рф| россии)?$/u;
+/** "п 148 пп 354", "п 53 правил пп рф 2464", "п 38 пленума 25": a point of an act without articles. */
+const ACT_POINT = /^п(?:ункт\p{L}*)? (\d+(?: \d+)*) (?!ст(?:ать\p{L}*)? )(\p{L}.*)$/u;
+/** The same, the act first. */
+const POINT_LAST = /^(\P{L}*\p{L}.*?) (п(?:ункт\p{L}*)? \d+(?: \d+)*)$/u;
+/** "закон о банкротстве 127 фз", "127 фз о банкротстве": the name and the number of one law. */
+const NAME_AND_NUMBER = /^(?:((?:федеральн\p{L}+ )?закон\p{L}*(?: рф)? об? \D+?) (?:n )?(\d+ фз)|(\d+ фз) (об? \D+))$/u;
 /** Codes of another country, region or time. */
 const OTHER_CODE = /^ ?(?:(?:г(?:ород\p{L}*)? )?москв|(?:г(?:ород\p{L}*)? )?санкт|спб|\p{L}+(?:ого|его) кра|рсфср|ссср|рб|рк|снг|республик|казахстан|беларус|украин|\p{L}+ области)/u;
 /** Words of every day that the file has as names. */
@@ -156,6 +169,8 @@ function wordings(phrase: string): string[] {
   if (first) out.push(`${first[3] ? `${first[3].trim()} ` : ''}ст ${first[1]} ${first[2]}`);
   const last = PART_LAST.exec(phrase);
   if (last) out.push(`${last[3].trim()} ${last[1]} ${last[2]}`);
+  const pointed = POINT_LAST.exec(phrase);
+  if (pointed) out.push(`${pointed[2]} ${pointed[1]}`);
   return out;
 }
 
@@ -252,6 +267,15 @@ function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
   const rule = RULE_POINT.exec(phrase);
   const rules = rule && names.get('пдд');
   if (rules) return { ...rules, point: rule[1].replace(/ /g, '.') };
+  const pointed = ACT_POINT.exec(phrase);
+  if (pointed) {
+    const act = pointed[2];
+    const nominative = act.replace(/^постановления(?= )/, 'постановление').replace(/^пленума(?= )/, 'пленум').replace(/^приказа(?= )/, 'приказ').replace(/^правил(?= )/, 'правила').replace(/^положения(?= )/, 'положение');
+    for (const name of [act, nominative, act.replace(/^(?:правил|положени|порядк)\p{L}* /u, '')]) {
+      const found = lookUp(names, name);
+      if (found && !found.label) return { ...found, point: pointed[1].replace(/ /g, '.') };
+    }
+  }
   const point = POINT.exec(phrase)?.[0];
   const rest = point ? phrase.slice(point.length) : phrase;
   const article = point ? lookUp(names, rest) : undefined;

@@ -86,21 +86,58 @@ const PAPER =
   '(?:договор|соглашени|контракт|доверенност|приказ|распоряжени|заявлени|иск(?!лю)|жалоб|претензи|ходатайств|акт(?:а|у|ы|ов)?(?!\\p{L})|расписк|уведомлени|письм[оа]|справк|протокол|устав(?!н)|положени[ея] о|инструкци|деклараци|ведомост|отзыв|возражени|согласи[ея]|записк|накладн|оферт|резюме|завещани|анкет|смет|табел|рапорт|характеристик)';
 const ASKS_FOR_FORM = new RegExp(
   [
-    '(?<!\\p{L})(?:бланк|образ(?:ец|ц)|шаблон|проформ)',
+    '(?<!\\p{L})(?:бланк|(?<!установленн\\p{L}+ )образ(?:ец|ц)(?!\\p{L}* (?:подпис|кров|товар|продукц))|шаблон|проформ)',
     '(?<!\\p{L})(?:типов|пример|унифицированн)\\p{L}* (?:форм|договор|контракт)',
     '^форм[ауы] (?!собственност|обучени|вины|правлени|сделк)',
     `(?<!\\p{L})(?:подготов(?:ь|и)|состав(?:ь|и(?!тел))|сдела(?:й|ть)|оформи|напи(?:ши|са)|заполни|набросай|нужен|нужна|нужно)\\p{L}* (?!ли )(?:\\p{L}+ ){0,3}?${PAPER}`,
   ].join('|'),
   'iu',
 );
+/** A question about a paper: who draws it up, what for want of it. */
+const ASKS_ABOUT =
+  /^(?:кто|что|когда|почему|зачем|сколько|как(?:ой|ая|ое|ие|ую|им)|чем|где|куда|можно|является|штраф|подделк|срок)(?!\p{L})|^(?:штраф|подделк)|(?<!\p{L})(?:долж(?:ен|на|ны)|обязан\p{L}*|ли)(?!\p{L})|если не |(?:ответственность|срок|судебная практика)\s*\??$/iu;
+/** The name of a paper alone: "акт о заливе квартиры". Acts of authorities are called приказ and положение too. */
+const PAPER_ALONE = /^(?:заявлени[ея] (?:о|об|на)|исков\p{L}+ заявлени|иск (?:о|об) |жалоба на|претензия|доверенность|расписка|согласие (?:на|супруг)|ходатайство о|акт (?:о|об|при[её]ма)|возражени[ея] на) ?[^\d?]*$/iu;
+const WORDS_OF_A_NAME = 8;
 /** Whether a request is for a paper to be drawn up, not for the law on it. */
-export const asksForForm = (text: string): boolean => ASKS_FOR_FORM.test(text.trim());
+export function asksForForm(text: string): boolean {
+  const request = text.trim();
+  if (ASKS_ABOUT.test(request)) return false;
+  return ASKS_FOR_FORM.test(request) || (PAPER_ALONE.test(request) && request.split(/\s+/).length <= WORDS_OF_A_NAME);
+}
 
-/** Words of the request, not of the name of the paper. */
+/** Words of the request, not of the name of the paper; sums and terms are to be filled in. */
 const OF_REQUEST =
-  /^(?:БЛАНК|ОБРАЗ(?:ЕЦ|Ц)|ШАБЛОН|ПРОФОРМ|ФОРМ[АУЫ]?$|ФОРМОЙ$|ТИПОВ|ПРИМЕР|УНИФИЦИРОВАНН|ПОДГОТОВ|СОСТАВ(?:Ь|И)|СДЕЛА|ОФОРМИ|НАПИ(?:ШИ|СА)|ЗАПОЛН|НАБРОСА|НУЖ[ЕН]|ПОМОГ|ПОЖАЛУЙСТА|СКАЧА|ХОЧУ|ПРОШУ|ДАЙ|НАЙ[ДТ]И|ПОКАЖИ)/;
+  /^(?:БЛАНК|ОБРАЗ(?:ЕЦ|Ц)|ШАБЛОН|ПРОФОРМ|ФОРМ[АУЫ]?$|ФОРМОЙ$|ТИПОВ|ПРИМЕР|УНИФИЦИРОВАНН|ПОДГОТОВ|СОСТАВ(?:Ь|И)|СДЕЛА|ОФОРМИ|НАПИ(?:ШИ|СА)|ЗАПОЛН|НАБРОСА|НУЖ[ЕН]|ПОМОГ|ПОЖАЛУЙСТА|СКАЧА|ХОЧУ|ПРОШУ|ДАЙ|НАЙ[ДТ]И|ПОКАЖИ|РУБ(?:Л|$)|ТЫС|МИЛЛИОН|МЛН|ПРОЦЕНТ|МЕСЯЦ|ГОД(?:А|У|ОМ|ОВ)?$|ЛЕТ$|ДН(?:Я|ЕЙ|И)$|СУММ|МОЕ[ЙГМ]|МОЮ|НАШ|КОТОР|ПОТОМУ|ЧТОБЫ)/;
+/** The words of the titles for those of every day. */
+const OFFICIAL: [RegExp, string[]][] = [
+  [/^(?:МАШИН|АВТО$|АВТОМОБИЛ)/, ['АВТОМОБИЛЬ', 'ТРАНСПОРТНЫЙ']],
+  [/^ФИЗЛИЦ/, ['ФИЗИЧЕСКИЙ']],
+  [/^ЮРЛИЦ/, ['ЮРИДИЧЕСКИЙ']],
+  [/^ИСК(?:А|У|ОМ|И)?$/, ['ИСКОВОЙ']],
+  [/^ПРЕТЕНЗИ/, ['ПРЕТЕНЗИЯ', 'ТРЕБОВАНИЕ']],
+  [/^ДЕН(?:ЬГ|ЕГ)/, ['ДЕНЬГИ', 'ДЕНЕЖНЫЙ']],
+  [/^(?:РЕБЕН|ДЕТ(?:И|ЕЙ|ЯМ|ЬМИ)$)/, ['РЕБЕНОК', 'НЕСОВЕРШЕННОЛЕТНИЙ']],
+  [/^МАГАЗИН/, ['МАГАЗИН', 'ПОТРЕБИТЕЛЬ', 'ПРОДАВЕЦ']],
+  [/^(?:ТЕЛЕФОН|ТЕЛЕВИЗОР|НОУТБУК|ХОЛОДИЛЬНИК|ОБУВ|ОДЕЖД)/, ['ТОВАР']],
+  [/^ПРОСРОЧ/, ['ПРОСРОЧКА', 'НАРУШЕНИЕ']],
+  [/^СДАЧ/, ['СДАЧА', 'ПЕРЕДАЧА']],
+  [/^КОММУНАЛК/, ['КОММУНАЛЬНЫЙ']],
+  [/^РАЗВОД/, ['РАСТОРЖЕНИЕ']],
+  [/^(?:ЗАЛИ[ВТ]|ЗАТОП)/, ['ЗАЛИВ', 'ЗАТОПЛЕНИЕ', 'ЗАЛИТИЕ']],
+  [/^ГОСПОШЛИН/, ['ПОШЛИНА']],
+  [/^СЪЕМ/, ['НАЕМ', 'АРЕНДА']],
+];
+const officialOf = (word: string): string[] => OFFICIAL.find(([re]) => re.test(word))?.[1] ?? [word];
+/** What a paper does to another one; asked for by its name only. */
+const ABOUT_A_PAPER = /^(?:ИЗМЕНЕНИ|РАСТОРЖЕНИ|ПРЕКРАЩЕНИ|ОТКАЗ|ОТЗЫВ|ДОПОЛНИТЕЛЬН|ПРЕДВАРИТЕЛЬН|ВОЗРАЖЕНИ|ОТМЕН)/;
+/** "до 31 августа 2022 г.", "за 2023 г.": a form of a time that is over. */
+const OF_ITS_TIME = /(?:до \d\d?\.?[ \d.]*\p{L}*|за(?: \p{L}+| [IV]+ квартал)?) (20\d\d)/u;
 /** Share of the weight of the words a form must hold in its title. */
-const ENOUGH_FOR_FORM = 0.55;
+const ENOUGH_FOR_FORM = 0.4;
+/** Below this a form has little to do with the request; below CLOSE_FORM it is only near to it. */
+const WEAKEST_FORM = 0.27;
+export const CLOSE_FORM = 0.45;
 /** "Форма:", "Форма с комментариями о рисках:". */
 const FORM_WRAP = /^[^:]{0,60}:\s/;
 /** What stands in brackets: the source, the parties, the paper it is an annex to. */
@@ -114,13 +151,19 @@ export function formsFor(banks: Bank[], query: string, limit: number): Similar[]
   const documents = searched.reduce((n, b) => n + b.documentCount(), 0);
   // Names of people and firms stand in no form: they do not count.
   const known = words
-    .map((word) => ({ word, fits: matcher(word).fits, ids: searched.map((b) => withTitleWord(b, word)) }))
+    .map((word) => {
+      const official = officialOf(word);
+      const fits = official.map((o) => matcher(o).fits);
+      return { word, fits: (form: string) => fits.some((f) => f(form)), ids: searched.map((b) => new Set(official.flatMap((o) => [...withTitleWord(b, o)]))) };
+    })
     .map((w) => ({ ...w, weight: Math.log(documents / Math.max(1, w.ids.reduce((n, ids) => n + ids.size, 0))) }))
     .filter((w) => w.ids.some((ids) => ids.size));
   if (!known.length) return [];
   const whole = known.map((w) => w.weight).sort((x, y) => y - x).slice(0, WORDS_OF_A_QUESTION).reduce((x, y) => x + y, 0);
   const paper = known.find((w) => IS_PAPER.test(w.word));
-  const lastYear = packDate(new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10));
+  const thisYear = new Date().getFullYear();
+  const daysAgo = (days: number): number => packDate(new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10));
+  const [lastYear, lately] = [daysAgo(365), daysAgo(OLD_YEARS * 365)];
   const best: Similar[] = [];
   for (const [k, bank] of searched.entries()) {
     const { dates, hidden, nonCurrent, notInForce } = indexOf(bank).requisites();
@@ -129,20 +172,25 @@ export function formsFor(banks: Bank[], query: string, limit: number): Similar[]
     const fit = [...scores].filter(([id, score]) => score >= whole * ENOUGH_FOR_FORM && !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id));
     for (const [id] of fit.sort((x, y) => y[1] - x[1] || (dates[y[0]] ?? 0) - (dates[x[0]] ?? 0)).slice(0, FORMS_READ)) {
       const title = bank.card(id).title ?? '';
-      if (!title || /^Архив/i.test(title)) continue;
+      // An advert of the program's contract builder is no form.
+      if (!title || /^(?:Архив|Создание и экспертиза)/i.test(title)) continue;
       const name = title.toUpperCase().replace(/Ё/g, 'Е').replace(FORM_WRAP, '').replace(IN_BRACKETS, ' ').match(/[А-Я]{3,}/g) ?? [];
       const inName = known.filter((w) => name.some(w.fits));
+      // The kind of the paper alone is no likeness.
+      if (known.length > 1 && !inName.some((w) => w !== paper)) continue;
       const score = known.reduce((n, w) => n + (inName.includes(w) ? w.weight : w.ids[k].has(id) ? w.weight / 2 : 0), 0) / whole;
       // Of many contracts of lease the plain one, the paper itself and not its annex, and one that the editors keep up to date.
       const plain = 0.5 + 0.5 * Math.min(1, inName.length / Math.max(1, name.length));
-      // A list of forms or an advert of the program's contract builder is no form.
-      const form = /^(?:Подборка форм|Создание и экспертиза)/i.test(title) ? 0.6 : 1;
-      const itself = !paper || name.slice(0, 2).some(paper.fits) ? 1 : 0.6;
-      best.push({ bank, id, score: score * plain * itself * form * ((dates[id] ?? 0) >= lastYear || /КонсультантПлюс, 20\d\d/.test(title) ? 1.15 : 1) / (1 + title.length / 2000) });
+      const form = /^Подборка форм/i.test(title) ? 0.6 : 1;
+      const itself = !paper || name.slice(0, 2).some(paper.fits) ? 1 : 0.5;
+      const other = name.some((w) => ABOUT_A_PAPER.test(w) && !known.some((x) => x.fits(w))) ? 0.6 : 1;
+      const fresh = (dates[id] ?? 0) >= lastYear || /КонсультантПлюс, 20\d\d/.test(title) ? 1.15 : (dates[id] ?? 0) >= lately ? 0.9 : 0.7;
+      const over = Number(OF_ITS_TIME.exec(title)?.[1] ?? thisYear) < thisYear ? 0.4 : 1;
+      best.push({ bank, id, score: (score * plain * form * itself * other * fresh * over) / (1 + title.length / 2000) });
     }
   }
   best.sort((x, y) => y.score - x.score);
-  return best.filter((f) => f.score >= best[0].score * NEAR_THE_BEST).slice(0, limit);
+  return best.filter((f) => f.score >= Math.max(WEAKEST_FORM, best[0].score * NEAR_THE_BEST)).slice(0, limit);
 }
 
 export function similarTitles(banks: Bank[], query: string, limit: number): Similar[] {

@@ -95,6 +95,12 @@ test('full requisites, the number first, a law among other words', { skip: !real
   // Another day is another act.
   assert.notEqual(named('Федеральный закон от 01.01.2001 N 152-ФЗ')?.id, law152);
   assert.equal(named('закупка у единственного поставщика 44-ФЗ')?.id, named('44-ФЗ')?.id);
+  const [law, points] = [named('закон о банкротстве 127-ФЗ ст. 213.4 п. 4'), named('п. 148 ПП 354')];
+  assert.deepEqual([law?.id, law?.article, law?.unmatched], [named('127-ФЗ')?.id, '213.4', 'п 4']);
+  assert.deepEqual([points?.id, points?.point], [named('ПП 354')?.id, '148']);
+  assert.equal(named('ПП 354 п. 148')?.point, '148');
+  assert.equal(named('п. 38 Пленума 25')?.id, named('Пленум 25')?.id);
+  assert.equal(named('закон о рекламе ч. 11 ст. 5')?.unmatched, 'ч 11');
   assert.equal(named('ст81 ТК РФ')?.label, named('ст 81 ТК РФ')?.label);
   assert.equal(named('12.9 коап часть 7')?.label, named('ст 12.9 КоАП')?.label);
   assert.match(named('семейным кодексом ст. 81')?.name ?? '', /^Статья 81\. Размер алиментов/);

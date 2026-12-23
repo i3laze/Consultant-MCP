@@ -17,7 +17,7 @@ export interface ChangedNorm {
   /** Paragraph of the edition in force that the consultation refers to. */
   paragraph: number;
   label: number;
-  /** Day of the latest act that amended the article, after the consultation. */
+  /** Day of the latest act that amended this very place, after the consultation; "" when its notes name none. */
   amended: string;
 }
 
@@ -36,6 +36,32 @@ const KEPT_ACTS = 6;
 /** A book refers to hundreds of norms. */
 const MOST_LINKS = 60;
 
+/** "2.", "4)", "4.1)", "а)": the number of a part or a point. */
+const NUMBERED = /^\s*(?:\d+(?:[.-]\d+)*([.)])|[а-я](\)))\s/;
+/** How deep a numbered paragraph stands: a part "2.", a point "4)", a letter "а)". */
+const depthOf = (text: string): number => {
+  const m = NUMBERED.exec(text);
+  return !m ? 0 : m[2] ? 3 : m[1] === ')' ? 2 : 1;
+};
+
+/** End of what a paragraph leads: a part or point with all below it, "...:" with its list, and the notes after it. */
+export function endOfPlace(paragraphs: string[], at: number, end: number): number {
+  const depth = depthOf(paragraphs[at]);
+  let to = at + 1;
+  if (depth) while (to < end && !(depthOf(paragraphs[to]) && depthOf(paragraphs[to]) <= depth)) to++;
+  else if (/:\s*$/.test(paragraphs[at])) {
+    // A list without numbers ends with the first paragraph that does not end with ";".
+    let last = false;
+    for (; to < end && !depthOf(paragraphs[to]); to++) {
+      if (NOTE.test(paragraphs[to]) || !paragraphs[to].trim()) continue;
+      if (last) break;
+      last = !/;\s*$/.test(paragraphs[to]);
+    }
+    if (to < end && depthOf(paragraphs[to]) > 1) for (const first = depthOf(paragraphs[to]); to < end && !(depthOf(paragraphs[to]) && depthOf(paragraphs[to]) < first); to++);
+  } else while (to < end && (NOTE.test(paragraphs[to]) || !paragraphs[to].trim())) to++;
+  return to;
+}
+
 const essence = (text: string): string => (NOTE.test(text) ? '' : text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''));
 
 /** Looks at consultations one after another; make a new one for every answer. */
@@ -44,6 +70,8 @@ export class NormChecker {
   private readonly inForce = new Map<string, number | null>();
   private readonly deadline: number;
   private readonly law: Bank | undefined;
+  /** Whether the time was over before all links of the last consultation were looked at. */
+  ranOut = false;
 
   constructor(
     private readonly base: Base,
@@ -55,22 +83,31 @@ export class NormChecker {
 
   /** The norms of a consultation that changed since; only a changed paragraph itself or an article referred to as a whole. */
   changedSince(bank: Bank, id: number): ChangedNorm[] {
+    this.ranOut = false;
     const law = this.law;
     const day = bank.card(id).date;
     if (!law || law.problem() || !day) return [];
     const out = new Map<string, ChangedNorm>();
     const seen = new Set<string>();
     for (const link of outgoingLinks(this.base, bank, id, { resolve: true })) {
-      if (performance.now() > this.deadline || seen.size >= MOST_LINKS) break;
+      if (seen.size >= MOST_LINKS) break;
+      if (performance.now() > this.deadline) {
+        this.ranOut = true;
+        break;
+      }
       if (link.targetBank !== 'LAW' || link.targetLabel === null || !link.inText) continue;
       const key = `${link.targetId}#${link.targetLabel}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const now = this.edition(link.targetId);
       const place = now && this.article(now, link.targetLabel);
-      if (!now || !place || out.has(`${now.id}#${place.number}`)) continue;
-      const amended = latestNote(now.paragraphs.slice(place.from, place.to));
-      if (amended <= day || !this.textChanged(link.targetId, link.targetLabel, day, now)) continue;
+      // Of several places of one article the one whose notes give the day.
+      const known = now && place && out.get(`${now.id}#${place.number}`);
+      if (!now || !place || known?.amended) continue;
+      if (latestNote(now.paragraphs.slice(place.from, place.to)) <= day || !this.textChanged(link.targetId, link.targetLabel, day, now)) continue;
+      const noted = latestNote(now.paragraphs.slice(place.at, place.at === place.from ? place.to : endOfPlace(now.paragraphs, place.at, place.to)));
+      const amended = noted > day ? noted : '';
+      if (known && !amended) continue;
       out.set(`${now.id}#${place.number}`, { bank: law, id: now.id, article: `Статья ${place.number}`, paragraph: place.at, label: link.targetLabel, amended });
     }
     return [...out.values()];
@@ -84,7 +121,7 @@ export class NormChecker {
     const text = (act: Act, from: number, to: number): string => act.paragraphs.slice(from, to).map(essence).join('');
     // A reference to the heading is one to the whole article.
     if (a.at === a.from) return text(then, a.from, a.to) !== text(now, b.from, b.to);
-    return essence(then.paragraphs[a.at]) !== essence(now.paragraphs[b.at]);
+    return text(then, a.at, endOfPlace(then.paragraphs, a.at, a.to)) !== text(now, b.at, endOfPlace(now.paragraphs, b.at, b.to));
   }
 
   /** The edition in force now or on a day; undefined for an act without articles. */

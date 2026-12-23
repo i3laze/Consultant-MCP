@@ -245,6 +245,10 @@ await call('read', { what: 'attachments', bank: 'GRZN', id: 115 }, (t) => t.incl
 await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '1' }, (t) => t.includes('Единая форма'));
 await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '99' }, isError);
 // An XLS whose characters stand in a box each.
+await call('read', { what: 'attachments', bank: 'FKRNK', id: 200, number: '1', contains: ['непредставленной'] }, (t) => t.includes('придется подать заново'));
+await call('read', { what: 'attachments', bank: 'PNPA', id: 16883, number: '1', max_chars: 600 }, (t) => t.includes('сводного отчета'));
+await call('search', { title: 'закон о банкротстве 127-ФЗ ст. 213.4 п. 4', banks: ['LAW'], limit: 1 }, (t) => t.includes('"named_act"') && t.includes('Статья 213.4.'));
+await call('search', { title: 'КоАП Москвы ст. 8.25', banks: ['MLAW'], limit: 1 }, (t) => t.includes('/MLAW/449213/'));
 await call('read', { what: 'attachments', bank: 'PAP', id: 103682, number: '1' }, (t) => t.includes('ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ') && t.includes('ИНН | 7727098760'));
 
 // The link endpoint: HEAD answers without starting the program.
