@@ -1,8 +1,9 @@
-/** Plain text of an attached office file: DOCX, XLSX, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
+/** Plain text of an attached office file: DOCX, XLSX, XLS, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
 import * as zlib from 'node:zlib';
+import { CELL, type Shape, type Sheet, shapeOf, sheetsText, shown } from './sheet.js';
+import { isCompoundFile, xls } from './xls.js';
 
 const MAX_ENTRY = 64 * 1024 * 1024;
-const CELL = ' | ';
 
 /** One entry of a zip archive by name, or undefined. */
 function zipEntries(zip: Buffer): Map<string, () => Buffer> {
@@ -64,22 +65,36 @@ function xlsx(data: Buffer): string | null {
     .map((name) => /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(name))
     .filter((m) => m !== null)
     .sort((a, b) => Number(a[1]) - Number(b[1]));
-  const out: string[] = [];
+  // Dates and percents are plain numbers: only the style of the cell tells them.
+  const styles = zip.get('xl/styles.xml')?.().toString('utf8') ?? '';
+  const formats = new Map([...styles.matchAll(/<numFmt\b[^>]*>/g)].map((m) => [Number(/numFmtId="(\d+)"/.exec(m[0])?.[1]), unescape(/formatCode="([^"]*)"/.exec(m[0])?.[1] ?? '')]));
+  const shapes: Shape[] = [...(/<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] ?? '').matchAll(/<xf\b[^>]*>/g)].map((m) => {
+    const id = Number(/numFmtId="(\d+)"/.exec(m[0])?.[1] ?? 0);
+    return shapeOf(id, formats.get(id));
+  });
+  const from1904 = /<workbookPr\b[^>]*date1904="(?:1|true)"/.test(zip.get('xl/workbook.xml')!().toString('utf8'));
+  const read: Sheet[] = [];
   for (const sheet of sheets) {
-    if (sheets.length > 1) out.push(`# ${sheet[1]}`);
+    const rows: Sheet['rows'] = new Map();
+    read.push({ name: sheet[1], rows });
     for (const row of zip.get(sheet[0])!().toString('utf8').matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      const cells: string[] = [];
+      const cells: [number, string][] = [];
+      let column = -1;
       for (const c of row[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const letters = /\br="([A-Z]+)/.exec(c[1])?.[1];
+        column = letters ? [...letters].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1 : column + 1;
         if (!c[2]) continue;
         const value = /<v>([\s\S]*?)<\/v>/.exec(c[2])?.[1];
         const type = /\bt="(\w+)"/.exec(c[1])?.[1];
-        const shown = type === 's' ? shared[Number(value)] : type === 'inlineStr' ? text(c[2]) : value === undefined ? '' : unescape(value);
-        if (shown?.trim()) cells.push(shown.replace(/\s+/g, ' ').trim());
+        const number = (type === undefined || type === 'n') && value?.trim() ? Number(value) : NaN;
+        const cell =
+          type === 's' ? shared[Number(value)] : type === 'inlineStr' ? text(c[2]) : Number.isFinite(number) ? shown(number, shapes[Number(/\bs="(\d+)"/.exec(c[1])?.[1] ?? 0)], from1904) : value === undefined ? '' : unescape(value);
+        if (cell?.trim()) cells.push([column, cell.replace(/\s+/g, ' ').trim()]);
       }
-      if (cells.length) out.push(cells.join(CELL));
+      if (cells.length) rows.set(rows.size, cells);
     }
   }
-  return out.join('\n');
+  return sheetsText(read);
 }
 
 function html(data: Buffer): string {
@@ -156,11 +171,12 @@ function rtf(data: Buffer): string {
   return out.join('');
 }
 
-/** Text of the file, recognised by its content (names lie), or null for a kind that is not read (PDF, XLS, DOC). */
+/** Text of the file, recognised by its content (names lie), or null for a kind that is not read (PDF, DOC, a workbook with a password). */
 export function fileText(data: Buffer): string | null {
   const head = data.toString('latin1', 0, 512);
   let text: string | null = null;
   if (head.startsWith('PK')) text = docx(data) ?? xlsx(data);
+  else if (isCompoundFile(data) || head.startsWith('\x09\x08')) text = xls(data);
   else if (head.startsWith('{\\rt')) text = rtf(data);
   else if (head.startsWith('<?xml') && data.includes('<w:body>')) text = word(/<w:body>[\s\S]*<\/w:body>/.exec(data.toString('utf8'))?.[0] ?? '');
   else if (/<html|<!doctype html|<body|<table/i.test(head)) text = html(data);

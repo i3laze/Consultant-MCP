@@ -2660,7 +2660,7 @@ server.registerTool(
       'find = paragraphs containing all `contains` substrings (case-insensitive, no morphology: pass a stem), with paragraph indexes; in_editors_notes = found in the notes of the editors; ' +
       'a table cell is a paragraph of its own, so two neighbouring paragraphs holding the substrings only together (a table row: item and rate) are a hit too, with `through` = the second index; ' +
       'fragments = paragraphs around several places (items: bank, id, paragraph, before, after) of one or several documents in one call, e.g. search hits; truncated: go on from next_paragraph. ' +
-      'attachments = files attached to the document (forms, tables, scans; card lists their names): link downloads the file, number = text of that one (DOCX, XLSX, RTF, HTML). ' +
+      'attachments = files attached to the document (forms, tables, scans; card lists their names): link downloads the file, number = text of that one (DOCX, XLSX, XLS, RTF, HTML). ' +
       'Text in {braces} (note in find) is a note of the database\'s editors, not of the act: never quote it as the norm, but heed it (Constitutional Court rulings, coming changes, errors). ' +
       'Read the edition you mean (editions names the one for a date). Paragraph indexes work with links(paragraph). ' +
       'Every answer carries url or link that opens the document at that place: cite what you quote with it, unchanged.',

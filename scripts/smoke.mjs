@@ -244,6 +244,8 @@ await call('get_outline', { bank: 'CMB', id: 100 }, (t) => t.includes('Глав�
 await call('read', { what: 'attachments', bank: 'GRZN', id: 115 }, (t) => t.includes('ZAP_30613.278.XLSX](http://127.0.0.1:47816/GRZN/115/file/1)'));
 await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '1' }, (t) => t.includes('Единая форма'));
 await call('read', { what: 'attachments', bank: 'GRZN', id: 115, number: '99' }, isError);
+// An XLS whose characters stand in a box each.
+await call('read', { what: 'attachments', bank: 'PAP', id: 103682, number: '1' }, (t) => t.includes('ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ') && t.includes('ИНН | 7727098760'));
 
 // The link endpoint: HEAD answers without starting the program.
 const label = new RegExp('/LAW/' + LABOUR_2026 + '/(\\d+)').exec(place)?.[1];
