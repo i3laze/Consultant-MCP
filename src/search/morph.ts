@@ -93,8 +93,33 @@ function shortEndings(word: string): ReadonlySet<string> | undefined {
   return new Set([...COMMON_CASES, ...own]);
 }
 
+/** Common nouns whose forms the endings cannot tell from other words ("мать" / "мат", "пеня" / "пена") or whose stem changes ("день" / "дня"). */
+const PARADIGMS = [
+  'МАТЬ МАТЕРИ МАТЕРЬЮ МАТЕРЕЙ МАТЕРЯМ МАТЕРЯМИ МАТЕРЯХ',
+  'ДОЧЬ ДОЧЕРИ ДОЧЕРЬЮ ДОЧЕРЕЙ ДОЧЕРЯМ ДОЧЕРЯМИ ДОЧЕРЬМИ ДОЧЕРЯХ',
+  'СЫН СЫНА СЫНУ СЫНОМ СЫНЕ СЫНОВЬЯ СЫНОВЕЙ СЫНОВЬЯМ СЫНОВЬЯМИ СЫНОВЬЯХ',
+  'БРАТ БРАТА БРАТУ БРАТОМ БРАТЕ БРАТЬЯ БРАТЬЕВ БРАТЬЯМ БРАТЬЯМИ БРАТЬЯХ',
+  'ДРУГ ДРУГА ДРУГУ ДРУГОМ ДРУГЕ ДРУЗЬЯ ДРУЗЕЙ ДРУЗЬЯМ ДРУЗЬЯМИ ДРУЗЬЯХ',
+  'ДЕНЬ ДНЯ ДНЮ ДНЕМ ДНЕ ДНИ ДНЕЙ ДНЯМ ДНЯМИ ДНЯХ',
+  'ПЕНЯ ПЕНИ ПЕНЕ ПЕНЮ ПЕНЕЙ ПЕНЕЮ ПЕНЯМ ПЕНЯМИ ПЕНЯХ',
+  'ДОЛГ ДОЛГА ДОЛГУ ДОЛГОМ ДОЛГЕ ДОЛГИ ДОЛГОВ ДОЛГАМ ДОЛГАМИ ДОЛГАХ',
+  'КРАЙ КРАЯ КРАЮ КРАЕМ КРАЕ КРАИ КРАЕВ КРАЯМ КРАЯМИ КРАЯХ',
+  'БАНК БАНКА БАНКУ БАНКОМ БАНКЕ БАНКИ БАНКОВ БАНКАМ БАНКАМИ БАНКАХ',
+  'ВИНА ВИНЫ ВИНЕ ВИНУ ВИНОЙ ВИНОЮ',
+  'ДЕЛО ДЕЛА ДЕЛУ ДЕЛОМ ДЕЛЕ ДЕЛ ДЕЛАМ ДЕЛАМИ ДЕЛАХ',
+  'СУД СУДА СУДУ СУДОМ СУДЕ СУДЫ СУДОВ СУДАМ СУДАМИ СУДАХ',
+  'ЛЕД ЛЬДА ЛЬДУ ЛЬДОМ ЛЬДЕ ЛЬДЫ ЛЬДОВ ЛЬДАМ ЛЬДАМИ ЛЬДАХ',
+  'ОГОНЬ ОГНЯ ОГНЮ ОГНЕМ ОГНЕ ОГНИ ОГНЕЙ ОГНЯМ ОГНЯМИ ОГНЯХ',
+  'КАМЕНЬ КАМНЯ КАМНЮ КАМНЕМ КАМНЕ КАМНИ КАМНЕЙ КАМНЯМ КАМНЯМИ КАМНЯХ',
+].map((p) => p.split(' '));
+/** "Другом" is "другой" as well. */
+const OF_TWO_WORDS = new Set(['ДРУГОМ']);
+const paradigmOf = new Map(PARADIGMS.flatMap((p) => p.filter((f) => !OF_TWO_WORDS.has(f)).map((f): [string, string[]] => [f, p])));
+const WHOLE: ReadonlySet<string> = new Set(['']);
+
 /** Candidate stems of a word, longest first; the word itself is the first. Empty for words the model does not cover. */
 export function stems(word: string): string[] {
+  if (paradigmOf.has(word)) return [word];
   if (!inflectable(word)) return shortEndings(word) ? [word] : [];
   const out = [word];
   for (let n = 1; n <= Math.min(LONGEST, word.length - MIN_STEM); n++) {
@@ -131,6 +156,8 @@ export interface AlternateStem {
  * unrelated words. A stem is used only when the bank's dictionary holds a form built on it.
  */
 export function alternateStems(word: string, wordStems = stems(word)): AlternateStem[] {
+  const listed = paradigmOf.get(word);
+  if (listed) return listed.filter((f) => f !== word).map((stem) => ({ stem, endings: WHOLE }));
   const out = new Map<string, ReadonlySet<string>>();
   const add = (stem: string, endings: ReadonlySet<string>): void => {
     if (stem.length >= MIN_STEM && stem !== word && !wordStems.includes(stem)) out.set(stem, endings);
@@ -173,6 +200,8 @@ export function alternateForm(form: string, alternates: AlternateStem[]): boolea
 /** True when `form` is a stem of `word` plus an inflectional ending of the same kind of word. */
 export function sameLexeme(word: string, form: string, wordStems = stems(word)): boolean {
   if (form === word) return true;
+  const listed = paradigmOf.get(word);
+  if (listed) return listed.includes(form);
   if (word.length === MIN_STEM) return form.startsWith(word) && !!shortEndings(word)?.has(form.slice(MIN_STEM));
   for (const s of wordStems) {
     if (!form.startsWith(s)) continue;

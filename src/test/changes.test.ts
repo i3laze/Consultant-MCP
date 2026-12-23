@@ -32,6 +32,18 @@ test('an act without articles is compared as a whole; a new note alone is no cha
   assert.deepEqual(compareTexts(actText(['1. Один']), actText(['1. Один', '(п. 1 в ред. Приказа от 01.02.2026 N 5)'])), []);
 });
 
+test('a sentence that stands in two parts and changes in one of them', () => {
+  const act = (first: string, second: string) => actText(['Статья 1. Штрафы', '1. Одно', first, '2. Другое', second]);
+  const [c, ...more] = compareTexts(act('штраф 1000 рублей.', 'штраф 1000 рублей.'), act('штраф 1000 рублей.', 'штраф 1500 рублей.'));
+  assert.equal(more.length, 0);
+  assert.deepEqual([c.was, c.now], [[{ text: 'штраф 1000 рублей.', at: 4, part: '2' }], [{ text: 'штраф 1500 рублей.', at: 4, part: '2' }]]);
+});
+
+test('the sections of an annex are compared with it', () => {
+  const act = (line: string) => actText(['Статья 1. Предмет', 'Текст', 'Приложение', 'Раздел I', 'Перечень', 'Раздел II', line]);
+  assert.deepEqual(compareTexts(act('Старое'), act('Новое')).map((c) => [c.number, c.kind]), [['Приложение', 'changed']]);
+});
+
 test('punctuation alone is no change, a number is', () => {
   const differ = (a: string, b: string) => compareTexts(actText([a]), actText([b])).length > 0;
   assert.equal(differ('финансово - хозяйственной;', 'финансово-хозяйственной.'), false);

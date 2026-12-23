@@ -24,6 +24,17 @@ test('names of the database', { skip: !real }, () => {
   assert.equal(id('трудовой кодекс'), id('тк рф'));
   assert.equal(actNamed(real!, 'Конституция РФ')?.label, 0);
   assert.equal(actNamed(real!, 'ЖК РФ')?.label, 0);
+  assert.equal(id('ГК РФ'), id('Гражданский кодекс РФ'));
+  assert.equal(id('КоАП'), id('Кодекс об административных правонарушениях'));
+  assert.equal(id('закон о госзакупках'), id('44-ФЗ'));
+  assert.equal(id('УСН'), id('НК РФ часть вторая') ?? id('ст. 346.12 НК РФ'));
+  assert.equal(id('аренда'), id('ст. 606 ГК РФ'));
+  assert.equal(id('выезд на встречную полосу'), undefined);
+  const point = actNamed(real!, 'п. 2 ст. 1064 ГК РФ')!;
+  assert.deepEqual([point.unmatched, point.label], ['п 2', actNamed(real!, 'ст. 1064 ГК РФ')!.label]);
+  const byText = actNamed(real!, 'статья 99 закона об исполнительном производстве')!;
+  assert.deepEqual([byText.article, byText.id], ['99', id('229-ФЗ')]);
+  assert.equal(actNamed(real!, 'статья 22 закона об основах охраны здоровья')?.article, '22');
   const article = actNamed(real!, 'статья 81 ТК РФ')!;
   assert.equal(article.id, id('ТК РФ'));
   assert.ok(article.label > 0);

@@ -66,7 +66,11 @@ export function actText(paragraphs: string[]): ActText {
   let chapter = '';
   headings.forEach((h, i) => {
     if (h.unit === 'chapter') chapter = h.number;
-    if (h.unit === 'article' || h.unit === 'annex') units.push({ number: h.unit === 'annex' ? `Приложение ${h.number}`.trim() : h.number, from: h.paragraph, to: headings[i + 1]?.paragraph ?? paragraphs.length, chapter });
+    if (h.unit === 'article' || h.unit === 'annex') {
+      // The sections of an annex belong to it.
+      const next = h.unit === 'annex' ? headings.slice(i + 1).find((x) => x.unit === 'article' || x.unit === 'annex') : headings[i + 1];
+      units.push({ number: h.unit === 'annex' ? `Приложение ${h.number}`.trim() : h.number, from: h.paragraph, to: next?.paragraph ?? paragraphs.length, chapter });
+    }
   });
   const out: ActText = new Map();
   // An act without articles is compared by its points, whatever annexes it has.
@@ -163,22 +167,37 @@ function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: 
   return [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
 }
 
+/**
+ * Lines of both texts left when equal ones have cancelled each other, one for one: first those of the same part, then of any.
+ * One sentence may stand in several parts (a fine in the КоАП) and change in one of them.
+ */
+function unmatched(old: Line[], now: Line[], key: (l: Line) => string): [Line[], Line[]] {
+  for (const id of [(l: Line) => `${l.part}\n${key(l)}`, key]) {
+    const count = new Map<string, number>();
+    for (const l of now) count.set(id(l), (count.get(id(l)) ?? 0) + 1);
+    const common = new Map<string, number>();
+    const take = (from: Map<string, number>, l: Line): boolean => {
+      const n = from.get(id(l)) ?? 0;
+      if (n) from.set(id(l), n - 1);
+      return n > 0;
+    };
+    old = old.filter((l) => {
+      if (!take(count, l)) return true;
+      common.set(id(l), (common.get(id(l)) ?? 0) + 1);
+      return false;
+    });
+    now = now.filter((l) => !take(common, l));
+  }
+  return [old, now];
+}
+
 /** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
 export function compareTexts(before: ActText, after: ActText): UnitChange[] {
   const out: UnitChange[] = [];
   for (const [number, now] of after) {
     const old = before.get(number);
-    const oldLines = new Set(old?.lines.map((l) => l.text));
-    const newLines = new Set(now.lines.map((l) => l.text));
-    let added = now.lines.filter((l) => !oldLines.has(l.text));
-    let gone = old?.lines.filter((l) => !newLines.has(l.text)) ?? [];
-    if (old && (added.length || gone.length)) {
-      // Against the whole article: a point whose full stop became a semicolon may now read as another point of it does.
-      const before = new Set(old.lines.map((l) => essence(l.text)));
-      const later = new Set(now.lines.map((l) => essence(l.text)));
-      added = added.filter((l) => !before.has(essence(l.text)));
-      gone = gone.filter((l) => !later.has(essence(l.text)));
-    }
+    let [gone, added] = unmatched(old?.lines ?? [], now.lines, (l) => l.text);
+    if (old && (added.length || gone.length)) [gone, added] = unmatched(gone, added, (l) => essence(l.text)).map((ls) => ls.filter((l) => essence(l.text))) as [Line[], Line[]];
     if (old ? !added.length && !gone.length : !now.lines.length) continue;
     out.push({
       number,

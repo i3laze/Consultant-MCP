@@ -5,7 +5,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 ## Open
 
 - Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel, and in -ень (перечень / перечня);
-  other alternations such as день / дня are not joined. The native program takes its forms from a library built into it (libmorph, in vr402502.res);
+  sixteen common nouns (день / дня, мать, пеня, брат) have their forms listed (PARADIGMS), other alternations are not joined. The native program takes its forms from a library built into it (libmorph, in vr402502.res);
   no file of the installation lists them. The native program also joins derived words
   (убыток + убыточный) and may differ by a few percent. Endings of verbs, nouns and adjectives are kept apart (samePattern),
   homographs can still be joined (ПРАВ → ПРАВАЯ, СЕМИ → СЕМЕЙ). Synonyms of the native program are not reproduced.
@@ -14,7 +14,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   «размер алиментов», «отпуск без сохранения заработной платы» it is found. Related: a title of common words finds
   articles before the act itself («ФСБУ "Основные средства"», f909).
 - Files of the database that are known but not used. NX3 / RX3 field 243 (COMMON_INDEX_OGL): word index of the
-  contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
+  contents headings, could rank an act higher when the words stand in its headings: to be measured on
+  everyday questions first. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
 - Names of acts (src/index/actnames.ts): `named_act` answers only when the whole query is a name. A name inside a longer question
@@ -64,6 +65,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- The name of an act inside a longer question for `named_act` - dfed. Too many names are everyday words.
+- A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
+- Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
+- `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
 - A mark on a consultation whose norm has changed since - 2728, 1863. No field tells it; `old_answers` reminds to check.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.

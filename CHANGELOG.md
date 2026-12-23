@@ -8,17 +8,25 @@ write only significant changes, as a chat using the server would notice them, no
 ## 1.5.0 (2026-12-23)
 
 - `named_act`: a query or title that is what people call an act or an article («ПДД», «ТК ЕАЭС», «44-ФЗ», «ст 81 ТК РФ», «491») brings
-  that very act in the edition in force, with the paragraph of the article. 56 thousand such names come with the database.
+  that very act in the edition in force, with the paragraph of the article. 56 thousand such names come with the database. Also short names
+  («ГК РФ», «КоАП», «УСН», «аренда»), an article of a law by its name («статья 99 закона об исполнительном производстве») and an article
+  whose point is not in the list («п. 2 ст. 1064 ГК РФ», with a note).
+- `editions` no longer misses a change when the old sentence still stands in another part of the article (part 3 of ст. 12.15 КоАП), and
+  sees changes inside an annex with sections.
+- `validity_note`: an act formally in force whose notes say it is not applied or loses force on a day to come. The status of a document
+  stands in every part of it that is read, not only in the card.
+- `act_hint` in a title search that found no act in force: its name may use another word («предоставление» for «оказание»).
 - `similar_questions` in a search in everyday words: up to five guides and answers whose titles are close to the question, also when they do
   not hold every word of it («Муж не платит алименты» gives «Как заставить платить алименты на детей?»).
 - `old_answers`: a reminder to check answers and articles older than half a year against the norm in force today.
 - `law_hint` names the by-laws and laws of regions in force that were found, instead of saying only that there is no law.
-- Short nouns are found in every case: «суд» also finds «суда», «муж» finds «мужья»; «перечень» finds «перечня».
+- Short nouns are found in every case: «суд» also finds «суда», «муж» finds «мужья»; «перечень» finds «перечня», «день» finds «дня».
+  «Мать», «пеня», «брат», «друг» and a dozen more no longer bring other words («мат», «пена», «брать», «другие»).
 - A title search puts the act above the decisions about it, also when the title names only a part of the act («Правила содержания общего
-  имущества» gives the постановление N 491), and names the word that leaves it empty (`without_word`).
-- `party` takes a number with a role («7708503727 истец»), `number` takes «N 29н».
+  имущества» gives the постановление N 491), puts drafts, repealed and long untouched acts lower, and names the word that leaves it empty (`without_word`).
+- `party` takes a number with a role («7708503727 истец», «7708503727 третье лицо»), `number` takes «N 29н».
 - `vocabulary field=term` no longer shows the definition of another term.
-- `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex. An edition that has ended or is not yet in
+- `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in
   force is marked in every kind of answer.
 - `links` of a new edition names the earlier editions that have more links (`earlier_editions`).
 - `editions` finds points such as 7(4) and 2.1.1(2).

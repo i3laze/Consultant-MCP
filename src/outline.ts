@@ -21,7 +21,7 @@ const LEVEL: Record<Unit, number> = { annex: 0, part: 0, section: 1, subsection:
 
 const NUMBER = String.raw`([0-9IVXLCDM]+(?:[-.][0-9]+)*)`;
 /** "Приложение N 1" alone in a line, or "Приложение N 1 к Федеральному закону от ...". */
-const ANNEX = /^(?:ПРИЛОЖЕНИЕ|Приложение)(?: +(?:N ?)?([0-9]+(?:[-.][0-9]+)*|[IVX]+|[А-Я]))?(?: к [А-ЯЁа-яё][^;]{3,250}[^.;:,])?$/;
+const ANNEX = /^(?:ПРИЛОЖЕНИЕ|Приложение)(?: +(?:N ?)?([0-9]+(?:[-.][0-9]+)*(?:\([0-9]+\))?|[IVX]+|[А-ЯA-Z](?:\.[0-9]+)?))?(?: к [А-ЯЁа-яё][^;]{3,250}[^.;:,])?$/;
 const PATTERNS: [Unit, RegExp][] = [
   ['annex', ANNEX],
   ['part', /^((?:[А-ЯЁ]+ )?(?:ОБЩАЯ|ОСОБЕННАЯ|ЗАКЛЮЧИТЕЛЬНАЯ|ПЕРВАЯ|ВТОРАЯ|ТРЕТЬЯ|ЧЕТВЕРТАЯ|ЧЕТВЁРТАЯ|ПЯТАЯ|ШЕСТАЯ|СЕДЬМАЯ) ЧАСТЬ|ЧАСТЬ (?:ПЕРВАЯ|ВТОРАЯ|ТРЕТЬЯ|ЧЕТВЕРТАЯ|ЧЕТВЁРТАЯ|ПЯТАЯ|ШЕСТАЯ|СЕДЬМАЯ|[0-9IVX]+))\.?$/],
@@ -77,8 +77,8 @@ export function outline(paragraphs: string[]): Heading[] {
   return out;
 }
 
-/** Normalised form of a unit number for comparison: "101-1" = "101.1" = "101 1". */
-const norm = (n: string): string => n.toUpperCase().replace(/[\s.]+/g, '-').replace(/-+$/, '');
+/** Normalised form of a unit number for comparison: "101-1" = "101.1" = "101 1"; annex "A" is typed in either alphabet. */
+const norm = (n: string): string => n.toUpperCase().replace(/[АВСЕНКМОРТХ]/g, (c) => 'ABCEHKMOPTX'['АВСЕНКМОРТХ'.indexOf(c)]).replace(/[\s.]+/g, '-').replace(/-+$/, '');
 
 /**
  * Paragraph range [from, to) of one unit: from its heading to the next heading of the same or a larger unit.

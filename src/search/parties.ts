@@ -47,10 +47,13 @@ export function parseParty(text: string): PartyQuery {
   return { words };
 }
 
+/** All the words of the role: the index writes the space of "третье лицо" in its own way. */
+const hasRole = (text: string, role: string): boolean => role.split(' ').every((w) => text.includes(w));
+
 /** Whether a participant as the card writes it ("ООО ... (Истец)", "ИНН ... (Истец)") is the one asked for. */
 export function isParty(value: string, q: PartyQuery): boolean {
   const up = value.toUpperCase();
-  if ('code' in q) return q.role ? up.startsWith(`${q.code} `) && up.includes(q.role) : up === q.code || up.startsWith(`${q.code} `);
+  if ('code' in q) return q.role ? up.startsWith(`${q.code} `) && hasRole(up, q.role) : up === q.code || up.startsWith(`${q.code} `);
   const has = split(up.replace(/Ё/g, 'Е'));
   return q.words.every((w) => {
     const word = w.replace(/Ё/g, 'Е');
@@ -86,7 +89,7 @@ export class PartyIndex {
       if (!section) continue;
       for (const e of section.range(key, high)) {
         // The role is in small letters: each is its capital plus one.
-        if (role && !decodeKey(Buffer.from(e.key.subarray(key.length).map((b) => (b >= 0x80 ? b & 0xfe : b)))).includes(role)) continue;
+        if (role && !hasRole(decodeKey(Buffer.from(e.key.subarray(key.length).map((b) => (b >= 0x80 ? b & 0xfe : b)))), role)) continue;
         if (e.key.length === key.length || e.key[key.length] === 0x20) for (const id of e.ids) ids.add(id);
       }
     }

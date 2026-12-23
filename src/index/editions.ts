@@ -38,10 +38,10 @@ const NOT_SET = 0x0101;
 export const OPEN_ENDED: ReadonlySet<string> = new Set(['2035-12-31', '2099-12-31']);
 
 export type EditionPlace = 'current' | 'superseded' | 'future' | 'unknown';
-export type ActStatus = 'in force' | 'no longer in force' | 'not yet in force' | 'lost force in fact' | 'unknown';
+export type ActStatus = 'in force' | 'no longer in force' | 'not yet in force' | 'lost force in fact' | 'no longer applied' | 'unknown';
 
 const PLACES: Record<number, EditionPlace> = { 100: 'current', 110: 'superseded', 118: 'future' };
-const STATUSES: Record<number, ActStatus> = { 1: 'no longer in force', 2: 'in force', 3: 'not yet in force', 61: 'lost force in fact' };
+const STATUSES: Record<number, ActStatus> = { 1: 'no longer in force', 2: 'in force', 3: 'not yet in force', 33: 'no longer applied', 61: 'lost force in fact' };
 
 export interface Edition {
   id: number;
