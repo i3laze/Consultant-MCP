@@ -1,5 +1,5 @@
 import type { DataFile } from '../format/file.js';
-import { encodeKey } from '../index/keys.js';
+import { decodeKey, encodeKey } from '../index/keys.js';
 import { PostingIndex } from '../index/postings.js';
 import { readSections } from '../index/sections.js';
 import { StringSection } from '../index/strindex.js';
@@ -26,10 +26,13 @@ function split(upper: string): string[] {
 }
 
 /** What a `party` condition asks for: a taxpayer or registration number, or words of a name. */
-export type PartyQuery = { code: string } | { words: string[] };
+export type PartyQuery = { code: string; role?: string } | { words: string[] };
 
 export function parseParty(text: string): PartyQuery {
   const up = text.toUpperCase().replace(/\s+/g, ' ').trim();
+  // "7708503727 истец", as the cards write it: "ИНН 7708503727 (Истец)".
+  const withRole = /^(?:ИНН|ОГРН(?:ИП)?)?[\s:N№]*(\d{10}|\d{12}|\d{13}|\d{15}) *[(,]? *([А-ЯЁ]{4,}(?: [А-ЯЁ]+)*)\)?$/.exec(up);
+  if (withRole) return { code: `${withRole[1].length === 10 || withRole[1].length === 12 ? 'ИНН' : 'ОГРН'} ${withRole[1]}`, role: withRole[2] };
   const digits = /^(?:ИНН|ОГРН(?:ИП)?)?[\s:N№]*(\d+)$/.exec(up)?.[1];
   if (digits) {
     if (digits.length === 10 || digits.length === 12) return { code: `ИНН ${digits}` };
@@ -47,7 +50,7 @@ export function parseParty(text: string): PartyQuery {
 /** Whether a participant as the card writes it ("ООО ... (Истец)", "ИНН ... (Истец)") is the one asked for. */
 export function isParty(value: string, q: PartyQuery): boolean {
   const up = value.toUpperCase();
-  if ('code' in q) return up === q.code || up.startsWith(`${q.code} `);
+  if ('code' in q) return q.role ? up.startsWith(`${q.code} `) && up.includes(q.role) : up === q.code || up.startsWith(`${q.code} `);
   const has = split(up.replace(/Ё/g, 'Е'));
   return q.words.every((w) => {
     const word = w.replace(/Ё/g, 'Е');
@@ -70,10 +73,10 @@ export class PartyIndex {
 
   /** Documents with this participant; empty in a bank that does not list participants. */
   find(q: PartyQuery): Set<number> {
-    return 'code' in q ? this.byCode(q.code) : this.byName(q.words);
+    return 'code' in q ? this.byCode(q.code, q.role) : this.byName(q.words);
   }
 
-  private byCode(code: string): Set<number> {
+  private byCode(code: string, role?: string): Set<number> {
     const [name, digits] = code.split(' ');
     const key = Buffer.concat([encodeKey(name)!, Buffer.from(' '), encodeKey(digits)!]);
     const high = Buffer.concat([key, Buffer.from([0x20, 0xff])]);
@@ -82,6 +85,8 @@ export class PartyIndex {
       const section = this.section(field);
       if (!section) continue;
       for (const e of section.range(key, high)) {
+        // The role is in small letters: each is its capital plus one.
+        if (role && !decodeKey(Buffer.from(e.key.subarray(key.length).map((b) => (b >= 0x80 ? b & 0xfe : b)))).includes(role)) continue;
         if (e.key.length === key.length || e.key[key.length] === 0x20) for (const id of e.ids) ids.add(id);
       }
     }

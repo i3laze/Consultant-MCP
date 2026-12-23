@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actRank, definitionIn, isGlossary, pickTerms } from '../index/terms.js';
+import { actRank, definitionFor, definitionIn, isGlossary, pickTerms } from '../index/terms.js';
 
 const entry = (value: string, ...ids: number[]) => ({ value, ids });
 
@@ -39,4 +39,11 @@ test('codes and laws go before orders; glossaries of regions are no acts', () =>
   const rank = ['"Уголовно-процессуальный кодекс Российской Федерации" от 18.12.2001', 'Федеральный закон от 28.12.2009 N 381-ФЗ', 'Приказ Минфина России'].map(actRank);
   assert.deepEqual(rank, [0, 1, 3]);
   assert.ok(isGlossary('Юридический словарь. Термины ИБ Москва Проф'));
+});
+
+test('the definition of another term is not taken', () => {
+  const text = ['несовершеннолетний - лицо, не достигшее 18 лет;', 'беспризорный - безнадзорный, не имеющий места жительства;'];
+  assert.equal(definitionFor(text, 'Беспризорный несовершеннолетний', 'несовершеннолетний'), 1);
+  assert.equal(definitionFor(text, 'Антиобщественные действия несовершеннолетнего', 'несовершеннолетний'), undefined);
+  assert.equal(definitionFor(['Конфликт интересов - ситуация, при которой'], 'Конфликт интересов судьи', 'конфликт интересов'), 0);
 });

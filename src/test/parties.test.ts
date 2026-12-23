@@ -42,3 +42,11 @@ test('the index finds the cases of a participant by name, role and number', { sk
   }
   assert.ok(parties.find(parseParty('6315376946')).size > 0);
 });
+
+test('a number with the role of the participant', () => {
+  const q = parseParty('7708503727 истец');
+  assert.deepEqual(q, { code: 'ИНН 7708503727', role: 'ИСТЕЦ' });
+  assert.deepEqual(parseParty('ИНН 7708503727 (Ответчик)'), { code: 'ИНН 7708503727', role: 'ОТВЕТЧИК' });
+  assert.ok(isParty('ИНН 7708503727 (Истец)', q));
+  assert.ok(!isParty('ИНН 7708503727 (Ответчик)', q));
+});

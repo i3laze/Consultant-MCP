@@ -110,6 +110,8 @@ function definitionScore(paragraph: string, matchers: Matcher[]): number {
     if (opens && instrumental && /^["»]?(?:\s+[\p{L}]+){0,4}\s+явля[ею]тся(?!\p{L})/iu.test(after) && !/(?<!\p{L})не\s+явля/iu.test(near)) best = Math.max(best, 2);
     // "близкими родственниками (родственниками по прямой линии ...)" in a list of what a norm is about.
     if (opens && instrumental && /^["»]?\s\([^()]{25,}/.test(after)) best = Math.max(best, 1);
+    // "Сведения, которые характеризуют ... (биометрические персональные данные)": the name after the description.
+    if (n > 1 && i > 4 && /\(\s*(?:далее\s*[-–—]\s*)?["«]?$/i.test(before) && /^["»]?\s*\)/.test(after)) best = Math.max(best, 1);
     // "Under children's placement is understood" defines the placement: the term itself has to be in the case.
     const under = /(^|\s)под\s+(?:(термином|понятием|словом|словами)\s+)?["«]?$/i.exec(before);
     if (under && (instrumental || under[2]) && /понима|подразумева/i.test(paragraph.slice(last.index))) return 3;
@@ -121,10 +123,34 @@ function definitionScore(paragraph: string, matchers: Matcher[]): number {
 /** The editors add the field to a name: "Конфликт интересов на государственной службе" is «конфликт интересов» in the act. */
 const FIELD_OF_TERM = /^(\S+(?:\s+\S+)*?)\s+(?:на|в|во|по|при|для|о|об)\s/iu;
 
+/** "Беспризорный несовершеннолетний", "неплатежеспособность должника": the act defines the first word alone. */
+const FIRST_ALONE = /^(\S+(?:ый|ий|ая|яя|ое|ее|ые|ие|ость))\s/iu;
+/** An adjective after the words makes another term of them. */
+const ADJECTIVE = /(?:ый|ий|ой|ая|яя|ое|ее|ые|ие)$/iu;
+
+/**
+ * The definition of the term `name` that was found by the words `text`: "Конфликт интересов судьи" is «конфликт интересов»
+ * in the act, while "неплатежеспособность должника" is not «должник».
+ */
+export function definitionFor(paragraphs: string[], name: string, text: string): number | undefined {
+  const own = definitionIn(paragraphs, name);
+  if (own !== undefined) return own;
+  const words = name.split(/\s+/);
+  const asked = wordsOf(text);
+  if (!covers(wordsOf(words.slice(0, asked.length).join(' ')), asked.map(formsOf)) || ADJECTIVE.test(words[asked.length] ?? '')) return undefined;
+  return definitionIn(paragraphs, text);
+}
+
 /** The paragraph that defines the term, or undefined when none looks like it: a likely one is worse than none. */
 export function definitionIn(paragraphs: string[], term: string): number | undefined {
   const short = FIELD_OF_TERM.exec(term)?.[1];
-  return definitionOf(paragraphs, term) ?? (short ? definitionOf(paragraphs, short) : undefined) ?? underHeading(paragraphs, term);
+  const first = FIRST_ALONE.exec(term)?.[1];
+  return (
+    definitionOf(paragraphs, term) ??
+    (short ? definitionOf(paragraphs, short) : undefined) ??
+    (first ? definitionOf(paragraphs, first, 3) : undefined) ??
+    underHeading(paragraphs, term)
+  );
 }
 
 /** Paragraphs under a heading among which the definition is looked for. */
@@ -144,13 +170,13 @@ function underHeading(paragraphs: string[], term: string): number | undefined {
   return undefined;
 }
 
-function definitionOf(paragraphs: string[], term: string): number | undefined {
+function definitionOf(paragraphs: string[], term: string, least = 1): number | undefined {
   const matchers = wordsOf(term).map(formsOf);
   let found: number | undefined;
   let best = 0;
   for (let i = 0; i < paragraphs.length && best < 3; i++) {
     const score = definitionScore(paragraphs[i], matchers);
-    if (score > best) [found, best] = [i, score];
+    if (score > best && score >= least) [found, best] = [i, score];
   }
   return found;
 }

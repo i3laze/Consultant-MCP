@@ -78,9 +78,24 @@ export function inflectable(word: string): boolean {
   return CYRILLIC_WORD.test(word) && word.length > MIN_STEM;
 }
 
+/** Three letters that are a noun as a rule: "суд", "дом", "муж"; not a pronoun, a preposition or an abbreviation without a vowel. */
+const SHORT_NOUN = /^(?:[БВГДЖЗКЛМНПРСТФХЦЧШЩ][АЕИОУЫЭЮЯ][БВГДЖЗКЛМНПРСТФХЦЧШЩ]|АКТ|ИСК)$/;
+const NOT_A_NOUN = new Set(['ТОМ', 'ТЕМ', 'ЧЕМ', 'КЕМ', 'КОМ', 'ТЕХ', 'НИХ', 'НИМ', 'НЕМ', 'НАС', 'ВАС', 'НАМ', 'ВАМ', 'ПОД', 'НАД', 'БЕЗ', 'КАК', 'ТАК', 'ТАМ', 'ТУТ', 'ВОТ', 'НЕТ', 'БЫЛ', 'МОГ', 'ДАЛ', 'ВЕЛ', 'НЕС', 'РАЗ', 'ЛЕТ']);
+const COMMON_CASES = ['А', 'У', 'Е', 'АМ', 'АМИ', 'АХ'];
+
+/** Endings of a noun of three letters; undefined for another word. */
+function shortEndings(word: string): ReadonlySet<string> | undefined {
+  if (!SHORT_NOUN.test(word) || NOT_A_NOUN.has(word)) return undefined;
+  const last = word[2];
+  const own = 'ЖШЧЩ'.includes(last) ? ['ЕМ', 'И', 'ЕЙ'] : last === 'Ц' ? ['ЕМ', 'Ы', 'ЕВ'] : ['ОМ', 'ГКХ'.includes(last) ? 'И' : 'Ы', 'ОВ'];
+  if (word === 'МУЖ') own.push('ЬЯ', 'ЬЯМ', 'ЬЯМИ', 'ЬЯХ');
+  if (word === 'ДЕЛ' || word === 'ЛИЦ') own.push('О');
+  return new Set([...COMMON_CASES, ...own]);
+}
+
 /** Candidate stems of a word, longest first; the word itself is the first. Empty for words the model does not cover. */
 export function stems(word: string): string[] {
-  if (!inflectable(word)) return [];
+  if (!inflectable(word)) return shortEndings(word) ? [word] : [];
   const out = [word];
   for (let n = 1; n <= Math.min(LONGEST, word.length - MIN_STEM); n++) {
     const stem = word.slice(0, -n);
@@ -99,6 +114,10 @@ const AFTER_DROP = new Set(['А', 'Я', 'У', 'Ю', 'Е', 'И', 'Ы', 'ОМ', '�
 /** Endings that follow a stem which gained one: the nominative or the genitive plural (убыток, сделок, продавец). */
 const AFTER_INSERT = new Set(['']);
 
+/** "Перечень", "уровень", "камень" without the vowel: "перечн-я". */
+const AFTER_EN = new Set(['Я', 'Ю', 'Е', 'ЕМ', 'И', 'ЕЙ', 'ЯМ', 'ЯМИ', 'ЯХ']);
+const SOFT_SIGN = new Set(['Ь']);
+
 /** Another stem of the same word, with the endings it takes. */
 export interface AlternateStem {
   stem: string;
@@ -116,7 +135,9 @@ export function alternateStems(word: string, wordStems = stems(word)): Alternate
   const add = (stem: string, endings: ReadonlySet<string>): void => {
     if (stem.length >= MIN_STEM && stem !== word && !wordStems.includes(stem)) out.set(stem, endings);
   };
+  if (/ЕНЬ$/.test(word) && isConsonant(word[word.length - 4])) add(`${word.slice(0, -3)}Н`, AFTER_EN);
   for (const s of wordStems) {
+    if (s.endsWith('Н') && isConsonant(s[s.length - 2]) && AFTER_EN.has(word.slice(s.length))) add(`${s.slice(0, -1)}ЕН`, SOFT_SIGN);
     const n = s.length;
     const last = s[n - 1];
     const vowel = s[n - 2];
@@ -152,6 +173,7 @@ export function alternateForm(form: string, alternates: AlternateStem[]): boolea
 /** True when `form` is a stem of `word` plus an inflectional ending of the same kind of word. */
 export function sameLexeme(word: string, form: string, wordStems = stems(word)): boolean {
   if (form === word) return true;
+  if (word.length === MIN_STEM) return form.startsWith(word) && !!shortEndings(word)?.has(form.slice(MIN_STEM));
   for (const s of wordStems) {
     if (!form.startsWith(s)) continue;
     const ending = form.slice(s.length);

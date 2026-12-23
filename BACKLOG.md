@@ -4,8 +4,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Open
 
-- Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel;
-  other alternations such as день / дня are not joined. The native program also joins derived words
+- Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel, and in -ень (перечень / перечня);
+  other alternations such as день / дня are not joined. The native program takes its forms from a library built into it (libmorph, in vr402502.res);
+  no file of the installation lists them. The native program also joins derived words
   (убыток + убыточный) and may differ by a few percent. Endings of verbs, nouns and adjectives are kept apart (samePattern),
   homographs can still be joined (ПРАВ → ПРАВАЯ, СЕМИ → СЕМЕЙ). Synonyms of the native program are not reproduced.
 - Everyday words do not find the law - d303. Measured on six questions, 50 results each: for four the wanted act is not among the
@@ -16,6 +17,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   contents headings, could rank an act higher when the words stand in its headings. CONSREFS.NX0 (BACK_REF): NX4 of all
   banks merged, could tell which banks link to a document. NX2 101, NX3 111, NX4 106, NX5 104: documents by the
   date their text, contents, links or files last changed. CONSVIEW.NX0: empty dictionaries of the program's views.
+- SYSTEM\SM3.CFG, decoded but not used: what people call an act. Every byte XOR 0xba, then CP1251 JSON: LINK (name of the act or article), REFS
+  (bank, id of the first edition, paragraph label) and SYNS, phrases P with weights W: «пдд» 10764, «тк еаэс» 2665, «491» 3016, «зозпп».
+  11,703 entries, 56,292 phrases; LAW 10,028, STR 1,135, OTN 540. Would give the act itself for a title or a query that is one of the phrases.
 - Changes of an act, decoded but not used: DT3 field 122 (LAW only). u32 id of the first edition, then events: u16 packed
   date, u8 type, u32 n, n x u32 steps between paragraph labels, ascending. Type 4 = new edition, 6 = changes took effect,
   1 = repealed, 2 = took effect, 7 = not applied, 9 = published (dictionary in LAW.KUB). The labels are the headings
@@ -61,6 +65,11 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- A mark on a consultation whose norm has changed since - 2728, 1863. No field tells it; `old_answers` reminds to check.
+- A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
+- Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.
+- A change of punctuation alone in `editions` - 041c. It is left out on purpose.
+- A shorter `per_bank` - d19f. It shows where the practice is.
 - Amending acts left out by `in_force` - 282c. The database holds many of them to be in force, and they are what "who changed it" looks for.
 - `dispute` rubrics in a better order, reading only the reasons or the operative part - acb9. A narrower `dispute` does the first; the text has no
   reliable marks for the second.

@@ -49,7 +49,8 @@ const GONE = /^абзац(?:ы\s[^.]{3,60})?\s(?:исключен|утратил
 const isNote = (text: string): boolean => NOTE.test(text) || GONE.test(text);
 const REPEALED = /^Статья \S+\s+(?:Утратила силу|Исключена|Отменена)/i;
 const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
-const PART = /^(\d+(?:[.-]\d+)*)[.)]\s/;
+/** "7.", "7.1.", "2)", and "7(4)." of a point put in later. */
+const PART = /^(\d+(?:[.-]\d+)*(?:\(\d+(?:\.\d+)*\))?)[.)]\s/;
 
 const actsIn = (text: string): string[] => [...text.matchAll(ACT)].map((m) => `от ${m[1]} N ${m[2].replace(/\.$/, '')}`);
 /** "7.30.1", "7.30-1" and "7 30 1" are the same number. */
@@ -65,9 +66,11 @@ export function actText(paragraphs: string[]): ActText {
   let chapter = '';
   headings.forEach((h, i) => {
     if (h.unit === 'chapter') chapter = h.number;
-    if (h.unit === 'article') units.push({ number: h.number, from: h.paragraph, to: headings[i + 1]?.paragraph ?? paragraphs.length, chapter });
+    if (h.unit === 'article' || h.unit === 'annex') units.push({ number: h.unit === 'annex' ? `Приложение ${h.number}`.trim() : h.number, from: h.paragraph, to: headings[i + 1]?.paragraph ?? paragraphs.length, chapter });
   });
   const out: ActText = new Map();
+  // An act without articles is compared by its points, whatever annexes it has.
+  if (!headings.some((h) => h.unit === 'article')) units.length = 0;
   if (!units.length) units.push({ number: '', from: 0, to: paragraphs.length, chapter: '' });
   else {
     // The heading of the act lists the acts that amended it.

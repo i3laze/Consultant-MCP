@@ -24,3 +24,12 @@ test('a title in capitals is joined over its lines', () => {
   const p = ['Глава 49.1. ОСОБЕННОСТИ РЕГУЛИРОВАНИЯ ТРУДА', 'ДИСТАНЦИОННЫХ РАБОТНИКОВ', '(введена Федеральным законом)', 'Глава 50. Прочее', 'ТЕКСТ'];
   assert.deepEqual(outline(p).map((h) => h.text), ['Глава 49.1. ОСОБЕННОСТИ РЕГУЛИРОВАНИЯ ТРУДА ДИСТАНЦИОННЫХ РАБОТНИКОВ', 'Глава 50. Прочее']);
 });
+
+test('an annex ends the last article', () => {
+  const text = ['Статья 1. Предмет', 'Текст', 'Статья 2. Вступление в силу', 'Текст', 'Приложение 1', 'к Федеральному закону', 'Таблица', 'Приложение N 2', 'Таблица'];
+  const h = outline(text);
+  const last = unitRange(h, text.length, 'article', '2')!;
+  assert.deepEqual([last.from, last.to], [2, 4]);
+  assert.equal(unitRange(h, text.length, 'annex', '1', 1)!.from, 4);
+  assert.equal(outline(['Приложение 1 к настоящему Закону применяется с 1 января.']).length, 0);
+});

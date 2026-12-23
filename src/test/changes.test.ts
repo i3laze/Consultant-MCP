@@ -113,3 +113,8 @@ test('the line left in the place of a paragraph is a note, not a text', () => {
   assert.deepEqual([change.acts, change.was.map((l) => l.text), change.now], [['от 12.07.2024 N 176-ФЗ'], ['Второй абзац.'], []]);
   assert.deepEqual(compareTexts(actText(['Статья 1. Вычет', 'Первый.']), actText(['Статья 1. Вычет', 'Первый.', 'Абзац исключен. - Федеральный закон от 29.12.2000 N 166-ФЗ.'])), []);
 });
+
+test('points put in later have a number in brackets', () => {
+  const text = actText(['7. Общее', '7(4). Новое', 'абзац', '8. Иное']);
+  assert.deepEqual([...narrow(text, parseScope('7(4)')).values()].map((u) => u.lines.map((l) => l.at)), [[1, 2]]);
+});

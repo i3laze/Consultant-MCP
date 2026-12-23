@@ -25,6 +25,10 @@ const PARAGRAPH_SPAN = 200;
 const MAX_STARTS_KEYS = 99;
 /** Title words of acts that amend other acts: such titles rank below the act they amend. */
 const AMENDING_FORMS = ['ИЗМЕНЕНИЙ', 'ИЗМЕНЕНИЯ', 'ИЗМЕНЕНИИ', 'ДОПОЛНЕНИЙ', 'ДОПОЛНЕНИЯ', 'ДОПОЛНЕНИИ'];
+/** «Об утверждении Правил содержания ... и Правил изменения размера платы»: an act of its own that only speaks of changes. */
+const APPROVING = 'УТВЕРЖДЕНИИ';
+const APPROVED = ['ПРАВИЛ', 'ПОЛОЖЕНИЯ', 'ПОРЯДКА', 'РЕГЛАМЕНТА'];
+const BRINGING_IN = ['ВНЕСЕНИИ', 'ВНЕСЕНИЯ', 'ВНОСЯТСЯ', 'ВНОСИМЫХ', 'ВНОСИМЫЕ'];
 /** A query with a word starting like this asks for amending acts, and they are not pushed down. */
 const AMENDING_STEMS = ['ИЗМЕН', 'ДОПОЛН', 'ВНЕСЕН'];
 
@@ -508,8 +512,18 @@ const MAX_COUNTED = 64;
 function amendingTitles(words: PostingIndex, req: SearchRequest): IdSet | undefined {
   if (req.scope !== 'title') return undefined;
   if (req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))))) return undefined;
+  const holding = (forms: string[]): IdSet => {
+    const found = new IdSet();
+    for (const form of forms) for (const id of words.lookup(encodeKey(form)!).ids) found.add(id);
+    return found;
+  };
+  const approving = holding([APPROVING]);
+  const approved = holding(APPROVED);
+  const bringing = holding(BRINGING_IN);
   const ids = new IdSet();
-  for (const form of AMENDING_FORMS) for (const id of words.lookup(encodeKey(form)!).ids) ids.add(id);
+  for (const form of AMENDING_FORMS) {
+    for (const id of words.lookup(encodeKey(form)!).ids) if (bringing.has(id) || !approving.has(id) || !approved.has(id)) ids.add(id);
+  }
   return ids;
 }
 

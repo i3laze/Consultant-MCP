@@ -5,6 +5,23 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.5.0 (2026-12-23)
+
+- `similar_questions` in a search in everyday words: up to five guides and answers whose titles are close to the question, also when they do
+  not hold every word of it («Муж не платит алименты» gives «Как заставить платить алименты на детей?»).
+- `old_answers`: a reminder to check answers and articles older than half a year against the norm in force today.
+- `law_hint` names the by-laws and laws of regions in force that were found, instead of saying only that there is no law.
+- Short nouns are found in every case: «суд» also finds «суда», «муж» finds «мужья»; «перечень» finds «перечня».
+- A title search puts the act above the decisions about it, also when the title names only a part of the act («Правила содержания общего
+  имущества» gives the постановление N 491), and names the word that leaves it empty (`without_word`).
+- `party` takes a number with a role («7708503727 истец»), `number` takes «N 29н».
+- `vocabulary field=term` no longer shows the definition of another term.
+- `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex. An edition that has ended or is not yet in
+  force is marked in every kind of answer.
+- `links` of a new edition names the earlier editions that have more links (`earlier_editions`).
+- `editions` finds points such as 7(4) and 2.1.1(2).
+- A date that does not exist, or one not written YYYY-MM-DD, is an error.
+
 ## 1.4.2 (2026-12-23)
 
 - A document whose title holds all the words of the query goes first: «шумят соседи» gives «Что делать, если шумят соседи?»,

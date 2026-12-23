@@ -57,3 +57,14 @@ test('reflexive endings', () => {
   assert.ok(isInflection('СЬ'));
   assert.ok(!isInflection('ОСТЬ'));
 });
+
+test('short nouns take the case endings, pronouns and abbreviations do not', () => {
+  for (const [w, f] of [['СУД', 'СУДА'], ['СУД', 'СУДОМ'], ['ДОМ', 'ДОМОВ'], ['МУЖ', 'МУЖЬЯ'], ['МУЖ', 'МУЖЕМ'], ['АКТ', 'АКТОВ'], ['ИСК', 'ИСКИ']]) assert.ok(sameLexeme(w, f), `${w} -> ${f}`);
+  for (const [w, f] of [['СУД', 'СУДЬЯ'], ['СУД', 'СУДНО'], ['ДОМ', 'ДОМЕН'], ['ТЕМ', 'ТЕМА'], ['НДС', 'НДСА'], ['МУЖ', 'МУЖЧИНА']]) assert.ok(!sameLexeme(w, f), `${w} -> ${f}`);
+});
+
+test('-ень loses its vowel in the other cases', () => {
+  const joins = (word: string, form: string): boolean => alternateForm(form, alternateStems(word));
+  for (const [w, f] of [['ПЕРЕЧЕНЬ', 'ПЕРЕЧНЯ'], ['ПЕРЕЧНЯ', 'ПЕРЕЧЕНЬ'], ['УРОВЕНЬ', 'УРОВНЕМ'], ['УРОВНЯ', 'УРОВЕНЬ']]) assert.ok(joins(w, f), `${w} -> ${f}`);
+  assert.ok(!joins('ПЕРЕЧЕНЬ', 'ПЕРЕЧНЫЙ'));
+});
