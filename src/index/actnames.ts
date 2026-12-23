@@ -18,7 +18,7 @@ export interface NamedAct {
   /** Number of an article the file does not list; the rest names the act. */
   article?: string;
   /** What `article` is the number of, when not of an article. */
-  unit?: 'chapter';
+  unit?: 'chapter' | 'section';
   /** The point or part asked for, when the file knows only its article. */
   unmatched?: string;
 }
@@ -93,18 +93,30 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
   return only;
 }
 
-const POINT = /^(?:(?:пп|подп|подпункт\p{L}*|п|пункт\p{L}*|ч|част\p{L}*|абз|абзац\p{L}*) \d+(?: \d+)* )+(?=ст(?:ать\p{L}*)? \d)/u;
-
-const UNIT = '(?:ст(?:ать\\p{L}*)?|гл(?:ав\\p{L}*)?) ';
-const BELOW = '(?:пп|подп\\p{L}*|п|пункт\\p{L}*|ч|част\\p{L}*|абз\\p{L}*) \\d+';
+const UNIT = '(?:ст(?:ать\\p{L}*)?|гл(?:ав\\p{L}*)?|разд(?:ел\\p{L}*)?) ';
+/** "ч 2", "п 6 1", "п ж". */
+const BELOW = '(?:пп|подп\\p{L}*|п|пункт\\p{L}*|ч|част\\p{L}*|абз\\p{L}*) (?:\\d+|[а-я](?= |$))';
+const POINT = new RegExp(`^(?:${BELOW}(?: \\d+)* )+(?=ст(?:ать\\p{L}*)? \\d)`, 'u');
 /** "закон об осаго п 1 ст 12", "нк рф глава 26 2", "коап рф ст 12 9 ч 4": the act first. */
 const ACT_FIRST = new RegExp(`^(.*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${UNIT}\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
 /** "ст 105 ч 2 ук": the part after the article. */
 const PART_AFTER = new RegExp(`^(${UNIT}\\d+(?: \\d+)*?)((?: ${BELOW}(?: \\d+)*?)+) (.*\\p{L}.*)$`, 'u');
-/** "коап 20 1", "пдд 13 9": a code and a bare number, which is no year. */
-const BARE_NUMBER = /^((?:гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап|пдд|\S+(?: \S+)? кодекс)(?: рф)?) (?!(?:19|20)\d\d(?: |$))(\d+(?: \d+)*)$/u;
-/** "глава x", "глава iii 2" (the letter х may be a Cyrillic one). */
-const ROMAN = /(?<=(?:^| )гл(?:ав\p{L}*)? )[ivxlх]+(?= |$)/u;
+/** "ст 30 1 коап ч 3": the part after the act. */
+const PART_LAST = new RegExp(`^(${UNIT}\\d+(?: \\d+)*) (.*\\p{L}.*?)((?: ${BELOW}(?: \\d+)*)+)$`, 'u');
+const SHORT_CODE = '(?:гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап)';
+/** "коап 20 1", "пдд 13 9", "коап 12 15 ч 4": a code and a bare number, which is no year. */
+const BARE_NUMBER = new RegExp(`^((?:${SHORT_CODE}|пдд|\\S+(?: \\S+)? кодекс)(?: рф)?) (?!(?:19|20)\\d\\d(?: |$))(\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
+/** "ст 333 гк рф уменьшение неустойки": an article of a code among other words. */
+const AMONG_WORDS = new RegExp(
+  `(?<=^| )(?:(?:${BELOW}(?: \\d+)* )*ст(?:ать\\p{L}*)? \\d+(?: \\d+)*(?: ${BELOW}(?: \\d+)*)* ${SHORT_CODE}(?: рф)?|${SHORT_CODE}(?: рф)? ст(?:ать\\p{L}*)? \\d+(?: \\d+)*(?: ${BELOW}(?: \\d+)*)*)(?= |$)`,
+  'gu',
+);
+/** Codes of another country or time. */
+const OTHER_CODE = /^ ?(?:рсфср|ссср|рб|рк|снг|республик|казахстан|беларус|украин|\p{L}+ области)/u;
+/** Words of every day that the file has as names. */
+const NO_NAMES = new Set(['договор', 'договоры', 'срок', 'сроки', 'связь']);
+/** "глава x", "глава iii 2", "раздел vi" (the letter х may be a Cyrillic one). */
+const ROMAN = /(?<=(?:^| )(?:гл(?:ав\p{L}*)?|разд(?:ел\p{L}*)?) )[ivxlх]+(?= |$)/u;
 const ROMAN_DIGITS: Record<string, number> = { i: 1, v: 5, x: 10, х: 10, l: 50 };
 
 export function fromRoman(text: string): number {
@@ -126,7 +138,9 @@ function wordings(phrase: string): string[] {
   const after = PART_AFTER.exec(phrase);
   if (after) out.push(`${after[2].trim()} ${after[1]} ${after[3]}`);
   const bare = BARE_NUMBER.exec(phrase);
-  if (bare) out.push(`${bare[1].startsWith('пдд') ? 'п' : 'ст'} ${bare[2]} ${bare[1]}`);
+  if (bare) out.push(`${bare[3] ? `${bare[3].trim()} ` : ''}${bare[1].startsWith('пдд') ? 'п' : 'ст'} ${bare[2]} ${bare[1]}`);
+  const last = PART_LAST.exec(phrase);
+  if (last) out.push(`${last[3].trim()} ${last[1]} ${last[2]}`);
   return out;
 }
 
@@ -135,12 +149,66 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   // Operators of the search make it no name.
   if (/[*|]/.test(text)) return undefined;
   const phrase = phraseOf(text).replace(ROMAN, (r) => String(fromRoman(r)));
-  if (!phrase) return undefined;
-  for (const wording of wordings(phrase)) {
-    const act = lookUp(names, wording) ?? placeIn(names, wording);
-    if (act) return act;
+  if (!phrase || NO_NAMES.has(phrase)) return undefined;
+  const found = (p: string): NamedAct | undefined => {
+    for (const wording of wordings(p)) {
+      const act = lookUp(names, wording) ?? placeIn(names, wording);
+      if (act) return act;
+    }
+    return undefined;
+  };
+  const whole = found(phrase);
+  if (whole) return whole;
+  const [place, ...more] = phrase.matchAll(AMONG_WORDS);
+  if (!place || more.length || place[0] === phrase) return undefined;
+  const after = phrase.slice(place.index + place[0].length);
+  if (OTHER_CODE.test(after) || /\d/.test(phrase.slice(0, place.index) + after)) return undefined;
+  return found(place[0]);
+}
+
+/** Levels of what stands below an article, the upper first. */
+const LEVELS: [RegExp, number][] = [[/^ч/, 0], [/^(?:пп|подп)/, 2], [/^п/, 1], [/^абз/, 3]];
+const levelOf = (word: string): number => LEVELS.find(([re]) => re.test(word))![1];
+
+/**
+ * Where in an article "п 1 ч 2" is: the index in `lines`, or `absent` when the article numbers its parts and has no such
+ * one; nothing when it does not number them (ТК) or a paragraph is asked for.
+ */
+export function partIn(lines: string[], below: string): { at?: number; absent?: string } {
+  const asked = [...below.matchAll(/(\p{L}+) (\d+(?: \d+)*|[а-я])(?= |$)/gu)].map((m) => ({ name: m[0], level: levelOf(m[1]), n: m[2].replace(/ /g, '.') })).sort((a, b) => a.level - b.level);
+  const numberOf = (line: string): { n: string; sign: string } | undefined => {
+    const m = /^\s*(\d+(?:[.-]\d+)*|[а-я](?=\)))([.)])\s/.exec(line);
+    return m ? { n: m[1].replace(/-/g, '.'), sign: /^\d/.test(m[1]) ? m[2] : 'letter' } : undefined;
+  };
+  let [from, to] = [0, lines.length];
+  let at: number | undefined;
+  for (const { name, level, n } of asked) {
+    if (level === 3) return {};
+    const signs = !/^\d/.test(n) ? ['letter'] : level === 0 ? ['.'] : level === 2 || at !== undefined ? [')'] : ['.', ')'];
+    let hit = -1;
+    let numbered = false;
+    for (const sign of signs) {
+      if (hit >= 0) break;
+      for (let i = from; i < to; i++) {
+        const x = numberOf(lines[i]);
+        // Of "п 1" and "п а" the article has one kind only.
+        if (x && x.sign !== '.' && sign !== '.') numbered = true;
+        if (x?.sign !== sign) continue;
+        numbered = true;
+        if (x.n === n) {
+          hit = i;
+          break;
+        }
+      }
+    }
+    if (hit < 0) return numbered ? { absent: name } : {};
+    at = hit;
+    const own = numberOf(lines[hit])!.sign;
+    from = hit + 1;
+    const end = lines.findIndex((l, i) => i > hit && i < to && ['.', ...(own === '.' ? [] : [')']), ...(own === 'letter' ? ['letter'] : [])].includes(numberOf(l)?.sign ?? ''));
+    if (end >= 0) to = end;
   }
-  return undefined;
+  return at === undefined ? {} : { at };
 }
 
 function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
@@ -154,13 +222,14 @@ function placeIn(names: ActNames, phrase: string): NamedAct | undefined {
 
 /** "ст 99 закона об исполнительном производстве": the act by its name, the article to be found in its text. */
 function articleOf(names: ActNames, phrase: string): NamedAct | undefined {
-  const m = /^(?:ст(?:ать\p{L}*)?|(гл(?:ав\p{L}*)?)) (\d.*)$/u.exec(phrase);
+  const m = /^(ст(?:ать\p{L}*)?|гл(?:ав\p{L}*)?|разд(?:ел\p{L}*)?) (\d.*)$/u.exec(phrase);
   if (!m) return undefined;
+  const unit = m[1].startsWith('гл') ? 'chapter' : m[1].startsWith('разд') ? 'section' : undefined;
   const words = m[2].split(' ');
   // "ст 5 44 фз": the first number that leaves a name.
   for (let n = 1; n < words.length && /^\d+$/.test(words[n - 1]); n++) {
     const act = lookUp(names, words.slice(n).join(' '));
-    if (act && !act.label) return { ...act, article: words.slice(0, n).join('.'), ...(m[1] ? { unit: 'chapter' as const } : {}) };
+    if (act && !act.label) return { ...act, article: words.slice(0, n).join('.'), ...(unit ? { unit } : {}) };
   }
   return undefined;
 }

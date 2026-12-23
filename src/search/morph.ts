@@ -126,6 +126,11 @@ const PARADIGMS = [
   'ЗЕМЛЯ ЗЕМЛИ ЗЕМЛЕ ЗЕМЛЮ ЗЕМЛЕЙ ЗЕМЛЕЮ ЗЕМЕЛЬ ЗЕМЛЯМ ЗЕМЛЯМИ ЗЕМЛЯХ',
   'ДЕНЬГИ ДЕНЕГ ДЕНЬГАМ ДЕНЬГАМИ ДЕНЬГАХ',
   'СЕСТРА СЕСТРЫ СЕСТРЕ СЕСТРУ СЕСТРОЙ СЕСТРОЮ СЕСТЕР СЕСТРАМ СЕСТРАМИ СЕСТРАХ',
+  'ДЕТИ ДЕТЕЙ ДЕТЯМ ДЕТЬМИ ДЕТЯХ',
+  'ЛЮДИ ЛЮДЕЙ ЛЮДЯМ ЛЮДЬМИ ЛЮДЯХ',
+  'СРЕДА СРЕДЫ СРЕДЕ СРЕДУ СРЕДОЙ СРЕДОЮ СРЕД СРЕДАМ СРЕДАМИ СРЕДАХ',
+  'СРЕДИ',
+  'СЕЛО СЕЛА СЕЛУ СЕЛОМ СЕЛЕ СЕЛ СЕЛАМ СЕЛАМИ СЕЛАХ',
   'КАМЕНЬ КАМНЯ КАМНЮ КАМНЕМ КАМНЕ КАМНИ КАМНЕЙ КАМНЯМ КАМНЯМИ КАМНЯХ',
 ].map((p) => p.split(' '));
 /** "Другом" is "другой" as well. */
@@ -205,6 +210,16 @@ export function alternateStems(word: string, wordStems = stems(word)): Alternate
     }
   }
   return [...out].map(([stem, endings]) => ({ stem, endings }));
+}
+
+/**
+ * "Налогов" is the genitive of "налог", and by its letters the beginning of "налоговый" as well: whether to leave the
+ * adjective out. `known` tells which forms the dictionary of the bank has. "Готов" / "готовый" is one word: no "готами".
+ */
+export function isGenitivePlural(word: string, known: (form: string) => boolean): boolean {
+  if (!/[ОЕ]В$/.test(word)) return false;
+  const noun = word.slice(0, -2);
+  return known(`${word}ОГО`) && ['АМИ', 'ЯМИ'].some((e) => known(noun + e));
 }
 
 /** True when `form` is an alternate stem plus one of its endings. */

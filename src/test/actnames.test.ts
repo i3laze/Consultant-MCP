@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { actNamed, actNamesOf, fromRoman, parseActNames, toRoman } from '../index/actnames.js';
+import { actNamed, actNamesOf, fromRoman, parseActNames, partIn, toRoman } from '../index/actnames.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const base = Base.resolveBaseDir(ROOT) === undefined ? undefined : new Base(ROOT);
@@ -50,6 +50,18 @@ test('Roman numbers of chapters', () => {
   assert.equal(fromRoman('Х'), 10);
 });
 
+test('a part of an article is found where the article numbers its parts', () => {
+  const lines = ['Статья 105. Убийство', '1. Убийство -', 'наказывается', '2. Убийство:', 'а) двух лиц;', 'ж) группой лиц;', '4.1. Иное:', '1) одно;', '2) другое.'];
+  assert.equal(partIn(lines, 'ч 2').at, 3);
+  assert.equal(partIn(lines, 'п ж ч 2').at, 5);
+  assert.equal(partIn(lines, 'ч 2 п ж').at, 5);
+  assert.equal(partIn(lines, 'п 2 ч 4 1').at, 8);
+  assert.equal(partIn(lines, 'ч 15').absent, 'ч 15');
+  assert.equal(partIn(lines, 'п 1 ч 2').absent, 'п 1');
+  assert.deepEqual(partIn(['Статья 1. Одно', 'Абзац.'], 'ч 2'), {});
+  assert.deepEqual(partIn(lines, 'абз 2 ч 1'), {});
+});
+
 test('the act before its article, a part after it, a bare number', { skip: !real }, () => {
   const same = (a: string, b: string): void => assert.deepEqual(actNamed(real!, a), actNamed(real!, b) ?? 'nothing', a);
   same('НК РФ глава 26.2', 'глава 26.2 НК РФ');
@@ -62,5 +74,13 @@ test('the act before its article, a part after it, a bare number', { skip: !real
   same('ПДД 13.9', 'п 13.9 ПДД');
   same('жилищный кодекс', 'жилищный кодекс РФ');
   same('глава X закона о банкротстве', 'глава 10 закона о банкротстве');
+  same('КоАП 12.15 ч 4', 'ч 4 ст 12.15 КоАП');
+  same('УК РФ 228 часть 4', 'часть 4 ст 228 УК РФ');
+  same('ст 30.1 КоАП ч 3', 'ч 3 ст 30.1 КоАП');
+  same('ст 333 ГК РФ уменьшение неустойки', 'ст 333 ГК РФ');
+  same('снижение неустойки по ст 333 ГК', 'ст 333 ГК');
+  assert.equal(actNamed(real!, 'п ж ч 2 ст 105 УК РФ')?.unmatched, 'п ж ч 2');
+  assert.deepEqual([actNamed(real!, 'НК РФ раздел VI')?.unit, actNamed(real!, 'раздел III ГК РФ')?.article], ['section', '3']);
+  for (const q of ['ст 333 ГК РСФСР снижение', 'ст 10 и ст 333 ГК РФ', 'договор', 'срок', 'связь', 'отпуск 28 дней']) assert.equal(actNamed(real!, q), undefined, q);
   assert.equal(actNamed(real!, 'трудовой кодекс 2026'), undefined);
 });

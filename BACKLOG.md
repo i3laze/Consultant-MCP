@@ -70,6 +70,12 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - «Гражданин» with «граждан», «ребенок» with «дети» - 179c. Different stems; name both with |.
 - A ruling that passed the complaint on but is titled as a refusal (ARB 890297) - 179c. The title is an error of the database.
 - The role word in `party` for cases without recorded participants - 179c. The description says that not every case has them.
+- A person who is no judge among the judges of a card, a woman judge written as a man, a decision under the title of another - 91c2. Errors of the
+  database; `judges_note` warns when there are more names than a usual bench.
+- The court area of a magistrate - 91c2. The database has the office only; `first_court_note` says so.
+- «29н» below the orders of other ministries with the same words in their names, ПП 354 below the act that applies it - 8868. Both are on the first page.
+- `act_hint` for the acts beyond the page, a section of a code whose name leads to another of its parts («НК РФ раздел VI») - 8868. The note names the reason.
+- A shorter `word_forms` - 6511. It shows what was searched.
 - An overturned decision whose card has no status, only a note of the editors (SOCN 1815156); an overturning act overturned itself - d016. One case
   each; errors or delays of the database, and the notes are shown in the card.
 - A sign that a question is not a legal one, by-laws named in `law_hint` - 18ae. Nothing tells the one, and the others were beside the point in 7 of 20.
@@ -81,7 +87,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
 - `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
-- A mark on a consultation whose norm has changed since - 2728, 1863. No field tells it. A reminder (`old_answers`) was taken out again - 18ae: it came with
+- A mark on a consultation whose norm has changed since - 2728, 1863, 6511. No field tells it, but the notes of the article it links to do: measured on 150 answers,
+  33 had such an article, 30 of the 45 older than the current year, 3 of the 105 newer; 4 of 5 answers that misled an agent are caught. 0.1 s per answer, up to 3.5 s for the first search on a subject. A reminder (`old_answers`) was taken out again - 18ae: it came with
   every search and said nothing of the answer at hand.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.

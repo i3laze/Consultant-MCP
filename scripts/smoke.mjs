@@ -147,6 +147,9 @@ await call('search', { party: 'Норильский никель', limit: 1 }, (
   const card = await call('get_card', { bank: 'AMS', id: firstId(one) }, () => true);
   const judge = /"judges": \[\s*"([^"]+)"/.exec(card)?.[1];
   if (judge) await call('search', { judge, banks: ['AMS'], limit: 1 }, (t) => total(t) > 0 && t.includes(judge));
+  await call('search', { judge, banks: ['AMS'], overturned: true, limit: 1 }, (t) => /"total"/.test(t));
+  await call('search', { first_court: 'Арбитражный суд города Москвы', banks: ['AMS'], limit: 1 }, (t) => total(t) > 100000);
+  await call('search', { title: 'об автомобильных дорогах', limit: 1 }, (t) => t.includes('N 257-ФЗ'));
   await call('search', { first_court: 'Перовский районный', outcome: 'частично', limit: 1 }, (t) => total(t) > 0 && t.includes('"first_court"'));
 }
 // By category and outcome of a dispute, and by subject; each condition narrows.
@@ -173,6 +176,7 @@ await call('get_card', { bank: 'MARB', id: 2926185 }, (t) => t.includes('/ARB/88
 await call('get_card', { bank: 'AZS', id: 210883 }, (t) => t.includes('/ARB/865731'));
 // The old fee of a point is its own: that of contracts was one sum of 6 000 for everybody.
 await call('get_editions', { bank: 'LAW', id: 538093, article: '333.21', since: '2024-09-08', until: '2024-09-08' }, (t) => /"paragraph": \d+,\s*"now": "для физических лиц - 15 000 рублей;"/.test(t));
+await call('get_card', { bank: 'AZS', id: 216195 }, (t) => t.includes('/ARB/883636'));
 await call('get_card', { bank: 'KSOJ002', id: 14153 }, (t) => t.includes('"overturned_by"') && t.includes('/ARB/658293'));
 await call('get_card', { bank: 'PAS', id: 691801 }, (t) => t.includes('"status_reason"') && t.includes('А60-21969/2021'));
 // An article of a large code in one call; the penalty of a new part is no change of another part; a chapter; a point.

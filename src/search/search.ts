@@ -5,7 +5,7 @@ import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import type { DeltaIndex } from '../index/delta.js';
 import type { PostingIndex } from '../index/postings.js';
 import { indexOf, type BankIndex } from './bankindex.js';
-import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
+import { alternateForm, alternateStems, isGenitivePlural, sameLexeme, stems } from './morph.js';
 import { packDate } from './requisites.js';
 import { TopHits, type Keep } from './tophits.js';
 
@@ -309,6 +309,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
           };
           for (const k of words.keysWithPrefix(prefix, MAX_STEM_FORMS)) accept(k.key);
           for (const k of delta?.keysWithPrefix(prefix, MAX_STEM_FORMS) ?? []) if (k.documents > 0) accept(k.key);
+          if (isGenitivePlural(word, (f) => keys.has(f))) for (const form of [...keys.keys()]) if (form !== word && form.startsWith(word)) keys.delete(form);
           // A fleeting vowel: убыток → убытка, убытков → убыток.
           for (const alt of alternateStems(word, wordStems)) {
             const altPrefix = encodeKey(alt.stem);
@@ -401,7 +402,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
         else words.tally(key, want, into);
       }
     }
-    const amending = amendingTitles(words, req);
+    const amending = amendingTitles(words, req, groupKeys, wanted);
     const acts = mainActs(idx, req);
     for (const id of candidates) {
       let score = req.scope === 'title' ? 1 : Math.log2(1 + counts[id]);
@@ -440,7 +441,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     starts = paragraphStarts(words, delta, near);
   }
 
-  const amending = amendingTitles(words, req);
+  const amending = amendingTitles(words, req, groupKeys, wanted);
   const acts = mainActs(idx, req);
   // The title of a decision retells the whole case, and a repealed act is not what a question is about.
   const named = isCourtBank(bank.name) ? undefined : namedByTitle(idx, req, groupKeys, (id) => want(id) && !notInForce.has(id));
@@ -507,9 +508,10 @@ const MAX_COUNTED = 64;
 /**
  * A title search for an act should put the act itself above the acts that amend it
  * («О внесении изменений в Закон "О массовых мероприятиях"»), unless the query asks for amendments:
- * the documents to lower, or undefined.
+ * the documents to lower, or undefined. A law that also amends others («Об автомобильных дорогах ... и о внесении
+ * изменений в отдельные законодательные акты») has the words asked for before those: it is the act itself.
  */
-function amendingTitles(words: PostingIndex, req: SearchRequest): IdSet | undefined {
+function amendingTitles(words: PostingIndex, req: SearchRequest, asked: Buffer[][], candidates: IdSet): IdSet | undefined {
   if (req.scope !== 'title') return undefined;
   if (req.groups.some((g) => g.some((w) => AMENDING_STEMS.some((s) => normalize(w).startsWith(s))))) return undefined;
   const holding = (forms: string[]): IdSet => {
@@ -522,9 +524,22 @@ function amendingTitles(words: PostingIndex, req: SearchRequest): IdSet | undefi
   const bringing = holding(BRINGING_IN);
   const ids = new IdSet();
   for (const form of AMENDING_FORMS) {
-    for (const id of words.lookup(encodeKey(form)!).ids) if (bringing.has(id) || !approving.has(id) || !approved.has(id)) ids.add(id);
+    for (const id of words.lookup(encodeKey(form)!).ids) if (bringing.has(id) || !approving.has(id) || !approved.has(id)) if (candidates.has(id)) ids.add(id);
   }
-  return ids;
+  if (!ids.size) return ids;
+  const first = (keys: Buffer[]): Map<number, number> => {
+    const out = new Map<number, number>();
+    for (const key of keys) {
+      const { ids: found, positions } = words.lookup(key, true, (id) => ids.has(id));
+      found.forEach((id, i) => out.set(id, Math.min(out.get(id) ?? Infinity, positions![i][0] ?? Infinity)));
+    }
+    return out;
+  };
+  const amends = first(AMENDING_FORMS.map((f) => encodeKey(f)!));
+  const wordsAsked = asked.map(first);
+  const out = new IdSet();
+  for (const id of ids) if (!wordsAsked.every((g) => (g.get(id) ?? Infinity) < (amends.get(id) ?? 0))) out.add(id);
+  return out;
 }
 
 /**

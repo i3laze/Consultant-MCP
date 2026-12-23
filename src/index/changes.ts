@@ -52,6 +52,8 @@ export interface UnitChange {
   now: Line[];
   /** Number of each part of the later text in the earlier one; a new part is not here. */
   parts?: Map<string, string>;
+  /** Of an act without articles whose annexes are compared each with itself. */
+  annexed?: true;
 }
 
 const clean = (p: string): string => p.replace(/\s+/g, ' ').trim();
@@ -65,16 +67,21 @@ const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
 /** "7.", "7.1.", "2)", and "7(4)." of a point put in later. */
 const PART = /^(\d+(?:[.-]\d+)*(?:\(\d+(?:\.\d+)*\))?)[.)]\s/;
 
+/** "3.34 "Движение автобусов запрещено".": a row of an annex, its number without a sign after it. */
+const ROW = /^(\d+(?:\.\d+)+)\s(?=["«]|[А-ЯЁ][а-яё])/;
+
 /** "Примечания. 1. В настоящей статье ...", "Примечание. ...": the notes of an article have numbers of their own. */
 const REMARKS = /^Примечани[ея](?!\p{L})[\s.:]*(?:(\d+(?:\.\d+)*)\.\s)?/iu;
 /** "7) утратил силу. - Федеральный закон от ... N ...": the editors name the act in the text itself. */
 const NAMES_ITS_ACT = /(?:утратил|исключен|отменен)\p{L}*(?!\p{L}).*\sN\s/iu;
+/** The same, when it is all there is: "Исключен с 1 января 2027 года. - Постановление Правительства РФ от ... N 835". */
+const GONE_BY_ACT = /^(?:\S+\s)?(?:утратил|исключен|отменен)[^.]*\.\s-\s.*\sN\s/iu;
 
 const actsIn = (text: string): string[] => [...text.matchAll(ACT)].map((m) => `от ${m[1]} N ${m[2].replace(/\.$/, '')}`);
 /** "7.30.1", "7.30-1" and "7 30 1" are the same number. */
 export const unitKey = (n: string): string => n.toUpperCase().replace(/[\s.-]+/g, '-').replace(/^-|-$/g, '');
 /** What must differ for a change: letters and digits; signs only between digits ("1,5" is not "15"). */
-const essence = (s: string): string => s.toLowerCase().replace(/(\d)[^\p{L}\p{N}]+(?=\d)/gu, '$1.').replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, '');
+const essence = (s: string): string => s.toLowerCase().replace(/(?<=\d) (?=\d{3}(?!\d))/g, '').replace(/(\d)[^\p{L}\p{N}]+(?=\d)/gu, '$1.').replace(/[^\p{L}\p{N}.]+|\.(?!\d)|(?<!\d)\./gu, '');
 
 /** The note under the heading of an annex; it is kept apart from the text. */
 const AMENDED = /^Список изменяющих документов/i;
@@ -120,6 +127,11 @@ export function actText(paragraphs: string[], notes: Map<number, string> = new M
     let part = '';
     let point = '';
     let remarks = '';
+    // A list whose points end with ";" is over after the one that ends with "."; what follows belongs to the part again.
+    let list = false;
+    let above = '';
+    // The section of an annex its rows belong to: "3. Запрещающие знаки".
+    let open = '';
     const inArticle = number !== '' && !/^Приложение/.test(number);
     for (let i = from; i < to; i++) {
       const text = clean(paragraphs[i]);
@@ -134,15 +146,25 @@ export function actText(paragraphs: string[], notes: Map<number, string> = new M
         if (above && actsIn(text).length) above.acts = [...(above.acts ?? []), ...actsIn(text)];
         continue;
       }
-      const numbered = PART.exec(text);
+      const numbered = PART.exec(text) ?? (inArticle ? null : ROW.exec(text));
       const remark = inArticle ? REMARKS.exec(text) : null;
       let head: Line['head'];
       if (remark) {
         remarks = 'примечание ';
         [part, point] = [`${remarks}${remark[1] ?? ''}`.trim(), ''];
-      } else if (numbered && text[numbered[1].length] === '.') {
+      } else if (numbered && text[numbered[1].length] === ' ') {
+        // What follows the rows belongs to their section: "3" for "3.34".
+        const section = numbered[1].split('.')[0];
+        unit.lines.push({ text, at: i, part: numbered[1], head: 'part', ...(annex ? { annex: unitKey(annex.number) } : {}) });
+        [part, point, list, above] = [open === section ? section : '', '', false, text];
+        continue;
+      } else if (numbered && text[numbered[1].length] !== ')') {
         [part, point, head] = [remarks + numbered[1], '', 'part'];
+        if (/^\d+$/.test(numbered[1])) open = numbered[1];
       } else if (numbered) [point, head] = [numbered[1], 'point'];
+      else if (point && list && above.endsWith('.') && /^[А-ЯЁ]/.test(text)) point = '';
+      list = !!point && (list || text.endsWith(';'));
+      above = text;
       unit.lines.push({ text, at: i, part, ...(point ? { point } : {}), ...(head ? { head } : {}), ...(annex ? { annex: unitKey(annex.number) } : {}) });
     }
   }
@@ -212,15 +234,26 @@ export function narrow(text: ActText, scope: Scope): ActText {
 
 /** Acts the notes name for the first time; else those of the notes under the changed paragraphs: a law amends an article twice. */
 function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: Line[]): string[] {
-  const fresh = [...now.acts].filter((a) => !old?.acts.has(a));
+  const told = (lines: Line[], how: RegExp): string[] => lines.flatMap((l) => (how.test(l.text) ? actsIn(l.text) : []));
+  const inPlace = told(added, GONE_BY_ACT).filter((a) => !told(gone, GONE_BY_ACT).includes(a) && !old?.acts.has(a));
+  const fresh = [...new Set([...[...now.acts].filter((a) => !old?.acts.has(a)), ...(old ? inPlace : [])])];
   if (fresh.length || !old) return fresh;
-  const before = new Set(gone.flatMap((l) => l.acts ?? []));
-  const noted = [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
-  if (noted.length) return noted;
-  const told = (lines: Line[]): string[] => lines.flatMap((l) => (NAMES_ITS_ACT.test(l.text) ? actsIn(l.text) : []));
-  const earlier = new Set(told(gone));
-  return [...new Set(told(added))].filter((a) => !earlier.has(a));
+  // An act that amended these paragraphs before counts when more notes name it now.
+  const times = (lines: Line[], act: string): number => lines.filter((l) => l.acts?.includes(act)).length;
+  const noted = [...new Set(added.flatMap((l) => l.acts ?? []))];
+  const first = noted.filter((a) => !times(gone, a));
+  if (first.length) return first;
+  const more = noted.filter((a) => times(added, a) > times(gone, a));
+  if (more.length) return more;
+  const earlier = new Set(told(gone, NAMES_ITS_ACT));
+  return [...new Set(told(added, NAMES_ITS_ACT))].filter((a) => !earlier.has(a));
 }
+
+/** The text of a paragraph without its number, or the word before a note of an article. */
+const bodyOf = (text: string): string => {
+  const body = text.replace(REMARKS, '').replace(PART, '');
+  return body === text ? text.replace(ROW, '') : body;
+};
 
 /** Unmatched parts of both texts more than this, multiplied, are not compared by their likeness. */
 const MOST_COMPARED = 10_000;
@@ -231,7 +264,8 @@ const TELLING = 20;
 function alignParts(old: Line[], now: Line[]): Map<string, string> {
   const heads = (lines: Line[]): Map<string, string> => {
     const out = new Map<string, string>();
-    for (const l of lines) if (!out.has(l.part)) out.set(l.part, l.text.replace(PART, ''));
+    // "Примечания:" alone is no text of a note.
+    for (const l of lines) if (!out.has(l.part) && bodyOf(l.text)) out.set(l.part, bodyOf(l.text));
     return out;
   };
   const before = heads(old);
@@ -413,6 +447,15 @@ function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; pa
     const [a, b] = [gone.filter((l) => l.part === q), added.filter((l) => l.part === p)];
     if (a.length && b.length) settle(movedLines(old.filter((l) => l.part === q), now.filter((l) => l.part === p), a, b, (l) => !AMOUNT.test(l.text) || l.text.length >= LONG_LINE));
   }
+  // "Примечание. ..." has become "1. ..." when a second note came: the note is the same.
+  const isNoteText = (l: Line): boolean => l.part.startsWith('примечание');
+  const sameNotes = new Set<Line>();
+  for (const l of added.filter(isNoteText)) {
+    const was = gone.find((w) => isNoteText(w) && !sameNotes.has(w) && essence(bodyOf(w.text)) === essence(bodyOf(l.text)));
+    if (was) sameNotes.add(l).add(was);
+    else if (!bodyOf(l.text)) sameNotes.add(l);
+  }
+  settle(sameNotes);
   // A heading over the next points is counted to the point before it, whichever that is.
   settle(movedLines(old, now, gone, added, (l) => !AMOUNT.test(l.text) && !/[.;:,]$/.test(l.text)));
   // A part put in before the last lines of another takes them over: several equal lines at the end of both are the same ones.
@@ -438,9 +481,24 @@ function difference(old: Line[], now: Line[]): { gone: Line[]; added: Line[]; pa
   return { gone: [...gone.filter(real), ...blocks[0]].sort(inOrder), added: [...added.filter(real), ...blocks[1]].sort(inOrder), parts };
 }
 
+/** An act without articles, each annex apart: rows of different annexes have the same numbers. */
+function byAnnex(before: ActText, after: ActText): [ActText, ActText] {
+  const whole = (t: ActText): UnitText | undefined => (t.size === 1 && t.get('')?.annexes?.size ? t.get('') : undefined);
+  const [old, now] = [whole(before), whole(after)];
+  if (!old || !now) return [before, after];
+  const split = (u: UnitText): ActText => {
+    const out: ActText = new Map([['', { ...u, lines: u.lines.filter((l) => !l.annex) }]]);
+    for (const [key, { number, acts }] of u.annexes!) out.set(number, { ...u, acts, lines: u.lines.filter((l) => l.annex === key) });
+    return out;
+  };
+  return [split(old), split(now)];
+}
+
 /** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
-export function compareTexts(before: ActText, after: ActText): UnitChange[] {
+export function compareTexts(wholeBefore: ActText, wholeAfter: ActText): UnitChange[] {
   const out: UnitChange[] = [];
+  const [before, after] = byAnnex(wholeBefore, wholeAfter);
+  const annexed = after !== wholeAfter ? { annexed: true as const } : {};
   for (const [number, now] of after) {
     const old = before.get(number);
     const { gone, added, parts } = old ? difference(old.lines, now.lines) : { gone: [], added: now.lines, parts: undefined };
@@ -452,10 +510,11 @@ export function compareTexts(before: ActText, after: ActText): UnitChange[] {
       was: gone,
       now: added,
       ...(parts ? { parts } : {}),
+      ...annexed,
     });
   }
   for (const [number, old] of before) {
-    if (!after.has(number) && old.lines.length) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [] });
+    if (!after.has(number) && old.lines.length) out.push({ number, kind: 'removed', acts: [], was: old.lines, now: [], ...annexed });
   }
   return out;
 }
@@ -554,12 +613,26 @@ const OTHER_PART = 0.8;
 /** Points of one part under different numbers. */
 const OTHER_POINT = 0.6;
 
+/** "от 200 001 рубля до 1 000 000 рублей - ...": the bounds of a step of a scale, as they are written. */
+function stepOf(text: string): string[] | undefined {
+  const m = /^(?:\d+\)\s)?(?:(?:от|свыше|более)\s([\d ]*\d)\D{0,40}?)?(?:до\s([\d ]*\d))?(?=\D)/i.exec(text.slice(0, 120));
+  if (!m || (!m[1] && !m[2])) return undefined;
+  // "Свыше 1 000 000" and "от 1 000 001" are one bound.
+  return [m[1], m[2]].map((n) => (n ? String(Math.floor(Number(n.replace(/ /g, '')) / 10)) : ''));
+}
+/** Steps of a scale that was cut anew are not each other's earlier text, however alike they read. */
+function otherStep(a: string, b: string): boolean {
+  const [x, y] = [stepOf(a), stepOf(b)];
+  if (!x || !y) return false;
+  return !x.some((n, i) => n !== '' && n === y[i]);
+}
+
 /**
  * The changed paragraphs, old and new side by side, long ones cut to the words that differ. A paragraph is set against one
  * of the same part only: the penalty of a new part is not the penalty of another one raised. A renumbered part keeps its text.
  */
 export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, max: number): ChangedParagraph[] {
-  const body = (l: Line): string => l.text.replace(PART, '');
+  const body = (l: Line): string => bodyOf(l.text);
   const mate = new Map<Line, Line>();
   const taken = new Set<Line>();
   const pair = (now: Line, was: Line | undefined): void => {
@@ -570,7 +643,7 @@ export function changedParagraphs(c: Pick<UnitChange, 'was' | 'now' | 'parts'>, 
   /** The likest of all pairs first: an inserted paragraph must not take the old text of the next one. */
   const pairUp = (now: Line[], was: Line[], least: number): void => {
     if (now.length * was.length > MOST_COMPARED) return;
-    const pairs = now.flatMap((n) => was.map((w) => ({ n, w, s: likeness(body(w), body(n)) }))).filter((p) => p.s >= least);
+    const pairs = now.flatMap((n) => was.map((w) => ({ n, w, s: likeness(body(w), body(n)) }))).filter((p) => p.s >= least && !otherStep(p.w.text, p.n.text));
     for (const { n, w } of pairs.sort((x, y) => y.s - x.s)) if (!mate.has(n) && !taken.has(w)) pair(n, w);
   };
   for (const l of c.now) if (l.block !== undefined) pair(l, c.was.find((w) => w.block === l.block));

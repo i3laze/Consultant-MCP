@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alternateForm, alternateStems, inflectable, isInflection, sameLexeme, stems } from '../search/morph.js';
+import { alternateForm, alternateStems, inflectable, isInflection, sameLexeme, stems, isGenitivePlural } from '../search/morph.js';
 
 // Pure functions: no database needed.
 
@@ -67,6 +67,15 @@ test('-ень loses its vowel in the other cases', () => {
   const joins = (word: string, form: string): boolean => alternateForm(form, alternateStems(word));
   for (const [w, f] of [['ПЕРЕЧЕНЬ', 'ПЕРЕЧНЯ'], ['ПЕРЕЧНЯ', 'ПЕРЕЧЕНЬ'], ['УРОВЕНЬ', 'УРОВНЕМ'], ['УРОВНЯ', 'УРОВЕНЬ']]) assert.ok(joins(w, f), `${w} -> ${f}`);
   assert.ok(!joins('ПЕРЕЧЕНЬ', 'ПЕРЕЧНЫЙ'));
+});
+
+test('taxes are not the adjective, children and people have all their cases', () => {
+  const tax = new Set(['НАЛОГОВОГО', 'НАЛОГАМИ']);
+  assert.ok(isGenitivePlural('НАЛОГОВ', (f) => tax.has(f)));
+  assert.ok(!isGenitivePlural('ГОТОВ', (f) => f === 'ГОТОВОГО'));
+  assert.ok(!isGenitivePlural('ИВАНОВ', () => false));
+  for (const [w, f] of [['ДЕТИ', 'ДЕТЬМИ'], ['ЛЮДЬМИ', 'ЛЮДЕЙ'], ['СЕЛ', 'СЕЛО']]) assert.ok(sameLexeme(w, f), `${w} -> ${f}`);
+  for (const [w, f] of [['СРЕДА', 'СРЕДИ'], ['СРЕДИ', 'СРЕДЫ'], ['СЕЛО', 'СЕЛЬ']]) assert.ok(!sameLexeme(w, f), `${w} -> ${f}`);
 });
 
 test('a letter is not to write, frequent is not a part', () => {

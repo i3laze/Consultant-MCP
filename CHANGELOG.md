@@ -11,14 +11,17 @@ write only significant changes, as a chat using the server would notice them, no
   that very act in the edition in force, with the paragraph of the article. 56 thousand such names come with the database. Also short names
   («ГК РФ», «КоАП», «УСН», «аренда»), an article of a law by its name («статья 99 закона об исполнительном производстве») and an article
   whose point is not in the list («п. 2 ст. 1064 ГК РФ», with a note). In any order («НК РФ глава 26.2», «КоАП 20.1», «ст 105 ч 2 УК»), and
-  chapters with Roman numbers («глава 3 закона о защите прав потребителей»).
+  chapters with Roman numbers («глава 3 закона о защите прав потребителей»), sections («раздел III ГК РФ»), and an article of a code with the
+  subject after it («ст 333 ГК РФ уменьшение неустойки»). The part asked for is found in the article, or the note says the article has none.
 - `judge` and `first_court` in `search`: court decisions by the judge who made them and by the court where the case began, together with
-  `dispute`, `outcome` and the rest; `vocabulary` lists both.
+  `dispute`, `outcome` and the rest; `vocabulary` lists both. Several judges = all of them in one bench; a court is found under the name people
+  give it («Арбитражный суд города Москвы», «Перовский районный суд г. Москвы»); when nothing is recorded under a name, `nearest_names` lists the names like it.
+- `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
 - `editions` compares every part of an article with itself, also after renumbering: it no longer misses a change when the old sentence
   still stands in another part (fines in ст. 12.15 and 12.16 КоАП). It compares annexes too, those of government rules («приложение 1(1)»)
   included, names the acts that amended them, and shows a changed stretch of a table with its rows. Fees and fines of one point («2)») are never
   set against those of another, the notes of an article are told from its parts, an act named only in the text («утратил силу. - …») is
-  given in `amended_by`, and `current_as_of` says up to what day changes are known.
+  given in `amended_by`, steps of a scale that was cut anew are not paired, rows of annexes (the signs of the ПДД) are known by their numbers, and `current_as_of` says up to what day changes are known.
 - `validity_note`: an act formally in force whose notes say it is not applied or loses force on a day to come. The status of a document
   stands in every part of it that is read, not only in the card. Also an act whose term is limited («действие ограничено 1 января 2027 года»).
 - `act_hint` in a title search that found no act in force: its name may use another word («предоставление» for «оказание»).
@@ -26,17 +29,18 @@ write only significant changes, as a chat using the server would notice them, no
   not hold every word of it («Муж не платит алименты» gives «Как заставить платить алименты на детей?»).
 - Short nouns are found in every case: «суд» also finds «суда», «муж» finds «мужья»; «перечень» finds «перечня», «день» finds «дня».
   «Время» finds «времени», «имя» finds «имени», «земля» finds «земель», «деньги» finds «денег». «Мать», «пеня», «брат», «судей», «часто», «купить» and a dozen more no longer bring other
-  words («мат», «пена», «брать», «суд», «часть», «купля»).
+  words («мат», «пена», «брать», «суд», «часть», «купля»), and «налогов», «исков», «грузов» no longer bring «налоговый», «исковой», «грузовой».
 - A title search puts the act above the decisions about it, also when the title names only a part of the act («Правила содержания общего
   имущества» gives the постановление N 491), treats rulings of a plenum as acts, puts letters about an act, acts that only amend others, drafts, acts of regions, repealed and long untouched acts lower
-  (unless the title asks for them: «проект …», «о внесении изменений …», the whole name of a letter), and names the word that leaves it empty (`without_word`).
+  (unless the title asks for them: «проект …», «о внесении изменений …», the whole name of a letter or of a repealed act). A law that also amends others («Об автомобильных
+  дорогах … и о внесении изменений …») is no longer put below. The search also names the word that leaves it empty (`without_word`).
 - `party` takes a number with a role («7708503727 истец», «7708503727 третье лицо»), `number` takes «N 29н».
 - `vocabulary field=term` no longer shows the definition of another term.
 - `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in
   force is marked in every kind of answer.
-- `links` of a new edition names the earlier editions that have more links (`earlier_editions`), also of the rulings of plenums.
+- `links` of a new edition names the earlier editions that have more links (`earlier_editions`), also of the rulings of plenums and of an article whose heading was reworded.
 - `overturned_by` in the card of an overturned court decision and wherever its text is read: a link to the act that overturned it, when that act is in the database;
-  also for decisions of УФАС.
+  also for decisions of УФАС and for numbers such as 304-ЭС25-9600(1,2).
 - `card` with `items` marks an edition that has ended or is not yet in force.
 - `editions` finds points such as 7(4) and 2.1.1(2).
 - A date that does not exist, or one not written YYYY-MM-DD, is an error.

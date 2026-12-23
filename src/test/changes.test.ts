@@ -126,6 +126,31 @@ test('the line left in the place of a paragraph is a note, not a text', () => {
   assert.deepEqual(compareTexts(actText(['Статья 1. Вычет', 'Первый.']), actText(['Статья 1. Вычет', 'Первый.', 'Абзац исключен. - Федеральный закон от 29.12.2000 N 166-ФЗ.'])), []);
 });
 
+test('steps of a scale cut anew are not set against each other', () => {
+  const [change] = compareTexts(
+    actText(['Статья 1. Пошлина', 'до 100 000 рублей - 400 рублей;', 'от 200 001 рубля до 1 000 000 рублей - 5 200 рублей плюс 1 процент;']),
+    actText(['Статья 1. Пошлина', 'до 100 000 рублей - 4000 рублей;', 'от 10 000 001 рубля до 50 000 000 рублей - 325 000 рублей плюс 1 процент;']),
+  );
+  assert.deepEqual(changedParagraphs(change, 500).map((p) => [p.was?.slice(0, 12), p.now?.slice(0, 12)]).sort(), [['до 100 000 р', 'до 100 000 р'], ['от 200 001 р', undefined], [undefined, 'от 10 000 00']].sort());
+});
+
+test('a note that got a number, a paragraph after a list, a number written together', () => {
+  const [change] = compareTexts(actText(['Статья 1. Штраф', '1. Одно - 6 000 рублей.', 'Примечание. За нарушение отвечают как юридические лица.']), actText(['Статья 1. Штраф', '1. Одно - 6000 рублей.', 'Примечания:', '1. За нарушение отвечают как юридические лица.', '2. Новое.']));
+  assert.deepEqual([change.was, change.now.map((l) => l.text)], [[], ['2. Новое.']]);
+  const list = actText(['Статья 1. Работа', 'Допускается:', '1) первое;', '2) второе.', 'Продолжительность не более 4 часов.']).get('1')!.lines;
+  assert.deepEqual(list.map((l) => l.point), [undefined, undefined, '1', '2', undefined]);
+});
+
+test('rows of an annex are known by their numbers, each annex is compared with itself', () => {
+  const act = (rows: string[], other: string) => actText(['1. Правила.', 'Приложение 1', 'Знаки', ...rows, 'Приложение 2', 'Строки', other]);
+  const changes = compareTexts(
+    act(['3.10 "Движение пешеходов запрещено".', '3.33 "Движение с грузом запрещено".'], '3.10 "Старое".'),
+    act(['3.10 "Движение пешеходов запрещено". Запрещается и иное.', '3.33 "Движение с грузом запрещено".', '3.34 "Движение автобусов запрещено".'], '3.10 "Старое".'),
+  );
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changedParagraphs(changes[0], 500).map((p) => [p.part, p.was?.slice(0, 20), p.now?.slice(0, 20)]), [['3.10', '3.10 "Движение пешех', '3.10 "Движение пешех'], ['3.34', undefined, '3.34 "Движение автоб']]);
+});
+
 test('points put in later have a number in brackets', () => {
   const text = actText(['7. Общее', '7(4). Новое', 'абзац', '8. Иное']);
   assert.deepEqual([...narrow(text, parseScope('7(4)')).values()].map((u) => u.lines.map((l) => l.at)), [[1, 2]]);
