@@ -116,8 +116,16 @@ function definitionScore(paragraph: string, matchers: Matcher[]): number {
   return best;
 }
 
+/** The editors add the field to a name: "Конфликт интересов на государственной службе" is «конфликт интересов» in the act. */
+const FIELD_OF_TERM = /^(\S+(?:\s+\S+)*?)\s+(?:на|в|во|по|при|для|о|об)\s/iu;
+
 /** The paragraph that defines the term, or undefined when none looks like it: a likely one is worse than none. */
 export function definitionIn(paragraphs: string[], term: string): number | undefined {
+  const short = FIELD_OF_TERM.exec(term)?.[1];
+  return definitionOf(paragraphs, term) ?? (short ? definitionOf(paragraphs, short) : undefined);
+}
+
+function definitionOf(paragraphs: string[], term: string): number | undefined {
   const matchers = wordsOf(term).map(formsOf);
   let found: number | undefined;
   let best = 0;

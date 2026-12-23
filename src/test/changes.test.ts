@@ -92,3 +92,18 @@ test('articles and chapters of one question, and which of them the text has', ()
   assert.deepEqual(parseScope('главы 26.2 и 26.5; статья 145'), { articles: ['145'], chapters: ['26-2', '26-5'] });
   assert.deepEqual(present(actText(AFTER), parseScope('2.1, 77, глава 1, глава 8')), ['2.1', 'глава 1']);
 });
+
+test('a point that now reads as another one of the article did not go away', () => {
+  const before = actText(['Статья 1. Счет', '1. Состав:', '1) количество товара;', '2. Сводный счет:', '1) количество товара.']);
+  const after = actText(['Статья 1. Счет', '1. Состав:', '1) количество товара;', '2. Сводный счет:', '1) количество товара;', '2) цена.']);
+  const [change] = compareTexts(before, after);
+  assert.deepEqual([change.was, change.now.map((l) => l.text)], [[], ['2) цена.']]);
+});
+
+test('a law that amended the article before is named by the note under the paragraph', () => {
+  const note = '(в ред. Федерального закона от 28.11.2025 N 425-ФЗ)';
+  const old = '(в ред. Федерального закона от 27.07.2010 N 229-ФЗ)';
+  const both = '(в ред. Федеральных законов от 27.07.2010 N 229-ФЗ, от 28.11.2025 N 425-ФЗ)';
+  const [change] = compareTexts(actText(['Статья 1. Счет', '1. Первый.', note, '2. Утверждает Правительство.', old]), actText(['Статья 1. Счет', '1. Первый.', note, '2. Утверждает служба.', both]));
+  assert.deepEqual(change.acts, ['от 28.11.2025 N 425-ФЗ']);
+});

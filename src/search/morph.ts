@@ -21,6 +21,40 @@ const VERB = [
   'ИТЬ', 'АТЬ', 'ЯТЬ', 'ЕТЬ', 'УТЬ', 'ЫТЬ',
 ];
 
+/** Endings that verbs and names share: "требую" and "статью", "плати" and "статьи". */
+const SHARED = new Set(['У', 'Ю', 'И', 'Й', 'Ь', 'ЕМ', 'ИМ']);
+/** "Судья", "семья", "соглашенье": not endings of a word without the soft sign ("суд", "семь"). */
+const SOFT = new Set(['ЬЯ', 'ЬЕ', 'ЬИ', 'ЬЮ', 'ЬЯМ', 'ЬЯМИ', 'ЬЯХ', 'ЬЕВ']);
+/** Nouns in -ие and -ия. */
+const NOUN_IE = new Set(['ИЯ', 'ИЮ', 'ИИ', 'ИЕМ', 'ИЯМ', 'ИЯМИ', 'ИЯХ', 'ИЕВ']);
+/** Full adjectives. */
+const FULL = new Set(['ЫЙ', 'ОЕ', 'ЕЕ', 'АЯ', 'ЯЯ', 'ЫЕ', 'ЫХ', 'ИХ', 'ЫМ', 'ИМ', 'ЫМИ', 'ИМИ', 'ОГО', 'ЕГО', 'ОМУ', 'ЕМУ', 'УЮ', 'ЮЮ', 'ОЙ', 'ЕЙ']);
+/** After these letters an adjective has -ий, -ие instead of -ый, -ые. */
+const I_FOR_Y = /[ГКХЖШЧЩ]$/;
+
+const isVerbal = (ending: string): boolean => ending.endsWith('СЯ') || ending.endsWith('СЬ') || (VERBAL.has(ending) && !SHARED.has(ending));
+const VERBAL = new Set(VERB);
+
+/** Whether one word can have both endings after this stem: "верн-уть" is not "верн-ый", "плат-ит" is not "плат-а". */
+export function samePattern(stem: string, a: string, b: string): boolean {
+  if (a === b) return true;
+  const verbs = Number(isVerbal(a)) + Number(isVerbal(b));
+  if (verbs === 2) return true;
+  if (verbs === 1) {
+    const other = isVerbal(a) ? b : a;
+    // "требу-я", "возвраща-я".
+    return SHARED.has(other) || (other === 'Я' && VOWEL.includes(stem[stem.length - 1]));
+  }
+  if (SOFT.has(a) || SOFT.has(b)) return pair(a, b, (x, y) => SOFT.has(x) && (SOFT.has(y) || y === 'ЕЙ' || (x === 'ЬЮ' && (y === 'Ь' || y === 'И'))));
+  if (NOUN_IE.has(a) || NOUN_IE.has(b)) return pair(a, b, (x, y) => NOUN_IE.has(x) && (NOUN_IE.has(y) || y === 'ИЕ' || y === 'ИЙ'));
+  // "предложен-ие" is not "предложен-ы", "тяжк-ие" is "тяжк-и".
+  if (!I_FOR_Y.test(stem)) {
+    if (pair(a, b, (x, y) => (x === 'ИЕ' || x === 'ИЙ') && y !== 'ИЕ' && y !== 'ИЙ' && !(FULL.has(y) && !y.startsWith('Ы')))) return false;
+  }
+  return true;
+}
+const pair = (a: string, b: string, test: (x: string, y: string) => boolean): boolean => test(a, b) || test(b, a);
+
 const ENDINGS = new Set<string>([...NOUN_ADJ, ...VERB]);
 const LONGEST = Math.max(...[...ENDINGS].map((e) => e.length)) + 2;
 
@@ -49,12 +83,15 @@ export function stems(word: string): string[] {
   if (!inflectable(word)) return [];
   const out = [word];
   for (let n = 1; n <= Math.min(LONGEST, word.length - MIN_STEM); n++) {
-    if (isInflection(word.slice(-n))) out.push(word.slice(0, -n));
+    const stem = word.slice(0, -n);
+    // A stem without a vowel is an abbreviation: ФСБУ is not ФСБ.
+    if (isInflection(word.slice(-n)) && HAS_VOWEL.test(stem)) out.push(stem);
   }
   return out;
 }
 
 const VOWEL = 'АЕИОУЫЭЮЯ';
+const HAS_VOWEL = new RegExp(`[${VOWEL}]`);
 const isConsonant = (c: string | undefined): boolean => !!c && !VOWEL.includes(c) && c !== 'Ь' && c !== 'Ъ' && c !== 'Й';
 
 /** Endings that follow a stem which lost its fleeting vowel (убытк-а, продавц-ом, сделк-ой). */
@@ -112,9 +149,13 @@ export function alternateForm(form: string, alternates: AlternateStem[]): boolea
   return false;
 }
 
-/** True when `form` is a stem of `word` plus an inflectional ending. */
+/** True when `form` is a stem of `word` plus an inflectional ending of the same kind of word. */
 export function sameLexeme(word: string, form: string, wordStems = stems(word)): boolean {
   if (form === word) return true;
-  for (const s of wordStems) if (form.startsWith(s) && isInflection(form.slice(s.length))) return true;
+  for (const s of wordStems) {
+    if (!form.startsWith(s)) continue;
+    const ending = form.slice(s.length);
+    if (isInflection(ending) && samePattern(s, word.slice(s.length), ending)) return true;
+  }
   return false;
 }

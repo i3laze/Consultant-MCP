@@ -5,6 +5,19 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.4.1 (2026-12-23)
+
+- A word no longer finds other words with the same beginning: «вернуть» / «верный», «часть» / «час», «судья» / «суд», «предложены» /
+  «предложение», «ФСБУ» / «ФСБ». A verb and its noun («отказаться» / «отказ») are two words: name both when both will do.
+- `reviewed_only=true` in a search leaves out rulings by which the Supreme Court refused to take a case up.
+- `in_force=true` leaves out drafts and bills too, unless `banks` names their banks.
+- `editions` with `article` no longer shows a point as gone when only its punctuation changed, and names the amending law also when
+  that law had amended the article before.
+- `law_hint` looks at the results shown and at the law of the country only, and no longer depends on `limit`.
+- `read what=find`: `found` counts all matches, `shown` those returned; `paragraphs_with_each` tells which substring is in the way.
+- `vocabulary field=term`: definitions of terms named with their field («Конфликт интересов на государственной службе»), longer terms
+  when `limit` asks for them, none that only repealed acts define.
+
 ## 1.4.0 (2026-12-23)
 
 - `outcome` «удовлетворены» no longer finds refusals («В удовлетворении … отказано»); «отказано» finds them as before.
@@ -13,7 +26,7 @@ write only significant changes, as a chat using the server would notice them, no
 - `editions`: `article` takes articles and chapters together («145, глава 26.2»; the chapter was ignored and the answer said
   that nothing had changed). `unchanged` names the articles asked about that did not change, `not_found` those the act does
   not have, and `amended_by_note` says when the text names no amending act.
-- `in_force=true` also leaves out acts whose time or purpose has passed: the budget of a past year, an act that only amended others.
+- `in_force=true` also leaves out acts whose time or purpose has passed: the budget of a past year, for one. An amending act the database holds to be in force stays.
 - `review_refused` = the Supreme Court refused to take the case up: `outcome` is then that of the courts below and the ruling
   is no position of the Supreme Court.
 - `vocabulary field=term` recognises more definitions («Судьями являются…», «именуется брокером», «Под конфликтом

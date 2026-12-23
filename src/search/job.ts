@@ -17,6 +17,8 @@ export interface BankJob {
   distance: number;
   allEditions: boolean;
   inForceOnly: boolean;
+  /** Leave out rulings by which the Supreme Court refused to take a case up. */
+  reviewedOnly?: boolean;
   morphology: boolean;
   conditions: RequisiteQuery;
   keep: Keep;
@@ -41,8 +43,23 @@ export interface BankOutcome {
   newestDate: number;
 }
 
+/** The bank of the supreme courts, and how the titles of its refusals read: "В передаче дела в Судебную коллегию ... отказано". */
+const SUPREME = 'ARB';
+const REFUSALS = [['В', 'ПЕРЕДАЧЕ', 'ДЕЛА'], ['В', 'ПЕРЕДАЧЕ', 'ЖАЛОБЫ'], ['В', 'ПЕРЕДАЧЕ', 'КАССАЦИОННОЙ']];
+
+function refusals(bank: Bank): IdSet {
+  const out = new IdSet();
+  for (const words of REFUSALS) {
+    const groups = [...words, 'ОТКАЗАНО'].map((w) => [w]);
+    const found = searchBank(bank, { groups, mode: 'document', distance: 0, scope: 'title', phrases: [[0, words.length - 1]], allEditions: true, morphology: false, keep: { best: 0, newest: 0 }, collectIds: true });
+    for (const id of found.ids!) out.add(id);
+  }
+  return out;
+}
+
 export function runJob(bank: Bank, job: BankJob): BankOutcome {
-  const common = { allEditions: job.allEditions, inForceOnly: job.inForceOnly, morphology: job.morphology };
+  const exclude = job.reviewedOnly && bank.name === SUPREME ? refusals(bank) : undefined;
+  const common = { allEditions: job.allEditions, inForceOnly: job.inForceOnly, morphology: job.morphology, exclude };
   const out: BankOutcome = { total: 0, hits: [], recent: [], groups: [], closest: [], withAllWords: 0, titleTotal: 0, titleForms: [], newestDate: 0 };
   let filter: IdFilter | undefined = requisiteFilter(bank, job.conditions);
 

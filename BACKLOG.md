@@ -6,8 +6,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 - Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel;
   other alternations such as день / дня are not joined. The native program also joins derived words
-  (убыток + убыточный) and may differ by a few percent; homographs of other parts of speech can be joined
-  (ПРАВ → ПРАВАЯ). Synonyms of the native program are not reproduced.
+  (убыток + убыточный) and may differ by a few percent. Endings of verbs, nouns and adjectives are kept apart (samePattern),
+  homographs can still be joined (ПРАВ → ПРАВАЯ, СЕМИ → СЕМЕЙ). Synonyms of the native program are not reproduced.
 - Everyday words do not find the law - d303. Measured on six questions, 50 results each: for four the wanted act is not among the
   documents found at all (the КоАП has no «камера», the consumer law no «маркетплейс»), so another order cannot help and `law_hint` says what to do; for
   «размер алиментов», «отпуск без сохранения заработной платы» it is found. Related: a title of common words finds
@@ -62,6 +62,12 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 ## Not doing, and why
 
+- Amending acts left out by `in_force` - 282c. The database holds many of them to be in force, and they are what "who changed it" looks for.
+- `dispute` rubrics in a better order, reading only the reasons or the operative part - acb9. A narrower `dispute` does the first; the text has no
+  reliable marks for the second.
+- Condition of one paragraph across a list and its heading (ст. 128 ТК) - cc22. mode=document finds it.
+- What is in the way of a question of nine and more words - cc22. Leaving out one word at a time finds nothing there; `law_hint` says what to do.
+- Counts per alternative, the day a tax form applies from, a link to the amending act in `editions` - 282c, 217a. The act is found by its number.
 - A party that is claimant and defendant at once, a title that contradicts the text - f909, f428. Errors of the database.
 - `outcome` of another claim of the same case - f428. The classifier marks the case, not the claim; the description says so.
 - The drawing of a form among the changes of an order - f909. Nothing marks it off from the text; `article` or a later `since` narrows the answer.

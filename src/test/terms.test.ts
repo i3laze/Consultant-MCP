@@ -24,6 +24,8 @@ test('the defining paragraph is told from those that only use the term', () => {
   assert.equal(definitionIn(['1. Под конфликтом интересов в настоящем Федеральном законе понимается ситуация'], 'Конфликт интересов'), 0);
   assert.equal(definitionIn(['аффилированными лицами юридического лица являются:'], 'Аффилированные лица'), 0);
   assert.equal(definitionIn(['Судьями не являются присяжные'], 'Судья'), undefined);
+  // The field in the name is of the editors, the act defines the term without it.
+  assert.equal(definitionIn(['1. Под конфликтом интересов понимается ситуация'], 'Конфликт интересов на государственной и муниципальной службе'), 0);
   const child = ['1. Под устройством детей понимается помещение их под надзор', '1. Ребенком признается лицо, не достигшее возраста восемнадцати лет'];
   assert.equal(definitionIn(child, 'Ребенок'), 1);
   assert.equal(definitionIn(['Под термином "близкие родственники" понимаются супруг и дети'], 'Близкие родственники'), 0);

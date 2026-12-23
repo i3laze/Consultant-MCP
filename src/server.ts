@@ -245,21 +245,25 @@ const idArg = z.number().int().positive().describe('Document id inside the bank'
 
 /** Title hits whose cards are read to rerank them (about 1 ms a card); the rest keep their index score. */
 const TITLE_RERANK = 3000;
-/** Best hits among which a code or a law is looked for before the hint below is given. */
-const LAW_LOOKED_FOR = 50;
+/** Results among which a code or a law is looked for before the hint below is given. */
+const LAW_LOOKED_FOR = 15;
+/** Banks of the acts of the country itself; foreign codes and model laws are in others. */
+const LAW_BANKS = new Set(['LAW', 'BELAW']);
 const LAW_HINT =
-  `No code or law in force is among the first ${LAW_LOOKED_FOR} documents: laws word things differently from people. If the question is about a rule, find the act by title ` +
-  '(title="кодекс об административных правонарушениях") and its article with read what=find, or search again in the words of the law ' +
-  '(«камера» = «работающими в автоматическом режиме специальными техническими средствами»).';
+  'No code or law in force is among these results: laws word things differently from people. If the question is about a rule, think which code or law governs it, ' +
+  'find that act by title and its article with read (what=outline or find), or search again in the terms a law would use.';
 
-function isLawInForce(h: Hit): boolean {
+function isLawInForce(r: Record<string, unknown>): boolean {
   try {
-    return !h.notInForce && MAIN_KINDS.test(lib.findBank(h.bank)!.bank.card(h.id).kind[0]?.trim() ?? '');
+    if (r.not_in_force || !LAW_BANKS.has(String(r.bank))) return false;
+    return MAIN_KINDS.test(lib.findBank(String(r.bank))!.bank.card(Number(r.id)).kind[0]?.trim() ?? '');
   } catch {
     return false;
   }
 }
 
+/** Drafts of acts and bills: they have no status, so the condition in_force alone lets them through. */
+const DRAFT_BANKS = new Set(['PNPA', 'PRJ']);
 /** For a search of which only the number of documents is wanted. */
 const NO_HITS = { best: 0, newest: 0 };
 /** Longest query whose words are left out one by one when it finds nothing. */
@@ -504,11 +508,12 @@ part(
   },
   guarded(({ bank, id, contains, from_paragraph, limit, context }: { bank: string; id: number; contains: string[]; from_paragraph: number; limit: number; context: number }) => {
     const b = resolveBank(bank);
-    const hits = b.grep(id, contains, limit, 0, from_paragraph);
+    const every = b.grep(id, contains, Infinity, 0, from_paragraph);
+    const hits = every.slice(0, limit);
     const notes = safeNotes(b, id);
     const all = b.paragraphs(id);
     const last = hits[hits.length - 1];
-    const next = hits.length >= limit && (last.through ?? last.index) + 1 < all.length ? (last.through ?? last.index) + 1 : undefined;
+    const next = every.length > limit ? (last.through ?? last.index) + 1 : undefined;
     // Changes to come and doubts of the editors stand in their notes, not in the text.
     const lows = contains.map((c) => c.toLowerCase());
     const inNotes = [...notes]
@@ -528,8 +533,10 @@ part(
       bank: b.name,
       id,
       ...endedEdition(b, id, b.card(id)),
-      found: hits.length,
-      ...(next === undefined ? {} : { next_paragraph: next, note: 'more may follow: repeat with from_paragraph = next_paragraph' }),
+      found: every.length,
+      ...(next === undefined ? {} : { shown: hits.length, next_paragraph: next, note: 'for the rest repeat with from_paragraph = next_paragraph' }),
+      // Which of the substrings is in the way.
+      ...(every.length || contains.length < 2 ? {} : { paragraphs_with_each: Object.fromEntries(contains.map((c, i) => [c, all.filter((p) => p.toLowerCase().includes(lows[i])).length])) }),
       ...(context ? { passages: around() } : {}),
       paragraphs: context ? undefined : hits.map((h) => {
         const note = notes.get(h.index);
@@ -571,7 +578,8 @@ part(
         .describe('words = all title words anywhere in the title; phrase = adjacent, in order («базовой величины» without «базовой арендной величины»)'),
       distance: z.number().int().min(2).max(1000).default(20).describe('Window in words for mode=near'),
       all_editions: z.boolean().default(false).describe('Also return superseded and future editions'),
-      in_force: z.boolean().default(false).describe('Leave out repealed acts, those not yet in force or no longer applied, and decisions overturned as a whole'),
+      in_force: z.boolean().default(false).describe('Leave out repealed acts, those not yet in force or no longer applied, decisions overturned as a whole, and drafts (banks PNPA, PRJ) unless banks names them'),
+      reviewed_only: z.boolean().default(false).describe('Supreme Court of Russia: leave out rulings that refused to take the case up (review_refused), which are no position of the court'),
       fragments: z.number().int().min(1).max(5).default(1).describe('How many matching paragraphs to show per document'),
       morphology: z.boolean().default(true).describe('Match other inflected forms of words written alone; false = exact forms only'),
       sort: z.enum(['relevance', 'date']).default('relevance'),
@@ -579,7 +587,7 @@ part(
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
     },
   },
-  guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; topic?: string; dispute?: string; outcome?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
+  guarded(async (a: { title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; kind?: string; authority?: string; topic?: string; dispute?: string; outcome?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; reviewed_only: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new CallError(noBase());
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const variants = (text: string | undefined): string[] => (text?.trim() ? expandAlternatives(tidyQuery(text)).filter((q) => parseQuery(q).length) : []);
@@ -599,7 +607,7 @@ part(
     const party = a.party?.trim() ? parseParty(a.party) : undefined;
     // Different installations are different jurisdictions: never mix them unless banks are named explicitly.
     const base = pickBase(a.database);
-    const targets = a.banks?.length ? resolveBanks(a.banks, base) : base.installedBanks().filter((b) => !b.problem());
+    const targets = a.banks?.length ? resolveBanks(a.banks, base) : base.installedBanks().filter((b) => !b.problem() && !(a.in_force && DRAFT_BANKS.has(b.name)));
     const chosen = chosenRubrics(targets, a);
     const codes = chosen.map((c) => c.condition);
     const conditions = { number: a.number, party: party && a.party, kind: a.kind, authority: a.authority, dateFrom: a.date_from, dateTo: a.date_to, codes };
@@ -640,6 +648,7 @@ part(
       distance: a.distance,
       allEditions: a.all_editions,
       inForceOnly: a.in_force,
+      reviewedOnly: a.reviewed_only,
       morphology: a.morphology,
       conditions,
       // Sorted by date, the rerank of titles can still change TITLE_RERANK scores, so that many more are kept.
@@ -715,7 +724,7 @@ part(
         Object.assign(out, endedEdition(bank, h.id, card, !a.all_editions));
         const rubrics = cardRubrics(bank, h.id);
         if (rubrics.outcome.length) out.outcome = rubrics.outcome.map(ownName);
-        if (REFUSED_REVIEW.test(card.title)) out.review_refused = 'the Supreme Court did not take the case up: outcome is of the courts below';
+        if (REFUSED_REVIEW.test(card.title)) out.review_refused = 'the Supreme Court did not take the case up: outcome is of the courts below; reviewed_only=true leaves such rulings out';
         // Of the categories only those that were asked for: the title names the claims, the card has them all.
         const asked = rubrics.dispute.filter((p) => askedDisputes?.has(p));
         if (asked.length) out.dispute = asked.map(ownName);
@@ -820,7 +829,7 @@ part(
     }
     // Laws have their own words ("камера" is not in КоАП): a question in everyday words then finds everything but the law.
     const narrowed = titles.length || a.banks?.length || a.number || a.party || a.kind || a.authority || chosen.length;
-    const lawHint = a.query && !a.offset && !narrowed && everydayWords(a.query) && !hits.slice(0, LAW_LOOKED_FOR).some(isLawInForce) ? LAW_HINT : undefined;
+    const lawHint = a.query && !a.offset && !narrowed && everydayWords(a.query) && !results.slice(0, LAW_LOOKED_FOR).some(isLawInForce) ? LAW_HINT : undefined;
     // A title and a text query that found nothing together: how many documents the title alone matched.
     const titleMatches = !hits.length && titles.length && groups.length ? titleInTargets : undefined;
     const higher = searchedBases.size === 1 ? higherCourtsOf([...searchedBases][0], newestCases.sort((x, y) => y.date - x.date).slice(0, CASES_READ), results) : undefined;
@@ -915,12 +924,15 @@ part(
     const limit = asked ?? 8;
     const b = lib.findBank(TERM_BANK)?.bank;
     if (!b || b.problem()) throw new CallError(`the dictionary of terms is in the bank ${TERM_BANK} (Russia), which is not installed`);
-    const { exact, others } = findTerms(b, text);
-    // Several terms hold the words: the limit asked for is one of terms, each with fewer acts.
-    const most = exact.length ? TERMS_SHOWN : Math.max(TERMS_SHOWN, Math.min(asked ?? 0, others.length, TERM_NAMES));
     const { hidden, nonCurrent, notInForce } = indexOf(b).requisites();
+    const alive = (t: Term): Term => ({ name: t.name, ids: t.ids.filter((id) => !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id)) });
+    const found = findTerms(b, text);
+    // Some terms are left with repealed acts only.
+    const [exact, others] = [found.exact, found.others].map((list) => list.map(alive).filter((t) => t.ids.length));
+    // Several terms hold the words: the limit asked for is one of terms, each with fewer acts.
+    const most = Math.max(TERMS_SHOWN, Math.min(asked ?? 0, exact.length + others.length, TERM_NAMES));
     const describe = (t: Term): Record<string, unknown> => {
-      const ids = t.ids.filter((id) => !hidden.has(id) && !nonCurrent.has(id) && !notInForce.has(id)).sort((x, y) => y - x);
+      const ids = [...t.ids].sort((x, y) => y - x);
       const acts = ids
         .slice(0, TERM_ACTS)
         .map((id) => ({ id, card: b.card(id) }))
@@ -929,7 +941,7 @@ part(
       return {
         term: t.name,
         acts_total: acts.length,
-        acts: acts.slice(0, most > TERMS_SHOWN ? ACTS_OF_MANY : limit).map(({ id: listed, card }) => {
+        acts: acts.slice(0, most > TERMS_SHOWN && !exact.includes(t) ? ACTS_OF_MANY : limit).map(({ id: listed, card }) => {
           // The edition the database calls current may have ended since its update.
           const id = card.editionTo && card.editionTo < today() ? (editions(b, listed).inForceId ?? listed) : listed;
           const paragraphs = b.paragraphs(id);
@@ -952,11 +964,12 @@ part(
     };
     const shown: Term[] = [];
     const terms: Record<string, unknown>[] = [];
-    for (const t of (exact.length ? exact : others).slice(0, TERM_NAMES)) {
+    // The longer terms come with the very one only when the limit asks for more.
+    for (const t of (exact.length && !(asked && asked > exact.length) ? exact : [...exact, ...others]).slice(0, TERM_NAMES)) {
       if (terms.length >= most) break;
       shown.push(t);
       const described = describe(t);
-      // Some terms are left with repealed acts only.
+      // Only glossaries of regions name it.
       if (described.acts_total) terms.push(described);
     }
     const names = [...exact, ...others].filter((t) => !shown.includes(t)).map((t) => t.name);

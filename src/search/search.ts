@@ -47,6 +47,8 @@ export interface SearchRequest {
   phrases?: [number, number][];
   /** When given, only these document ids can be returned (requisite conditions). */
   filter?: IdFilter;
+  /** These documents cannot. */
+  exclude?: IdFilter;
   /** Hits to return; all when omitted. `total` counts them all in any case. */
   keep?: Keep;
   /** Also return the ids of everything found. */
@@ -338,6 +340,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     const order = groupIds.map((_, i) => i).sort((a, b) => groupIds[a].size - groupIds[b].size);
     outer: for (const id of groupIds[order[0]]) {
       if (req.filter && !req.filter.has(id)) continue;
+      if (req.exclude?.has(id)) continue;
       if (hidden.has(id) || (!req.allEditions && nonCurrent.has(id))) continue;
       if (req.inForceOnly && notInForce.has(id)) continue;
       for (let g = 1; g < order.length; g++) if (!groupIds[order[g]].has(id)) continue outer;
@@ -345,6 +348,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     }
   } else {
     for (const id of req.filter ?? []) {
+      if (req.exclude?.has(id)) continue;
       if (hidden.has(id) || (!req.allEditions && nonCurrent.has(id))) continue;
       if (req.inForceOnly && notInForce.has(id)) continue;
       candidates.push(id);

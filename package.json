@@ -1,6 +1,6 @@
 {
   "name": "consultant-mcp",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Local read-only MCP server for ConsultantPlus legal databases (direct file access)",
   "license": "MIT",
   "author": "i3laze",

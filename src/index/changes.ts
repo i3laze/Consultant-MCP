@@ -14,6 +14,8 @@ export interface Line {
   at: number;
   /** Number of the part or point the paragraph stands in: "4.1", '' before the first one. */
   part: string;
+  /** Acts named in the editors' note right after it. */
+  acts?: string[];
 }
 
 export interface UnitText {
@@ -81,7 +83,11 @@ export function actText(paragraphs: string[]): ActText {
       const heading = i === from && number !== '';
       if (heading && REPEALED.test(text)) unit.repealed = true;
       if (NOTE.test(text) || (heading && unit.repealed)) for (const act of actsIn(text)) unit.acts.add(act);
-      if (NOTE.test(text)) continue;
+      if (NOTE.test(text)) {
+        const above = unit.lines[unit.lines.length - 1];
+        if (above && actsIn(text).length) above.acts = [...(above.acts ?? []), ...actsIn(text)];
+        continue;
+      }
       // Points of a part ("1)") do not end it.
       const numbered = PART.exec(text);
       if (numbered && text[numbered[1].length] === '.') part = numbered[1];
@@ -143,6 +149,14 @@ export function narrow(text: ActText, scope: Scope): ActText {
   return out;
 }
 
+/** Acts the notes name for the first time; else those of the notes under the changed paragraphs: a law amends an article twice. */
+function newActs(old: UnitText | undefined, now: UnitText, gone: Line[], added: Line[]): string[] {
+  const fresh = [...now.acts].filter((a) => !old?.acts.has(a));
+  if (fresh.length || !old) return fresh;
+  const before = new Set(gone.flatMap((l) => l.acts ?? []));
+  return [...new Set(added.flatMap((l) => l.acts ?? []))].filter((a) => !before.has(a));
+}
+
 /** Articles that differ, in the order of the later text; changes of punctuation alone do not count. */
 export function compareTexts(before: ActText, after: ActText): UnitChange[] {
   const out: UnitChange[] = [];
@@ -152,10 +166,10 @@ export function compareTexts(before: ActText, after: ActText): UnitChange[] {
     const newLines = new Set(now.lines.map((l) => l.text));
     let added = now.lines.filter((l) => !oldLines.has(l.text));
     let gone = old?.lines.filter((l) => !newLines.has(l.text)) ?? [];
-    if (added.length && gone.length) {
-      // Only what differs is looked at closer: whole codes have tens of thousands of lines.
-      const before = new Set(gone.map((l) => essence(l.text)));
-      const later = new Set(added.map((l) => essence(l.text)));
+    if (old && (added.length || gone.length)) {
+      // Against the whole article: a point whose full stop became a semicolon may now read as another point of it does.
+      const before = new Set(old.lines.map((l) => essence(l.text)));
+      const later = new Set(now.lines.map((l) => essence(l.text)));
       added = added.filter((l) => !before.has(essence(l.text)));
       gone = gone.filter((l) => !later.has(essence(l.text)));
     }
@@ -163,7 +177,7 @@ export function compareTexts(before: ActText, after: ActText): UnitChange[] {
     out.push({
       number,
       kind: !old ? 'added' : now.repealed && !old.repealed ? 'repealed' : 'changed',
-      acts: [...now.acts].filter((a) => !old?.acts.has(a)),
+      acts: newActs(old, now, gone, added),
       was: gone,
       now: added,
     });
