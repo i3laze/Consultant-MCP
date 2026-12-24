@@ -422,12 +422,11 @@ export class Bank {
    * предпринимателя" and its rate "0,5 базовой величины" are two), so two neighbouring paragraphs that hold
    * the needles only together are a hit as well, marked with `through` = the second paragraph.
    */
-  grep(id: number, needles: string[], limit = 20, context = 0, from = 0): { index: number; through?: number; text: string }[] {
+  grep(id: number, needles: (string | ((paragraph: string) => boolean))[], limit = 20, context = 0, from = 0): { index: number; through?: number; text: string }[] {
     const all = this.paragraphs(id);
-    const lows = needles.map((n) => n.toLowerCase());
+    const tests = needles.map((n) => (typeof n === 'string' ? ((low) => (p: string) => p.toLowerCase().includes(low))(n.toLowerCase()) : n));
     const has = (i: number) => {
-      const low = all[i].toLowerCase();
-      return lows.map((n) => low.includes(n));
+      return tests.map((t) => t(all[i]));
     };
     const hits: { index: number; through?: number; text: string }[] = [];
     let next = from < all.length ? has(from) : [];

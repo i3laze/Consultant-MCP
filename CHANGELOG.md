@@ -27,14 +27,15 @@ write only significant changes, as a chat using the server would notice them, no
 - `forms` in `search`: a request to draw up a paper («образец договора подряда», «подготовить доверенность», «бланк приказа об увольнении») brings up to five
   ready forms in force, the paper itself before its annexes, with links to the form and to its file (RTF, DOCX, XLS) when it has one.
   Sums, dates, terms and everyday words in the request («с 15 января 2027 года», «за свой счет», «в долг», «на машину») do not spoil the choice, plain and general forms go before those for one case,
-  and a form for the opposite («без условия об испытательном сроке») is not put first; `forms_note` says when none is close or none was found.
+  and a form for the opposite («без условия об испытательном сроке», «с отработкой») is not put first. The name of a paper alone is a request too («брачный контракт», «ДКП машины», «дарственная на квартиру», «ТОРГ-12», «авансовый отчет»); `forms_note` says when none is close or none was found.
 - `read what=attachments` reads the text of PDF, DOC and XLS too: forms with comments on their risks, filled-in samples of official forms, tariffs, regional lists. Dates and percents of XLS and XLSX
-  come as they are shown (23.12.2026, not 46379), and the characters of official forms that stand in a box each come as words.
+  come as they are shown (23.12.2026, not 46379), and the characters of official forms that stand in a box each come as words, time sheets keep a column for every day.
   Tables of a PDF are read by their ruling lines, values filled into the fields of a form and the comments in its margin are in the text, pages are marked, DOC has the automatic numbers of its points, XLS the notes of its cells.
-  A page that is only a drawing or a scan is named, so that the user can be given the link.
+  A page that is only a drawing or a scan is named, so that the user can be given the link, and so is a form that is a picture with values typed over it.
+  Ticks of a PDF are shown (☑, ☐), DOCX has the automatic numbers and letters of its points and its footnotes, sheets of XLSX their names, with a mark on hidden ones.
   Empty cells keep the values under their headings. `contains` gives only the lines of the file with these words, also when a phrase goes over the end of a line.
 - `norms_changed_since` on a consultation (its card, its text, search results, `similar_questions`): the articles amended after it was written, in the very paragraph it
-  refers to with all its points, or anywhere when it refers to the article as a whole; «changed from» is the first day of the new text, with the date of the amending act, which may be older than the consultation; `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ.
+  refers to with all its points, or anywhere when it refers to the article as a whole, and the acts that are no longer in force; «changed from» is the first day of the new text, with the date of the amending act, which may be older than the consultation; `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ.
 - `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
 - `editions` compares every part of an article with itself, also after renumbering: it no longer misses a change when the old sentence
   still stands in another part (fines in ст. 12.15 and 12.16 КоАП). It compares annexes too, those of government rules («приложение 1(1)»)
@@ -55,7 +56,9 @@ write only significant changes, as a chat using the server would notice them, no
   дорогах … и о внесении изменений …») is no longer put below. Amendments of a code of rules («Изменение N 4 СП 59.13330») are below the code itself. The search also names the word that leaves it empty (`without_word`).
 - An empty answer says more: `party_note` names participants with a similar name or a mistyped ИНН / ОГРН, `kind_note` the kinds like the one asked for, a misspelt `topic`, `dispute` or `outcome` brings the near ones;
   `query_note` tells when words in parentheses were not searched as a phrase or a quotation mark has no pair, and an offset past the end is said to be so.
-- `read what=find` finds a number written in another way («450 миллионов» for «450 млн.», «1 раза» for «одного раза») and says so in `found_as`.
+- `read what=find` and `contains` find a number in every way to write it («50000 рублей» for «50 000 рублей» and «пятидесяти тысяч рублей», «450 миллионов» for «450 млн.», «13%» for «13 процентов»), never inside a longer number, and say so in `found_as`.
+- An unknown parameter is an error that names those the tool has: `bank` in `search` (it is `banks`) no longer goes unnoticed. `query_note` also tells that there are no operators such as «-слово» or NOT.
+- `dispute` takes an article («12.15 КоАП», «ч. 1 ст. 12.8 КоАП РФ»), `number` a case written with Latin letters or as УИД, `what=article` goes on from `from_paragraph`.
 - `party` takes a number with a role («7708503727 истец», «7708503727 третье лицо»), `number` takes «N 29н».
 - `vocabulary field=term` no longer shows the definition of another term.
 - `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in

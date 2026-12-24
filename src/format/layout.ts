@@ -96,9 +96,33 @@ function withoutDashes(text: string): string {
 
 /** "С х е м а" as "Схема", "7 7 2 7 0" as "77270". */
 function unspaced(text: string): string {
+  if (!/\p{L}/u.test(text)) text = text.replace(/(?<![\d.,] ?)\d(?: \d){2,}(?! ?[\d.,])/g, (m) => m.replace(/ /g, '')).replace(/(?<=\d)(?: -)+$/, '');
   return text
+    .replace(/(,\d) (?=\d{1,3}(?: \d{3})+,\d(?!\d))/g, `$1${CELL}`)
     .replace(/(?<![\p{L}\d.,-] ?)\p{Lu}(?:(?: \p{Ll}){3,}|(?: \p{Lu}){3,}|(?: \p{Lu}){2})(?![\p{L}\d]| \p{L}(?!\p{L}))/gu, (m) => m.replace(/ /g, ''))
     .replace(/(?<![\p{L}\d.,-] ?)\d(?: \d){3,}(?![\d.,]|\p{L}| [\d-](?!\d))/gu, (m) => m.replace(/ /g, ''));
+}
+
+interface Gap {
+  at: number;
+  wide: number;
+  column: boolean;
+}
+
+/** "год | год | год" */
+const repeated = (text: string, at: number): boolean => /[^ ]*$/.exec(text.slice(0, at))![0] === /^[^ ]*/.exec(text.slice(at + CELL.length))![0];
+
+/** Gaps of the same width between the words of a line stretched to its margins part no columns. */
+function evenly(text: string, gaps: Gap[]): string {
+  let out = text;
+  for (let i = gaps.length - 1; i >= 0; i--) {
+    const { at, wide, column } = gaps[i];
+    if (!column) continue;
+    const same = (g: Gap | undefined): boolean => g !== undefined && Math.abs(g.wide - wide) <= wide * 0.06;
+    if (!same(gaps[i - 1]) && !same(gaps[i + 1])) continue;
+    if (/[\p{L}\d,"»)]$/u.test(text.slice(0, at)) && !/\d$/.test(text.slice(0, at)) && /^[«"]?\p{Ll}/u.test(text.slice(at + CELL.length)) && !repeated(text, at)) out = `${out.slice(0, at)} ${out.slice(at + CELL.length)}`;
+  }
+  return out;
 }
 
 /** Share of the size of the letters by which a value may stand off the line of its label. */
@@ -122,6 +146,7 @@ export function linesOf(glyphs: Glyph[]): Line[] {
     let last: Glyph | undefined;
     let first: Glyph | undefined;
     let blank = false;
+    const gaps: Gap[] = [];
     for (const g of row) {
       if (!g.text.trim()) {
         blank = true;
@@ -132,15 +157,18 @@ export function linesOf(glyphs: Glyph[]): Line[] {
       if (last && last.text === g.text && g.x - last.x < (g.end - g.x) * 0.3) continue;
       if (last) {
         const gap = (g.x - last.end) / Math.max(1e-6, Math.min(g.size, last.size));
-        if (gap > COLUMN_GAP || (gap > FIGURE_GAP && /[\d%]$/.test(last.text) && /^\d/.test(g.text))) text += CELL;
-        else if (gap > WORD_GAP || (blank && gap > WORD_GAP / 3)) text += ' ';
+        const column = gap > COLUMN_GAP || (gap > FIGURE_GAP && /[\d%]$/.test(last.text) && /^\d/.test(g.text));
+        if (column || gap > WORD_GAP || (blank && gap > WORD_GAP / 3)) {
+          gaps.push({ at: text.length, wide: gap, column });
+          text += column ? CELL : ' ';
+        }
       }
       blank = false;
       text += g.text;
       if (!last || g.end > last.end) last = g;
       first ??= g;
     }
-    text = unspaced(withoutDashes(withoutFrames(text)));
+    text = unspaced(withoutDashes(withoutFrames(evenly(text, gaps))));
     if (!first || !last || !text) continue;
     const line = { text, x: first.x, end: last.end, y: row[0].y, size: first.size };
     const above = out[out.length - 1];
@@ -155,11 +183,14 @@ export function linesOf(glyphs: Glyph[]): Line[] {
 
 const SENTENCE_GOES_ON = /[^.;:!?|]$/;
 /** "информационно-телекоммуникационный": the hyphen at the end of the line is one of the word. */
+const FIRST_HALF = /(?<!\p{L})(?:научно|медико|военно|физико|химико|технико|экономико|историко|лечебно|учебно|жилищно|инженерно|санитарно|административно|хозяйственно|производственно|организационно|материально|социально|культурно|информационно|финансово|контрольно|торгово|проектно|опытно|северо|юго)-$/iu;
+const ORDINAL = /(?<!\p{L})(?:во|в|по)-$/iu;
 const TWO_WORDS = /\p{L}{4,}(?:нно|ски|льно|рно|чно|тно|вно|ово|ско|мо)-$/u;
 
 /** A line and the one that goes on, a word broken between them made whole. */
 function joined(whole: string, next: string): string {
   if (!/\p{L}-$/u.test(whole) || !/^\p{Ll}/u.test(next)) return `${whole} ${next}`;
+  if (/(?<!\p{L})\p{Lu}{2,}-$/u.test(whole) || (FIRST_HALF.test(whole) && !/(?<!\p{L})\p{Lu}-$/u.test(whole)) || (ORDINAL.test(whole) && /^(?:перв|втор|трет|четверт|пят|наш|прежн)/.test(next))) return whole + next;
   return TWO_WORDS.test(whole) && /^\p{Ll}{7,}/u.test(next) ? whole + next : whole.slice(0, -1) + next;
 }
 
@@ -179,7 +210,9 @@ function paragraphsOf(lines: Line[]): Text[] {
   for (const l of lines) {
     const near = above && l.y - above.y <= 2 * Math.max(l.size, above.size) && Math.abs(l.size - above.size) <= 0.15 * l.size;
     const full = above && above.end >= right - (right - left) * 0.12;
-    const cells = above && (above.text.includes(CELL) || l.text.includes(CELL));
+    // Figures in the boxes of a form: every line of them is a value of its own.
+    const values = above && !/\p{L}/u.test(above.text) && !/\p{L}/u.test(l.text);
+    const cells = above && (values || above.text.includes(CELL) || l.text.includes(CELL));
     // A line that begins further to the right opens a paragraph, one with a number a point.
     const opens = above && ((l.x > above.x + l.size && !/^\p{Ll}/u.test(l.text)) || /^(?:\d+(?:\.\d+)*[.)]|[-–—•])\s/.test(l.text));
     if (above && near && full && !cells && !opens && (SENTENCE_GOES_ON.test(above.text) || l.x < above.x - l.size || Math.abs(l.x - above.x) < l.size)) {
@@ -217,7 +250,9 @@ function marginComments(glyphs: Glyph[]): { form: Glyph[]; comments: Text[] } {
       else last.text = joined(last.text, l.text.replaceAll(CELL, ' '));
     }
     const top = from - heads[0].size;
-    return { form: glyphs.filter((g) => g.x < x - 1.5 || g.y < top), comments };
+    // There may be another column of them to the left.
+    const left = marginComments(glyphs.filter((g) => g.x < x - 1.5 || g.y < top));
+    return { form: left.form, comments: [...comments, ...left.comments].sort((a, b) => a.y - b.y) };
   }
   return { form: glyphs, comments: [] };
 }
@@ -330,7 +365,7 @@ function tablesOf(glyphs: Glyph[], rulers: Ruler[]): { rest: Glyph[]; rows: Row[
     }
     const columns: number[] = [];
     for (const x of table.map((c) => c.left).sort((a, b) => a - b)) if (!columns.length || x - columns[columns.length - 1] > NEAR * 2) columns.push(x);
-    if (!heights.some((r) => r.length > 1) || columns.length > MOST_COLUMNS || [...lines.values()].some((l) => l.length > LONG_CELL)) {
+    if (!heights.some((r) => r.length > 1) || columns.length > MOST_COLUMNS || heights.some((r) => r.some((c) => lines.get(c)!.length > LONG_CELL) && r.filter((c) => lines.get(c)!.length >= LONG_CELL / 5).length < 2)) {
       rest.push(...table.flatMap((c) => c.glyphs));
       continue;
     }

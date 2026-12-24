@@ -63,6 +63,14 @@ test('the index and the cards agree on category and outcome', { skip }, () => {
   }
 });
 
+test('the number of an article is not that of a rubric', { skip }, () => {
+  const names = (text: string): string[] => findRubrics(rubricator!.dispute, text).map((r) => r.name);
+  for (const [text, article] of [['12.15 КоАП', /ст\. 12\.15 КоАП/], ['ч. 1 ст. 12.8 КоАП РФ', /ч\. 1 ст\. 12\.8 КоАП/]] as const) {
+    assert.ok(names(text).length > 0, text);
+    assert.ok(names(text).every((n) => article.test(n)), names(text).join('; '));
+  }
+});
+
 test('subjects of an act come from the index', { skip }, () => {
   const law = base!.bank('LAW')!;
   const names = indexOf(law).codesOf(FACET_FIELDS.topic, 62474).map((c) => rubricator!.topic.get(c)!.name);

@@ -23,6 +23,19 @@ export interface Attachment {
   data(): Buffer;
 }
 
+/** Of a file cut short in the database what there is of it. */
+function inflated(body: Buffer): Buffer {
+  try {
+    return zlib.inflateSync(body, { maxOutputLength: MAX_FILE });
+  } catch {
+    try {
+      return zlib.inflateSync(body, { maxOutputLength: MAX_FILE, finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    } catch {
+      return Buffer.alloc(0);
+    }
+  }
+}
+
 const cp866 = new TextDecoder('ibm866');
 const cp1251 = new TextDecoder('windows-1251');
 
@@ -49,7 +62,7 @@ export function attachmentsOf(bank: Bank, id: number): Attachment[] {
     out.push({
       number,
       name: given.startsWith('.') || !given ? `file${number}${given}` : given,
-      data: () => (content.tag === STORED ? content.body : zlib.inflateSync(content.body, { maxOutputLength: MAX_FILE })),
+      data: () => (content.tag === STORED ? content.body : inflated(content.body)),
     });
   }
   return out;

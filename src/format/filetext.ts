@@ -1,6 +1,7 @@
 /** Plain text of an attached office file: DOCX, DOC, PDF, XLSX, XLS, RTF, HTML, Word 2003 XML. One line per paragraph or table row. */
 import * as zlib from 'node:zlib';
 import { CELL, type Shape, type Sheet, shapeOf, sheetsText, shown } from './sheet.js';
+import { counter, type Level, type ListUse } from './doclists.js';
 import { isCompoundFile } from './compound.js';
 import { doc } from './doc.js';
 import { pdf } from './pdf.js';
@@ -45,6 +46,9 @@ const strip = (xml: string): string => unescape(xml.replace(/<[^>]+>/g, ''));
 /** WordprocessingML, of a DOCX or of a Word 2003 XML document. */
 function word(xml: string): string {
   const marked = xml
+    // The same text for old readers, text struck out by the authors, codes of fields.
+    .replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>|<w:(del|moveFrom)\b[^>]*[^/]>[\s\S]*?<\/w:\1>|<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
+    .replace(/<w:footnoteReference\b[^>]*w:id="(\d+)"[^>]*>/g, '^$1')
     .replace(/<w:(?:tab|ptab)\b[^>]*>/g, '\t')
     .replace(/<w:(?:br|cr)\b[^>]*>/g, '\n')
     // Paragraphs of one cell stay on the row's line.
@@ -55,8 +59,60 @@ function word(xml: string): string {
 }
 
 function docx(data: Buffer): string | null {
-  const xml = zipEntries(data).get('word/document.xml')?.().toString('utf8');
-  return xml === undefined ? null : word(xml);
+  const zip = zipEntries(data);
+  const part = (name: string): string => zip.get(`word/${name}.xml`)?.().toString('utf8') ?? '';
+  const xml = part('document');
+  if (!xml) return null;
+  const notes = [...part('footnotes').matchAll(/<w:footnote\b([^>]*)>([\s\S]*?)<\/w:footnote>/g)]
+    .filter((m) => !/w:type="/.test(m[1]))
+    .map((m) => `[footnote ${/w:id="(\d+)"/.exec(m[1])?.[1]}: ${word(m[2]).replace(/\s+/g, ' ').trim()}]`);
+  return [word(numbered(xml, part('numbering'), part('styles'))), ...notes].join('\n');
+}
+
+/** Kinds of numbers by the numbers the old format has for them. */
+const KINDS: Record<string, number> = { decimal: 0, upperRoman: 1, lowerRoman: 2, upperLetter: 3, lowerLetter: 4, decimalZero: 22, bullet: 23, russianLower: 58, russianUpper: 59, none: 255 };
+
+/** The automatic numbers of the points put before their text. */
+function numbered(xml: string, numbering: string, styles: string): string {
+  if (!numbering) return xml;
+  const value = (s: string, tag: string): string | undefined => new RegExp(`<w:${tag}\\b[^>]*w:val="([^"]*)"`).exec(s)?.[1];
+  const levelsOf = (s: string): Map<number, Level> =>
+    new Map(
+      [...s.matchAll(/<w:lvl\b[^>]*w:ilvl="(\d)"[^>]*>([\s\S]*?)<\/w:lvl>/g)].map((m) => [
+        Number(m[1]),
+        { start: Number(value(m[2], 'start') ?? 1), kind: KINDS[value(m[2], 'numFmt') ?? 'decimal'] ?? 0, text: unescape(value(m[2], 'lvlText') ?? '').replace(/%(\d)/g, (_, n: string) => String.fromCharCode(Number(n) - 1)) },
+      ]),
+    );
+  const lists = new Map([...numbering.matchAll(/<w:abstractNum\b[^>]*w:abstractNumId="(\d+)"[^>]*>([\s\S]*?)<\/w:abstractNum>/g)].map((m) => [Number(m[1]), levelsOf(m[2])]));
+  const uses = new Map<number, ListUse>();
+  for (const [, key, body] of numbering.matchAll(/<w:num\b[^>]*w:numId="(\d+)"[^>]*>([\s\S]*?)<\/w:num>/g)) {
+    const id = Number(value(body, 'abstractNumId'));
+    const own = levelsOf(body);
+    const starts = new Map([...body.matchAll(/<w:lvlOverride\b[^>]*w:ilvl="(\d)"[^>]*>\s*<w:startOverride\b[^>]*w:val="(\d+)"/g)].map((m) => [Number(m[1]), Number(m[2])]));
+    uses.set(Number(key), { key: Number(key), id, starts, of: (i) => own.get(i) ?? lists.get(id)?.get(i) });
+  }
+  const styled = new Map([...styles.matchAll(/<w:style\b[^>]*w:styleId="([^"]*)"[^>]*>([\s\S]*?)<\/w:style>/g)].map((m) => [m[1], m[2]]));
+  /** The list and the level a paragraph has itself or by its style. */
+  const listOf = (properties: string): { list?: number; level?: number } => {
+    const out: { list?: number; level?: number } = {};
+    let text: string | undefined = properties;
+    for (let depth = 0; text !== undefined && depth < 10 && (out.list === undefined || out.level === undefined); depth++) {
+      const own: string = /<w:numPr>[\s\S]*?<\/w:numPr>/.exec(text)?.[0] ?? '';
+      const [list, level] = [value(own, 'numId'), value(own, 'ilvl')];
+      if (list !== undefined) out.list ??= Number(list);
+      if (level !== undefined) out.level ??= Number(level);
+      text = styled.get(value(text, depth ? 'basedOn' : 'pStyle') ?? '');
+    }
+    return out;
+  };
+  const next = counter();
+  return xml.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>|<w:pPr>([\s\S]*?)<\/w:pPr>/g, (whole, properties?: string) => {
+    if (properties === undefined) return '';
+    const { list, level } = listOf(properties.replace(/<w:pPrChange\b[\s\S]*$/, ''));
+    const use = list ? uses.get(list) : undefined;
+    const number = use ? next(use, level ?? 0) : '';
+    return number ? `${whole}<w:t>${number} </w:t>` : whole;
+  });
 }
 
 function xlsx(data: Buffer): string | null {
@@ -75,11 +131,17 @@ function xlsx(data: Buffer): string | null {
     const id = Number(/numFmtId="(\d+)"/.exec(m[0])?.[1] ?? 0);
     return shapeOf(id, formats.get(id));
   });
-  const from1904 = /<workbookPr\b[^>]*date1904="(?:1|true)"/.test(zip.get('xl/workbook.xml')!().toString('utf8'));
+  const book = zip.get('xl/workbook.xml')!().toString('utf8');
+  const from1904 = /<workbookPr\b[^>]*date1904="(?:1|true)"/.test(book);
+  const targets = new Map([...(zip.get('xl/_rels/workbook.xml.rels')?.().toString('utf8') ?? '').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /sheet(\d+)\.xml"/.exec(m[0])?.[1]]));
+  /** Names of the sheets by the numbers of their files, in the order of the book. */
+  const named = new Map([...book.matchAll(/<sheet\b[^>]*>/g)].map((m) => [targets.get(/\br:id="([^"]*)"/.exec(m[0])?.[1]) ?? '', unescape(/\bname="([^"]*)"/.exec(m[0])?.[1] ?? '') + (/state="(?:very)?hidden"/i.test(m[0]) ? ' (скрытый лист)' : '')]));
+  const order = [...named.keys()];
+  sheets.sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]));
   const read: Sheet[] = [];
   for (const sheet of sheets) {
     const rows: Sheet['rows'] = new Map();
-    read.push({ name: sheet[1], rows });
+    read.push({ name: named.get(sheet[1]) || sheet[1], rows });
     for (const row of zip.get(sheet[0])!().toString('utf8').matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
       const cells: [number, string][] = [];
       let column = -1;
@@ -114,6 +176,7 @@ function html(data: Buffer): string {
     .replace(/<!--[\s\S]*?-->|<(script|style|head)\b[\s\S]*?<\/\1>/gi, '')
     .replace(/\s+/g, ' ')
     .replace(/<\/t[dh]>/gi, CELL)
+    .replace(/<t[dh]\b/gi, ' $&')
     .replace(/<br\b[^>]*>|<\/(?:p|div|tr|li|h\d|table)>/gi, '\n');
   return strip(marked);
 }

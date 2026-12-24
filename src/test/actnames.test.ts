@@ -18,6 +18,15 @@ test('a phrase brings its act or article, also with the usual differences of spe
   assert.throws(() => parseActNames(Buffer.from('nothing')));
 });
 
+test('a place of an act is found among other words, not when they name another place', { skip: !real }, () => {
+  const label = (text: string): number | undefined => actNamed(real!, text)?.label;
+  assert.ok(label('ст. 115 ТК РФ'));
+  assert.equal(label('ст. 115 ТК РФ отпуск 28 дней'), label('ст. 115 ТК РФ'));
+  assert.equal(label('отпуск 28 дней по ст. 115 ТК РФ'), label('ст. 115 ТК РФ'));
+  assert.equal(actNamed(real!, 'ст. 115 ТК РФ и ст. 120 ТК РФ отпуск'), undefined);
+  assert.equal(actNamed(real!, 'отпуск 28 дней'), undefined);
+});
+
 test('names of the database', { skip: !real }, () => {
   const id = (text: string): number | undefined => actNamed(real!, text)?.id;
   assert.equal(id('Трудовой кодекс Российской Федерации'), id('ТК РФ'));

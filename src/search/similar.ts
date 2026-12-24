@@ -65,12 +65,15 @@ function withTitleWord(bank: Bank, word: string): Set<number> {
 }
 
 /** Documents by the words of their titles, each word weighed by its rarity. */
-function titleScores(bank: Bank, words: string[]): { scores: Map<number, TitleScore>; weights: number[] } {
+function titleScores(bank: Bank, words: string[]): { scores: Map<number, TitleScore>; weights: number[]; telling: Set<number> } {
   const documents = bank.documentCount();
   const scores = new Map<number, TitleScore>();
   const weights: number[] = [];
+  let telling = new Set<number>();
   for (const word of words) {
     const ids = withTitleWord(bank, word);
+    for (const other of LEGAL.find(([re]) => re.test(word))?.[1] ?? []) for (const id of withTitleWord(bank, other)) ids.add(id);
+    if (ids.size && (!telling.size || ids.size < telling.size)) telling = ids;
     // A word no title has weighs as the rarest one.
     const weight = Math.log(documents / Math.max(1, ids.size));
     weights.push(Math.min(weight, 8));
@@ -80,15 +83,27 @@ function titleScores(bank: Bank, words: string[]): { scores: Map<number, TitleSc
       else scores.set(id, { score: weight, words: 1 });
     }
   }
-  return { scores, weights };
+  return { scores, weights, telling };
 }
+
+/** What the titles of answers say for the words of everyday questions. */
+const LEGAL: [RegExp, string[]][] = [
+  [/^ГОСПОШЛИН/, ['ПОШЛИНА']],
+  [/^РАЗВ(?:ОД|ЕСТ)/, ['БРАК']],
+  [/^ПЬЯН(?:К|СТВ)/, ['ОПЬЯНЕНИЕ', 'НЕТРЕЗВЫЙ']],
+  [/^БОЛЬНИЧН/, ['НЕТРУДОСПОСОБНОСТЬ']],
+  [/^КАПРЕМОНТ/, ['КАПИТАЛЬНЫЙ']],
+  [/^ЗАРПЛАТ/, ['ЗАРАБОТНЫЙ']],
+  [/^КРЕДИТ/, ['КРЕДИТНЫЙ']],
+  [/^ПОВТОРНО$/, ['ПОВТОРНЫЙ']],
+];
 
 /** Papers that people ask to draw up. */
 const PAPER =
-  '(?:договор|соглашени|контракт|доверенност|приказ|распоряжени|заявлени|иск(?!лю)|жалоб|претензи|ходатайств|акт(?:а|у|ы|ов)?(?!\\p{L})|расписк|уведомлени|письм[оа]|справк|протокол|устав(?!н)|положени[ея] о|инструкци|деклараци|ведомост|отзыв|возражени|согласи[ея]|записк|накладн|оферт|резюме|завещани|анкет|смет|табел|рапорт|характеристик)';
+  '(?:догово?р|соглашени|контракт|доверенност|приказ|распоряжени|заявлени|иск(?!лю)|жалоб|претензи|ходатайств|акт(?:а|у|ы|ов)?(?!\\p{L})|расписк|уведомлени|письм[оа]|справк|протокол|устав(?!н)|положени[ея] о|инструкци|деклараци|ведомост|отзыв|возражени|согласи[ея]|записк|накладн|фактур|авансов\\p{L}+ отч[её]т|решени[ея] (?=\\p{L}*\\s?участник|\\p{L}*\\s?учредител)|оферт|резюме|завещани|анкет|смет|табел|рапорт|характеристик)';
 const ASKS_FOR_FORM = new RegExp(
   [
-    '(?<!\\p{L})(?:бланк|(?<!установленн\\p{L}+ )образ(?:ец|ц)(?!\\p{L}* (?:подпис|кров|товар|продукц))|шаблон|проформ)',
+    '(?<!\\p{L})(?:бланк|(?<!установленн\\p{L}+ )образ(?:ец|ц)(?!\\p{L}* (?:подпис|кров|товар(?!н\\p{L}+ (?:накладн|чек))|продукц))|шаблон|проформ)',
     '(?<!\\p{L})(?:типов|пример|унифицированн)\\p{L}* (?:форм|договор|контракт)',
     '^форм[ауы] (?!собственност|обучени|вины|правлени|сделк)',
     `(?<!\\p{L})(?:подготов(?:ь|и)|состав(?:ь|и(?!тел))|сдела(?:й|ть)|оформи|напи(?:ши|са)|заполни|набросай|нужен|нужна|нужно)\\p{L}* (?!ли )(?:\\p{L}+ ){0,3}?${PAPER}`,
@@ -97,9 +112,9 @@ const ASKS_FOR_FORM = new RegExp(
 );
 /** A question about a paper: who draws it up, what for want of it. */
 const ASKS_ABOUT =
-  /^(?:кто|что|когда|почему|зачем|сколько|как(?:ой|ая|ое|ие|ую|им)|чем|где|куда|можно|является|штраф|подделк|срок)(?!\p{L})|^(?:штраф|подделк)|(?<!\p{L})(?:долж(?:ен|на|ны)|обязан\p{L}*|ли)(?!\p{L})|если не |име(?:ет|ют) (?:\p{L}+ )?силу|(?<!\p{L})обязательн(?:а|о|ы)(?!\p{L})|(?<!\p{L})срок(?:и)? (?:проверк|рассмотрени|действи|давност|хранени)|нотариальн\p{L}+ форм|(?<!\p{L})кто (?:составля|подпис|долж|выда|мо[жг])|требовани\p{L} (?:закон|к )|страховые взносы|(?:ответственность|срок|судебная практика)\s*\??$/iu;
+  /^(?:кто|что|когда|почему|зачем|сколько|как(?:ой|ая|ое|ие|ую|им)|чем|где|куда|можно|является|штраф|подделк|срок)(?!\p{L})|^(?:штраф|подделк)|(?<!\p{L})(?:долж(?:ен|на|ны)|обязан\p{L}*|ли)(?!\p{L})|если не |име(?:ет|ют) (?:\p{L}+ )?силу|(?<!\p{L})(?:обязательн(?:а|о|ы)|сколько)(?!\p{L})|(?<!\p{L})срок(?:и)? (?:проверк|рассмотрени|действи|давност|хранени)|нотариальн\p{L}+ форм|(?<!\p{L})кто (?:составля|подпис|долж|выда|мо[жг])|требовани\p{L} (?:закон|к )|страховые взносы|(?:ответственность|срок|судебная практика)\s*\??$/iu;
 /** The name of a paper alone: "акт о заливе квартиры". Acts of authorities are called приказ and положение too. */
-const PAPER_ALONE = /^(?:заявлени[ея] (?:о|об|на|в)|исков\p{L}+ заявлени|иск (?:о|об|в суд) |жалоба (?:на|в)|претензия|доверенность|расписка|согласие (?:на|супруг)|ходатайство о|акт (?:о|об|при[её]ма)|возражени[ея] на|объяснительная|протокол (?:общего |внеочередного |очередного )?собрания|устав (?:ооо|ао|зао|общества|товарищества|снт|тсж)|приказ об? (?:увольнени|при[её]м|отпуск|назначени|переводе|премировани|дисциплинарн|командир)|договор (?:дарения|купли-продажи|аренды|найма|займа|подряда|бытового подряда|оказания услуг|поставки|мены|ренты|ссуды|хранения|перевозки|поручения|цессии|безвозмездного пользования) \p{L}+) ?[^?]*$/iu;
+const PAPER_ALONE = /^(?:заявлени[ея] \p{L}+|исков\p{L}+ заявлени|иск (?:о|об|в суд) |(?:ап+ел+яционная |кас+ационная |частная )?жалоба (?:на|в)|претензия|доверенность|расписка|согласие (?:на|супруг)|ходатайство о|акт (?:о|об|при[её]ма)|возражени[ея] на|объяснительная|протокол (?:общего |внеочередного |очередного )?собрания|устав (?:ооо|ао|зао|общества|товарищества|снт|тсж)|(?:дкп|договр|дарственная|служебная записка|докладная|торг-12|товарн\p{L}+ накладн\p{L}+|накладная|сч[её]т-фактура|авансовый отч[её]т|брачный (?:договор|контракт)|завещание на|отозвать заявление|уведомлени[ея] (?:о|об|арендатор|работник|наймодател|нанимател|арендодател)|отказ от (?:навязанн|страхов|прививк|наследств|преимуществ)|решение (?:единственного )?(?:участника|учредителя)|договор (?:гпх|гражданско-правов|купли продажи|с самозанят))(?!\p{L})|(?:уведомлени[ея] (?:арендатор|работник|наймодател|нанимател|арендодател)|отказ от (?:навязанн|страхов|прививк|наследств)|акт (?:выполненн|оказанн|сверк)|договор с самозанят)|приказ об? (?:увольнени|при[её]м|отпуск|назначени|переводе|премировани|дисциплинарн|командир)|договор (?:дарения|купли-продажи|аренды|найма|займа|подряда|бытового подряда|оказания услуг|поставки|мены|ренты|ссуды|хранения|перевозки|поручения|цессии|безвозмездного пользования) \p{L}+) ?[^?]*$/iu;
 const WORDS_OF_A_NAME = 14;
 /** Whether a request is for a paper to be drawn up, not for the law on it. */
 export function asksForForm(text: string): boolean {
@@ -110,7 +125,7 @@ export function asksForForm(text: string): boolean {
 
 /** Words of the request, not of the name of the paper; sums and terms are to be filled in. */
 const OF_REQUEST =
-  /^(?:БЛАНК|ОБРАЗ(?:ЕЦ|Ц)|ШАБЛОН|ПРОФОРМ|ФОРМ[АУЫ]?$|ФОРМОЙ$|ТИПОВ|ПРИМЕР|УНИФИЦИРОВАНН|ПОДГОТОВ|СОСТАВ(?:Ь|И)|СДЕЛА|ОФОРМИ|НАПИ(?:ШИ|СА)|ЗАПОЛН|НАБРОСА|НУЖ[ЕН]|ПОМОГ|ПОЖАЛУЙСТА|СКАЧА|ХОЧУ|ПРОШУ|ДАЙ|НАЙ[ДТ]И|ПОКАЖИ|РУБ(?:Л|$)|ТЫС|МИЛЛИОН|МЛН|ПРОЦЕНТ|МЕСЯЦ|ГОД(?:А|У|ОМ|ОВ)?$|ЛЕТ$|ДН(?:Я|ЕЙ|И)$|СУММ|МОЕ[ЙГМ]|МОЮ|НАШ|КОТОР|ПОТОМУ|ЧТОБЫ|ЯНВАР|ФЕВРАЛ|МАРТ[АЕ]?$|АПРЕЛ|МА[ЙЯЕ]$|ИЮН|ИЮЛ|АВГУСТ|СЕНТЯБР|ОКТЯБР|НОЯБР|ДЕКАБР|ОКЛАД|АВАНС|ВЕРН(?:У|УТЬ|ЕТ)$|СОСЕДА$|ТОМ$)/;
+  /^(?:БЛАНК|ОБРАЗ(?:ЕЦ|Ц)|ШАБЛОН|ПРОФОРМ|ФОРМ[АУЫ]?$|ФОРМОЙ$|ТИПОВ|ПРИМЕР|УНИФИЦИРОВАНН|ПОДГОТОВ|СОСТАВ(?:Ь|И)|СДЕЛА|ОФОРМИ|НАПИ(?:ШИ|СА)|ЗАПОЛН|НАБРОСА|НУЖ[ЕН]|ПОМОГ|ПОЖАЛУЙСТА|СКАЧА|ХОЧУ|ПРОШУ|ДАЙ|НАЙ[ДТ]И|ПОКАЖИ|РУБ(?:Л|$)|ТЫС|МИЛЛИОН|МЛН|ПРОЦЕНТ|МЕСЯЦ|ГОД(?:А|У|ОМ|ОВ)?$|ЛЕТ$|ДН(?:Я|ЕЙ|И)$|СУММ|МОЕ[ЙГМ]|МОЮ|НАШ|КОТОР|ПОТОМУ|ЧТОБЫ|ЯНВАР|ФЕВРАЛ|МАРТ[АЕ]?$|АПРЕЛ|МА[ЙЯЕ]$|ИЮН|ИЮЛ|АВГУСТ|СЕНТЯБР|ОКТЯБР|НОЯБР|ДЕКАБР|ОКЛАД|АВАНС(?!ОВ)|ВЕРН(?:У|УТЬ|ЕТ)$|СОСЕДА$|ТОМ$)/;
 /** The words of the titles for those of every day. */
 const OFFICIAL: [RegExp, string[]][] = [
   [/^(?:МАШИН|АВТО$|АВТОМОБИЛ)/, ['АВТОМОБИЛЬ', 'ТРАНСПОРТНЫЙ']],
@@ -126,6 +141,8 @@ const OFFICIAL: [RegExp, string[]][] = [
   [/^СДАЧ/, ['СДАЧА', 'ПЕРЕДАЧА']],
   [/^КОММУНАЛК/, ['КОММУНАЛЬНЫЙ']],
   [/^РАЗВОД/, ['РАСТОРЖЕНИЕ']],
+  [/^ПРИСТАВ/, ['ПРИСТАВ', 'ИСПОЛНИТЕЛЬ']],
+  [/^ПРИВИВ/, ['ПРИВИВКА', 'ВАКЦИНАЦИЯ']],
   [/^(?:ЗАЛИ[ВТ]|ЗАТОП)/, ['ЗАЛИВ', 'ЗАТОПЛЕНИЕ', 'ЗАЛИТИЕ']],
   [/^ГОСПОШЛИН/, ['ПОШЛИНА']],
   [/^СЪЕМ/, ['НАЕМ', 'АРЕНДА']],
@@ -148,6 +165,8 @@ const OFFICIAL: [RegExp, string[]][] = [
 ];
 const officialOf = (word: string): string[] => OFFICIAL.find(([re]) => re.test(word))?.[1] ?? [word];
 /** What a paper does to another one; asked for by its name only. */
+/** One case of a paper, when the request does not name it. */
+const ONE_CASE = /(?<![А-Я])(?:ВЕЩЕВ[А-Я]+ ЗА|В ПОРЯДКЕ ПЕРЕВОДА|В ВАЛЮТЕ|ИНОСТРАНН|ОТНОСИТЕЛЬНО (?=ЗАЯВЛЕНИЯ О ПРОПУСКЕ)|НА (?=ХОДАТАЙСТВО)|КАССАЦИОНН[А-Я]+|ОБ ОТМЕНЕ|О ПОВОРОТЕ|ВОЕНН|ПРОФСОЮЗ|АРЕНДНОГО ЖИЛЬЯ|КООПЕРАТИВ|АГЕНТ[А-Я]* |ПРИОСТАНОВЛЕН|АКЦИОНЕРН|КОМИССИОНЕР)/g;
 const ABOUT_A_PAPER = /^(?:ПРЕКРАЩЕНИ|ИЗМЕНЕНИ|РАСТОРЖЕНИ|ОТКАЗ|ОТЗЫВ|ДОПОЛНИТЕЛЬН|ПРЕДВАРИТЕЛЬН|ВОЗРАЖЕНИ|ОТМЕН|ВЫПИСК|ВСТРЕЧН)/;
 /** "до 31 августа 2022 г.", "за 2023 г.": a form of a time that is over. */
 const OF_ITS_TIME = /(?:до \d\d?\.?[ \d.]*\p{L}*|за(?: \p{L}+| [IV]+ квартал)?) (20\d\d)/u;
@@ -160,10 +179,33 @@ export const CLOSE_FORM = 0.45;
 const FORM_WRAP = /^[^:]{0,60}:\s/;
 /** What stands in brackets: the source, the parties, the paper it is an annex to. */
 const IN_BRACKETS = /\([^()]*(?:\([^()]*\)[^()]*)*\)/g;
-const IS_PAPER = new RegExp(`^${PAPER}`, 'iu');
+const IS_PAPER = new RegExp(`^(?:${PAPER}|ОТЧ[ЕЁ]Т|РЕШЕНИ)`, 'iu');
 
 /** What people say and the titles do not, in several words. */
 const SAID: [RegExp, string][] = [
+  [/заявлени\p{L}* (?:на|о|об|по)(?: взыскани\p{L}+)? алимент\p{L}* (?:в |через |на )?судебн\p{L}+ приказ\p{L}*(?: миров\p{L}+ судь\p{L}+)?/giu, 'заявление о вынесении судебного приказа о взыскании алиментов'],
+  [/(?<=(?<!\p{L})иск\p{L}*(?: заявлени\p{L}*)? )(?:о|на) развод\p{L}*/giu, 'о расторжении брака'],
+  [/доверенност\p{L}* (?:(?:представител|юрист|адвокат)\p{L}* )?(?:в|для) суд\p{L}*/giu, 'доверенность на представление интересов в суде'],
+  [/(?<!\p{L})догов?о?р(?!\p{L}|о)/giu, 'договор'],
+  [/(?<!\p{L})ап+ел+яц/giu, 'апелляц'],
+  [/(?<!\p{L})физ(?:\.|ическ\p{L}+)? ?лиц/giu, 'физлиц'],
+  [/(?<!\p{L})дкп(?!\p{L})/giu, 'договор купли-продажи'],
+  [/(?<!\p{L})дарственн\p{L}*/giu, 'договор дарения'],
+  [/(?<!\p{L})брачн\p{L}+ контракт\p{L}*/giu, 'брачный договор'],
+  [/договор\p{L}* (?:гпх|гражданско-правов\p{L}+(?: характера)?)/giu, 'договор возмездного оказания услуг'],
+  [/договор\p{L}* с самозанят\p{L}*/giu, 'договор возмездного оказания услуг самозанятым'],
+  [/(?<!\p{L})вступлени\p{L}* в (?:права )?наследств\p{L}*/giu, 'принятие наследства'],
+  [/(?<!\p{L})банкротств\p{L}* (?:физлиц\p{L}*|граждан\p{L}*)|признани\p{L}* себя банкрот\p{L}*/giu, 'признание гражданина банкротом'],
+  [/(?<!\p{L})отозвать заявлени\p{L}*/giu, 'заявление об отзыве заявления'],
+  [/(?<!\p{L})(?:вайлдберри\p{L}*|wildberries|озон\p{L}?|ozon|маркетплейс\p{L}*|яндекс[ .]маркет\p{L}*)(?!\p{L})/giu, 'интернет-магазин'],
+  [/(?<!\p{L})торг-12/giu, 'товарная накладная'],
+  // A home is let to a person by a contract of its own.
+  [/договор\p{L}* аренды (?=(?:жилья|квартир|комнат)\p{L}*[^.]*(?:физлиц|граждан|собственник))/giu, 'договор найма между гражданами '],
+  [/(?<=налогов\p{L}+ )(?=вычет\p{L}* (?:за|на|по) (?:лечени|обучени|лекарств|фитнес|спорт))/giu, 'социальный '],
+  [/(?<=расписк\p{L}* [^.]*)(?:взял|получил|занял)\p{L}* в долг/giu, 'заемщика в получении суммы займа'],
+  [/(?<=расписк\p{L}* в получении денег) за (?=квартир|машин|дом|дач|гараж)/giu, ' продавца купли-продажи '],
+  [/(?<!\p{L})(?:ч|ю)?уж(?:ой|ому) человек\p{L}*|(?<!\p{L})за рул[её]м был\p{L}* друг\p{L}+(?: человек| водител\p{L}+)?/giu, 'собственника транспортного средства'],
+  [/(?<!\p{L})штраф\p{L}* с камер\p{L}*/giu, 'постановление об административной ответственности работающими в автоматическом режиме'],
   [/(?<=расписк\p{L}* )(?:(?:в|о) получении (?:денег|денежных средств|суммы) )?в долг/giu, 'заемщика в получении суммы займа'],
   [/заявлени\p{L}* об увольнении(?! (?:по|в связи|сотрудник|работник))/giu, 'заявление об увольнении по собственному желанию'],
   [/доверенност\p{L}* на (?:машин|авто)\p{L}*/giu, 'доверенность на управление автомобилем'],
@@ -185,6 +227,10 @@ const DAYS = /(?<!\p{L})(?:(?:с|до|к|от|на|по)\s+)?\d{1,2}(?:-?(?:го
 const BUSINESS = /арбитраж|(?<!\p{L})(?:апк|ооо|ао|ип)(?!\p{L})|организаци|компани|предпринимател/iu;
 /** Words after the kind of the paper that tell its subject. */
 const SUBJECT = 2;
+/** A word of fewer titles is a name of a person, a firm or a town. */
+const FEW_TITLES = 4;
+/** Share of the weight of the request that the name of a close form has. */
+const CLOSE_SHARE = 0.5;
 /** A word that few titles have is a detail as often as the subject. */
 const HEAVIEST = 5.5;
 
@@ -205,13 +251,17 @@ export function formsFor(banks: Bank[], query: string, limit: number): Similar[]
     .filter((w) => w.ids.some((ids) => ids.size));
   if (!known.length) return [];
   const paper = known.find((w) => IS_PAPER.test(w.word));
-  const subject = known.filter((w) => w !== paper).slice(0, SUBJECT);
+  const subject = known.filter((w) => w !== paper && w.ids.reduce((n, ids) => n + ids.size, 0) >= FEW_TITLES).slice(0, SUBJECT);
+  /** The rarest words of the request: a form with none of them is about something else. */
+  const telling = known.filter((w) => w !== paper && w.ids.reduce((n, ids) => n + ids.size, 0) >= FEW_TITLES).sort((x, y) => y.weight - x.weight).slice(0, 2);
   type Word = (typeof known)[number];
   const thisYear = new Date().getFullYear();
   const daysAgo = (days: number): number => packDate(new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10));
-  const [lastYear, lately] = [daysAgo(365), daysAgo(OLD_YEARS * 365)];
+  const [lastYear, lately, longAgo] = [daysAgo(365), daysAgo(OLD_YEARS * 365), daysAgo(OLD_YEARS * 2 * 365)];
   const business = BUSINESS.test(query);
   const withoutAsked = /(?<!\p{L})без(?!\p{L})/iu.test(said);
+  /** "без отработки": a paper "с отработкой" is the opposite. */
+  const missing = [...said.toUpperCase().matchAll(/(?<!\p{L})БЕЗ ([А-ЯЁ]{4,})/gu)].map((m) => matcher(m[1].replace(/Ё/g, 'Е')).fits);
   const titles = new Map<string, { title: string; name: string[]; upper: string }>();
   const read = (bank: Bank, id: number): { title: string; name: string[]; upper: string } => {
     const key = `${bank.name}/${id}`;
@@ -245,28 +295,36 @@ export function formsFor(banks: Bank[], query: string, limit: number): Similar[]
         const form = /^Подборка форм/i.test(title) ? 0.6 : 1;
         const itself = !paper || name.slice(0, 3).some(paper.fits) ? 1 : 0.5;
         const other = name.slice(0, 4).some((w) => ABOUT_A_PAPER.test(w) && !asked.some((x) => x.fits(w))) ? 0.6 : 1;
-        const fresh = (dates[id] ?? 0) >= lastYear || /КонсультантПлюс, 20\d\d/.test(title) ? 1.15 : (dates[id] ?? 0) >= lately ? 0.9 : 0.7;
+        const fresh = (dates[id] ?? 0) >= lastYear || /КонсультантПлюс, 20\d\d/.test(title) ? 1.15 : (dates[id] ?? 0) >= lately ? 0.9 : (dates[id] ?? 0) >= longAgo ? 0.7 : 0.5;
         const over = Number(OF_ITS_TIME.exec(title)?.[1] ?? thisYear) < thisYear ? 0.4 : 1;
         // "(без условия об испытательном сроке)" is the opposite of what was asked for.
         const opposite = !withoutAsked && [...upper.matchAll(/(?<![А-Я])(?:БЕЗ|НЕ ПРЕДУСМ[А-Я]+) (?:[А-Я]+ ){0,3}[А-Я]+/g)].some((m) => (m[0].match(/[А-Я]{4,}/g) ?? []).some((w) => asked.some((x) => x !== paper && x.fits(w)))) ? 0.4 : 1;
+        const contrary = missing.some((fits) => [...upper.matchAll(/(?<![А-Я])СО? ([А-Я]{4,})/g)].some((m) => fits(m[1]))) ? 0.4 : 1;
+        const rare = [...upper.matchAll(ONE_CASE)].some((m) => !(m[0].match(/[А-Я]{4,}/g) ?? []).some((w) => asked.some((x) => x.fits(w)))) ? 0.6 : 1;
         const court = (!business && /АРБИТРАЖН/.test(upper)) || (/АДМИНИСТРАТИВН/.test(upper) && !/административн/iu.test(said)) ? 0.5 : 1;
         // An annex to a contract of another kind, a form for one case only; the general one goes before them.
         const cases = [...upper.matchAll(/\((?:ПРИЛОЖЕНИЕ К|С |НА ВРЕМЯ|ПРИ |ЕСЛИ |В СЛУЧАЕ)[^()]*\)| ПО ДОГОВОРУ [А-Я]+| В КАЧЕСТВЕ [А-Я]+/g)].map((m) => m[0]);
-        const special = cases.some((c) => !(c.match(/[А-Я]{4,}/g) ?? []).some((w) => !IS_PAPER.test(w) && asked.some((x) => x.fits(w)))) || (/ГОСУДАРСТВЕННОЙ[А-Я ]* СЛУЖБЫ/.test(upper) && !/служб/iu.test(said)) ? 0.7 : /\(ОБЩАЯ ФОРМА\)/.test(upper) ? 1.2 : 1;
+        const special = cases.some((c) => !(c.match(/[А-Я]{4,}/g) ?? []).some((w) => !IS_PAPER.test(w) && asked.some((x) => x.fits(w)))) || (/ГОСУДАРСТВЕННОЙ[А-Я ]* СЛУЖБЫ/.test(upper) && !/служб/iu.test(said)) ? 0.7 : /\(ОБЩАЯ ФОРМА\)|УНИФИЦИРОВАННАЯ ФОРМА N Т-/.test(upper) ? 1.2 : 1;
         const lender = /ЗАИМОДАВ/.test(name.join(' ')) && !/за[ий]модав/iu.test(said) ? 0.6 : 1;
         const goods = (/ненадлежащ/iu.test(said) && !/НЕНАДЛЕЖАЩ/.test(upper)) || (/ТОВАР[А-Я]* НАДЛЕЖАЩ/.test(upper) && !/ надлежащ/iu.test(said)) || (/ПРОДОВОЛЬСТВ/.test(upper) && !/продовольств|продукт/iu.test(said)) ? 0.5 : 1;
-        const close = (!paper || name.some(paper.fits)) && subject.every((w) => name.some(w.fits) || w.ids[k].has(id));
-        found.push({ bank, id, close, score: (score * plain * form * itself * other * fresh * over * opposite * court * special * lender * goods * (close ? 1 : 0.75)) / (1 + title.length / 2000) });
+        const close = (!paper || name.some(paper.fits)) && subject.every((w) => name.some(w.fits) || w.ids[k].has(id)) && score >= CLOSE_SHARE && (telling.length < 2 || telling.some((w) => w.ids[k].has(id)));
+        found.push({ bank, id, close, score: (score * plain * form * itself * other * fresh * over * opposite * contrary * rare * court * special * lender * goods * (close ? 1 : 0.75)) / (1 + title.length / 2000) });
       }
     }
     return found.sort((x, y) => y.score - x.score);
   };
   let list = best(known);
+  const all = known.reduce((n, w) => n + w.weight, 0);
+  /** Of the whole request, not only of the words that were left of it. */
+  const closeToAll = (f: Similar): boolean => known.reduce((n, w) => n + (w.ids[searched.indexOf(f.bank)].has(f.id) ? w.weight : 0), 0) >= all * CLOSE_SHARE;
   // A detail that no form has must not hide the forms of the paper: without the word that keeps them out.
   if (known.length > 2 && !list.slice(0, 3).some((f) => f.close && f.score >= CLOSE_FORM)) {
     const details = known.filter((w) => w !== paper && (known.length > 3 || !subject.slice(0, 1).includes(w)));
     for (const left of [...details.map((d) => known.filter((w) => w !== d)), known.filter((w) => w === paper || subject.includes(w))]) {
-      const others = best(left).map((f) => ({ ...f, score: f.score * 0.85 }));
+      const others = best(left).map((f) => {
+        const close = f.close && closeToAll(f);
+        return { ...f, close, score: f.score * (f.close && !close ? 0.7 : 0.85) };
+      });
       if ((others[0]?.score ?? 0) > (list[0]?.score ?? 0)) list = others;
     }
   }
@@ -285,7 +343,7 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
     const idx = indexOf(bank);
     if (!idx.searchable) continue;
     const { dates, hidden, nonCurrent, notInForce } = idx.requisites();
-    const { scores, weights } = titleScores(bank, words);
+    const { scores, weights, telling } = titleScores(bank, words);
     // Of a long story no title has most of the words: as many as a question has are enough.
     const whole = weights.sort((x, y) => y - x).slice(0, WORDS_OF_A_QUESTION).reduce((x, y) => x + y, 0);
     for (const [id, s] of scores) {
@@ -293,7 +351,7 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
       // The guides are kept up to date, the answers next to them are years old.
       if (bank.name === 'CJI' && (dates[id] ?? 0) >= lastYear) guides.push({ bank, id, score: s.score });
       if (s.words < 2 || s.score < whole * ENOUGH) continue;
-      found.push({ bank, id, score: s.score * ((dates[id] ?? 0) >= lately ? 1 : 0.7) });
+      found.push({ bank, id, score: s.score * ((dates[id] ?? 0) >= lately ? 1 : 0.7) * (telling.has(id) ? 1 : 0.8) });
     }
   }
   const top = (list: Similar[]): Similar[] => list.sort((x, y) => y.score - x.score).slice(0, READ);

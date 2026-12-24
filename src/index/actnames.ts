@@ -204,10 +204,35 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   const whole = found(phrase);
   if (whole) return whole;
   const [place, ...more] = [AMONG_WORDS, LAW_AMONG, CODE_FIRST].map((re) => [...phrase.matchAll(re)]).find((m) => m.length) ?? [];
-  if (!place || more.length || place[0] === phrase) return undefined;
-  const after = phrase.slice(place.index + place[0].length);
-  if (OTHER_CODE.test(after) || /\d/.test(phrase.slice(0, place.index) + after)) return undefined;
-  return found(place[0]);
+  if (more.length) return undefined;
+  if (place && place[0] !== phrase && !/\d/.test(phrase.replace(place[0], ''))) {
+    return OTHER_CODE.test(phrase.slice(place.index + place[0].length)) ? undefined : found(place[0]);
+  }
+  return amongWords(phrase, found);
+}
+
+/** Words at the beginning of a reference to an act or a place in it. */
+const REFERENCE = new RegExp(`^(?:${UNIT}\\d|${BELOW}|(?:федеральн\\p{L}+ )?закон|постановлен|приказ|указ(?!\\p{L}{3})|пленум|правил|положени|конституци|\\p{L}+(?:ый|ого) кодекс|${SHORT_CODE} |пдд |\\d+ фз)`, 'u');
+/** The place in it: without one the words around may make it another act. */
+const WITH_PLACE = new RegExp(`(?:^| )(?:${UNIT}\\d|п(?:ункт\\p{L}*)? \\d)`, 'u');
+const LONGEST = 24;
+
+/** "отпуск 28 дней по статье 115 трудового кодекса": the longest stretch that names one place of one act. */
+function amongWords(phrase: string, found: (p: string) => NamedAct | undefined): NamedAct | undefined {
+  const words = phrase.split(' ');
+  if (words.length > LONGEST * 2 || !WITH_PLACE.test(phrase)) return undefined;
+  for (let size = Math.min(LONGEST, words.length - 1); size >= 3; size--) {
+    for (let from = 0; from + size <= words.length; from++) {
+      const part = words.slice(from, from + size).join(' ');
+      if (!REFERENCE.test(part) || !WITH_PLACE.test(part)) continue;
+      const act = found(part);
+      if (!act) continue;
+      const [before, after] = [words.slice(0, from).join(' '), words.slice(from + size).join(' ')];
+      // Another article, or the code of another country: not one place.
+      return OTHER_CODE.test(after) || /(?:^| )ст(?:ать\p{L}*)? \d/u.test(`${before} ${after}`) ? undefined : act;
+    }
+  }
+  return undefined;
 }
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];

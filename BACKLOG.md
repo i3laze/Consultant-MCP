@@ -154,3 +154,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - `authority` for the rulings of the bank ARB, «новое рассмотрение» missing in an `outcome` - 358f. The database does not record them.
 - The folder of the database in the answers over all banks - 358f. With two databases it tells which one was searched.
 - A mark that a commentary quotes a norm replaced before it was published (PBI 371189) - 5764. Nothing links its words to an older edition.
+- Later decisions of the same case in the card - iteration 1, courts. The number of the case has to be looked up in every bank of the courts: over a minute for the first card. `search` by `number` gives them.
+- The name of the governing act in `law_hint` - iteration 1, forms. It would have to be guessed from the links of the similar answers, which may be about something else.
+- `known_as` for more questions - iteration 1, acts. It has the names the editors recorded, no others.
+- Rows of a table without ruling lines that goes on from the page before (PNPA 110739, 38884) - iteration 1, files. Taking the ends of the upright lines for the edge of the row spoilt invoices.
+- The names of the lines of a form printed as a picture (FKRNK 236, 293) - iteration 1, files. They are not in the file as text; the note says so and asks for the link.

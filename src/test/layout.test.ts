@@ -35,6 +35,17 @@ test('boxes drawn with characters: one letter in each makes a word, dashes in th
   assert.deepEqual(pageText(line('С х е м а', 10, 20), []), ['Схема']);
 });
 
+test('a word that has a hyphen of its own keeps it at the end of a line, others lose it', () => {
+  const two = (first: string, second: string): string => pageText([...line(first, 10, 20), ...line(second.padEnd(first.length, '.'), 10, 32)], []).join('/');
+  assert.match(two('порядок использования научно-', 'технических средств'), /научно-технических/);
+  assert.match(two('порядок формирования новой ИТ-', 'инфраструктуры в'), /ИТ-инфраструктуры/);
+  assert.match(two('установлены следующие предупреди-', 'тельные меры'), /предупредительные/);
+});
+
+test('figures in the boxes of a form are one number, each line of them a value of its own', () => {
+  assert.deepEqual(pageText([...line('6 4 4 3 2 0 0 0 -', 10, 20), ...line('5 2 0 0 0 -', 10, 32)], []), ['64432000', '52000']);
+});
+
 test('figures raised above the line are marked', () => {
   const text = pageText([...line('статья 333', 10, 20), ...line('40', 70, 16, 6).map((g, i) => ({ ...g, x: 70 + i * 3, end: 73 + i * 3 }))], []);
   assert.deepEqual(text, ['статья 333^40']);

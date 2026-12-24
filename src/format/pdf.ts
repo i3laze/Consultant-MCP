@@ -465,15 +465,19 @@ interface Drawn {
   /** Curves and pictures: a page made of them has text that is not read. */
   curves: number;
   images: number;
+  /** Area of the largest picture. */
+  picture: number;
 }
 
+/** Ticks and boxes of the symbol fonts. */
+const MARKS: Record<string, string> = { '\uf052': '☑', '\uf053': '☒', '\uf06f': '☐', '\uf0a3': '☐', '\uf0a8': '☐', '\uf0fb': '☒', '\uf0fc': '☑', '\uf0fd': '☒', '\uf0fe': '☑' };
 const TURNS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 /** A filled box thinner than this is a line. */
 const THIN = 2.5;
 
 function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: () => boolean): Drawn {
   const out = new Map<number, Glyph[]>();
-  const drawn: Drawn = { glyphs: out, rules: [], curves: 0, images: 0 };
+  const drawn: Drawn = { glyphs: out, rules: [], curves: 0, images: 0, picture: 0 };
   const draw = (content: string, resources: Dict, start: Matrix, depth: number): void => {
     const lexer = new Lexer(content);
     const usable = objects.dict(resources.Font);
@@ -516,7 +520,7 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
         const step = ((font.width(code) / 1000) * size + char + (!font.wide && code === 32 ? word : 0)) * scale;
         const at = times(text, state.ctm);
         const along = Math.hypot(at[0], at[1]);
-        const letters = font.text(code).replace(/[\x00-\x1f\u00ad\ufeff\ufffd\ue000-\uf8ff]/g, '');
+        const letters = font.text(code).replace(/[\uf052\uf053\uf06f\uf0a3\uf0a8\uf0fb-\uf0fe]/g, (c) => MARKS[c]).replace(/[\x00-\x1f\u00ad\ufeff\ufffd\ue000-\uf8ff]/g, '');
         if (letters && along) {
           const turn = ((Math.round(Math.atan2(at[1] * size, at[0] * size) / (Math.PI / 2)) % 4) + 4) % 4;
           const [cos, sin] = TURNS[turn];
@@ -650,7 +654,10 @@ function glyphsOf(objects: Objects, page: Dict, fonts: Map<Value, Font>, late: (
         }
         case 'Do': {
           const form = objects.raw(objects.dict(resources.XObject)[String(stack[stack.length - 1] ?? '').slice(1)]);
-          if (objects.isStream(form) && objects.get(form.dict.Subtype) === '/Image') drawn.images++;
+          if (objects.isStream(form) && objects.get(form.dict.Subtype) === '/Image') {
+            drawn.images++;
+            drawn.picture = Math.max(drawn.picture, Math.abs(state.ctm[0] * state.ctm[3] - state.ctm[1] * state.ctm[2]));
+          }
           if (depth >= MAX_DEPTH || !objects.isStream(form) || objects.get(form.dict.Subtype) !== '/Form') break;
           const m = objects.list(form.dict.Matrix).map((x) => Number(objects.get(x)));
           try {
@@ -777,6 +784,8 @@ const STAMP = /Подготовлено с использованием сист
 /** A page with fewer letters and a picture is a picture; with so many curves its letters are drawn. */
 const FEW_LETTERS = 250;
 const DRAWN_CURVES = 1500;
+/** A comment put beside the form. */
+const COMMENTED = /^(?:(?:Юридический|Налоговый|Финансовый|Бухгалтерский) )?(?:Риск|Рекомендация|Примечание|Комментарий|Внимание):/i;
 
 /** "1-4, 7" */
 function ranges(numbers: number[]): string {
@@ -805,6 +814,8 @@ export function pdf(data: Buffer): string | null {
     const filled: string[][] = [];
     const drawnText: string[] = [];
     const pictures: number[] = [];
+    /** Pages of a form printed as a picture, with the values typed over it. */
+    const nameless: number[] = [];
     for (const [i, page] of pages.entries()) {
       if (late()) {
         notes.push(`[pages ${i + 1}-${pages.length} were not read: the file is too large]`);
@@ -822,6 +833,11 @@ export function pdf(data: Buffer): string | null {
         const own = text.map((l) => l.replace(STAMP, '').trim()).filter(Boolean);
         const letters = own.join('').length;
         if (drawn.curves > DRAWN_CURVES || (letters < FEW_LETTERS && (drawn.images > 0 || drawn.curves > DRAWN_CURVES / 5))) pictures.push(i + 1);
+        else {
+          const area = areaOf(objects, page, 0);
+          const typed = own.filter((l) => !COMMENTED.test(l)).join('');
+          if (area && drawn.picture > ((area.right - area.left) * (area.bottom - area.top)) / 2 && (typed.match(/\p{L}/gu)?.length ?? 0) < FEW_LETTERS) nameless.push(i + 1);
+        }
         whole.push(own);
         filled.push([...values.values()].flatMap((v) => linesOf(v).map((l) => l.text)));
       } catch {
@@ -836,6 +852,7 @@ export function pdf(data: Buffer): string | null {
     if (!text.length) return notes.join('\n');
     if (garbled) notes.push('[The printed text of this form is a picture; below is only what is filled in, in the order of the page.]');
     else if (pictures.length) notes.push(`[Page${pictures.length > 1 ? 's' : ''} ${ranges(pictures)}: drawings or a scan whose text is not here; give the user the link to the file.]`);
+    if (!garbled && nameless.length) notes.push(`[Page${nameless.length > 1 ? 's' : ''} ${ranges(nameless)}: the printed form is a picture. Only the values typed over it are here, without the names of their lines: do not guess them, give the user the link to the file.]`);
     return [...notes, ...text].join('\n');
   } catch {
     return null;

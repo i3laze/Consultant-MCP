@@ -42,8 +42,21 @@ function runs(line: Row): Run[] {
   return out;
 }
 
+/** "1 | 2 | ... | 15" in cells of their own: the days of a time sheet, whose marks stand under them. */
+function countsDays(line: Row): boolean {
+  let run = 0;
+  let last = NaN;
+  for (const [, text] of line) {
+    run = Number(text) === last + 1 ? run + 1 : 0;
+    last = Number(text);
+    if (run >= 7 && last >= 11) return true;
+  }
+  return false;
+}
+
 /** Whether the sheet is a form with a box for every character: a word stands in its boxes. Rows of single figures in a table are no such sign. */
 function isBoxed(sheet: Sheet): boolean {
+  if ([...sheet.rows.values()].some(countsDays)) return false;
   for (const line of sheet.rows.values()) {
     for (const { from, to } of runs(line)) {
       const letters = line.slice(from, to).filter(([, t]) => LETTER.test(t)).map(([, t]) => t);
@@ -127,7 +140,8 @@ function withEmptyCells(lines: Row[]): void {
 /** One line per row; sheets are named when there are several. An empty cell of a table stays as an empty place. */
 export function sheetsText(sheets: Sheet[]): string {
   const out: string[] = [];
-  const boxed = sheets.some(isBoxed);
+  const days = sheets.some((s) => [...s.rows.values()].some(countsDays));
+  const boxed = !days && sheets.some(isBoxed);
   for (const sheet of sheets) {
     if (!sheet.rows.size) continue;
     if (sheets.length > 1) out.push(`# ${sheet.name}`);
@@ -180,5 +194,5 @@ export function shown(value: number, shape: Shape, from1904 = false): string {
     if (shape === 'time') return value < 1 ? time : `${Math.floor(value * 24 + 1e-6)}:${time.slice(3)}`;
     if (value >= 1) return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}${shape === 'datetime' ? ` ${time}` : ''}`;
   }
-  return String(Number(value.toPrecision(15)));
+  return String(Number(value.toPrecision(Number.isInteger(value) ? 15 : 14)));
 }

@@ -21,6 +21,8 @@ export interface ChangedNorm {
   amended: string;
   /** First day of the present text of the place: a law of July may work from September of the next year. */
   from?: string;
+  /** The act as a whole lost force after the consultation: the last day, and what the database says of it. */
+  ended?: { last: string; reason: string | null };
 }
 
 interface Act {
@@ -73,6 +75,7 @@ const essence = (text: string): string => (NOTE.test(text) ? '' : text.toLowerCa
 export class NormChecker {
   private readonly acts = new Map<number, Act | null>();
   private readonly inForce = new Map<string, number | null>();
+  private readonly ends = new Map<string, { id: number; last: string; reason: string | null } | null>();
   private readonly deadline: number;
   private readonly law: Bank | undefined;
   /** Whether the time was over before all links of the last consultation were looked at. */
@@ -104,6 +107,9 @@ export class NormChecker {
       const key = `${link.targetId}#${link.targetLabel}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const ended = this.endedSince(link.targetId, day);
+      if (ended && !out.has(`${ended.id}`)) out.set(`${ended.id}`, { bank: law, id: ended.id, article: '', paragraph: 0, label: link.targetLabel, amended: '', ended });
+      if (ended) continue;
       const now = this.edition(link.targetId);
       const place = now && this.article(now, link.targetLabel);
       // Of several places of one article the one whose notes give the day.
@@ -142,6 +148,25 @@ export class NormChecker {
     } catch {
       return undefined;
     }
+  }
+
+  /** An act that was in force on a day and is not in force any more. */
+  private endedSince(target: number, day: string): { id: number; last: string; reason: string | null } | undefined {
+    const key = `${target}@ended`;
+    let found = this.ends.get(key);
+    if (found === undefined) {
+      found = null;
+      try {
+        const chain = editions(this.law!, target);
+        const id = chain.currentId ?? null;
+        const last = id === null ? null : chain.editions.find((e) => e.id === id)?.to;
+        if (chain.inForceId === null && id !== null && last && chain.status === 'no longer in force') found = { id, last, reason: this.law!.card(id).statusReason ?? null };
+      } catch {
+        // nothing is said about it
+      }
+      this.ends.set(key, found);
+    }
+    return found && found.last >= day ? found : undefined;
   }
 
   /** The latest act named by the notes of the place. */

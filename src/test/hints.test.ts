@@ -4,11 +4,20 @@ import { Base } from '../base/base.js';
 import { namedByEditors } from '../index/editornames.js';
 import { NormChecker } from '../index/outdated.js';
 import { checkDigitsAgree, mayBe, misspelt } from '../search/near.js';
-import { linesWith, otherSpellings } from '../search/spellings.js';
+import { fold, wanted } from '../search/numbers.js';
+import { linesWith as lines_ } from '../search/spellings.js';
+
+const linesWith = (all: string[], phrases: string[], from: number): object[] => lines_(all, phrases.map((p) => wanted(p)), from);
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
 const base = Base.resolveBaseDir(ROOT) ? new Base(ROOT) : undefined;
 const law = base?.bank('LAW');
+
+test('a consultation on an act that lost force since says so', { skip: !base }, () => {
+  const answers = base!.bank('KGL')!;
+  const ended = new NormChecker(base!, 60_000).changedSince(answers, 45719).filter((n) => n.ended);
+  assert.deepEqual(ended.map((n) => [n.id, n.ended!.last]), [[317532, '2023-08-31']]);
+});
 
 test('slips of the pen and check digits', () => {
   assert.ok(mayBe('НИУСТОЙКА', 'НЕУСТОЙКА') && mayBe('ШЕРБИНСКИЙ', 'ЩЕРБИНСКИЙ'));
@@ -22,11 +31,20 @@ test('slips of the pen and check digits', () => {
   assert.equal(checkDigitsAgree('123'), undefined);
 });
 
-test('a number is looked for the way the document may write it', () => {
-  assert.ok(otherSpellings('450 миллионов').some((s) => '450 млн. рублей'.includes(s)));
-  assert.ok(otherSpellings('200000 рублей').includes('200 000 рублей'));
-  assert.ok(otherSpellings('не реже 1 раза').includes('не реже одного раза'));
-  assert.deepEqual(otherSpellings('неустойка'), []);
+test('a number is found in every way to write it, never inside of a longer one', () => {
+  const finds = (asked: string, text: string): boolean => wanted(asked).test(fold(text));
+  const yes: [string, string][] = [
+    ['50000 рублей', 'штраф 50 000 рублей'], ['50 000 рублей', 'в размере 50 тыс. руб.'], ['50 000 рублей', 'от десяти до пятидесяти тысяч рублей'], ['50 000 рублей', '50 000 (пятьдесят тысяч) рублей'],
+    ['600 тыс. руб.', 'не превышающую шестисот тысяч рублей'], ['1000 рублей', 'в размере одной тысячи рублей'], ['1000 рублей', 'тысячи рублей'], ['2 млн', '2 000 000'], ['2,4 млн', 'до 2,4 миллиона рублей'], ['450 миллионов', '450 млн. рублей'],
+    ['13%', '13 процентов'], ['0,5%', '0,5 процента'], ['0,1 процента', 'одной десятой процента'], ['20 процентов', '20%'], ['1 раза', 'не реже одного раза'], ['одного раза', 'не реже 1 раза'], ['3 года', 'до трех лет'],
+    ['пятидесяти тысяч рублей', '50 000 рублей'], ['250 000 рублей', 'двухсот пятидесяти тысяч рублей'], ['3,5', 'ставка 3,5'], ['12.21', 'статья 12.21.4'], ['44-ФЗ', 'закон 44-ФЗ'],
+  ];
+  for (const [asked, text] of yes) assert.ok(finds(asked, text), asked + ' / ' + text);
+  const no: [string, string][] = [
+    ['50000 рублей', '250 тысяч рублей'], ['50 000 рублей', '250 000 рублей'], ['50 000 рублей', 'ста пятидесяти тысяч рублей'], ['100 000 рублей', 'ста пятидесяти тысяч рублей'], ['2 млн', '22 000 000'], ['250 000', '3 250 000'], ['5 рублей', '50 рублей'],
+    ['50 рублей', 'пятидесяти тысяч рублей'], ['3,5', '73,55 кВт'], ['5%', '0,5%'], ['5 процентов', 'двадцати пяти процентов'], ['500', '500 000'], ['12.21', '112.21'],
+  ];
+  for (const [asked, text] of no) assert.ok(!finds(asked, text), asked + ' / ' + text);
 });
 
 test('a phrase that goes over the end of a line is found once', () => {

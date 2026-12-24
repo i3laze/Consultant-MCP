@@ -111,6 +111,16 @@ export function looserTexts(text: string): string[] {
  * Quotes around words that are no such name (a name copied with the quotes inside it) mean nothing.
  */
 export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[] {
+  const article = ARTICLE.exec(text);
+  if (article) {
+    const [part, number] = [article[1] ?? article[4], article[2] ?? article[3]];
+    const rest = text.replace(article[0], ' ');
+    const of = (re: RegExp): Rubric[] => findRubrics(rubrics, rest.trim() || 'ст*').filter((r) => r.path.some((name) => re.test(name)));
+    const place = `(?<!\\p{L})ст(?:ать\\p{L}*|\\.)?\\s*${number.replaceAll('.', '\\.')}(?!\\d|[.-]\\d)`;
+    const exact = part ? of(new RegExp(`(?<!\\p{L})ч(?:аст\\p{L}*|\\.)?\\s*(?:[\\d., и-]+[, и-])?${part.replaceAll('.', '\\.')}(?!\\d|\\.\\d)(?:[, и-]+[\\d.]+)*\\s*${place}`, 'iu')) : [];
+    const found = exact.length ? exact : of(new RegExp(place, 'iu'));
+    if (found.length || /\./.test(number)) return found;
+  }
   /** One per word: whether the name of a rubric holds it. */
   const tests: ((name: string, words: string[]) => boolean)[] = [];
   const names = new Set([...rubrics.values()].map((r) => r.name));
@@ -157,6 +167,9 @@ export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[
     return tests.every((_, i) => held.some((h) => h[i]));
   });
 }
+
+/** "ч. 1 ст. 12.8 КоАП", "12.15 КоАП": an article, whose number is not that of a rubric. */
+const ARTICLE = /(?:(?<!\p{L})ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*)\s*,?\s*)?(?:(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:\.\d+)*)|(?<![\d.])(\d+(?:\.\d+)+)(?=\s*(?:КоАП|УК|ГК|ТК|НК)(?!\p{L})))(?:\s*,?\s*ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*))?/iu;
 
 /** Words that turn a result round: "отказано", "не выявлено". */
 const REFUSAL = /(?<!\p{L})(?:не|отказ\p{L}*)(?!\p{L})/iu;

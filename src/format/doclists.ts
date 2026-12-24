@@ -91,7 +91,7 @@ export function paragraphProperties(main: Buffer, table: Buffer): Map<number, Pr
   return out;
 }
 
-interface Level {
+export interface Level {
   start: number;
   /** Kind of the numbers. */
   kind: number;
@@ -165,19 +165,35 @@ export function listNumbers(main: Buffer, table: Buffer): (p: Properties | undef
   } catch {
     // what was read before the damage is used
   }
-  const counters = new Map<number, number[]>();
-  const begun = new Set<string>();
+  const next = counter();
   return (p) => {
     const use = p?.list ? used[p.list - 1] : undefined;
     const levels = use && lists.get(use.id);
     if (!p || !use || !levels) return '';
-    const depth = Math.min(p.level ?? 0, levels.length - 1);
-    const of = (i: number): Level => use.levels.get(i) ?? levels[i];
+    return next({ ...use, key: p.list!, of: (i) => use.levels.get(i) ?? levels[i] }, Math.min(p.level ?? 0, levels.length - 1));
+  };
+}
+
+/** One use of a list: several may go on counting in the same list. */
+export interface ListUse {
+  key: number;
+  /** The list whose numbers it takes. */
+  id: number;
+  starts: Map<number, number>;
+  of(level: number): Level | undefined;
+}
+
+/** Counts the points of lists in the order of the text. */
+export function counter(): (use: ListUse, depth: number) => string {
+  const counters = new Map<number, number[]>();
+  const begun = new Set<string>();
+  return (use, depth) => {
+    const { of } = use;
     const level = of(depth);
     if (!level) return '';
     const numbers = counters.get(use.id) ?? [];
     counters.set(use.id, numbers);
-    const again = `${p.list}/${depth}`;
+    const again = `${use.key}/${depth}`;
     const start = use.starts.get(depth);
     if (start !== undefined && !begun.has(again)) numbers[depth] = start;
     else numbers[depth] = numbers[depth] === undefined ? level.start : numbers[depth] + 1;

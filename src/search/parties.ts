@@ -47,6 +47,9 @@ export function parseParty(text: string): PartyQuery {
   return { words };
 }
 
+/** Roles of the participants as the database writes them, folded. */
+export const ROLES = ['ИСТЕЦ', 'ОТВЕТЧИК', 'ТРЕТЬЕ ЛИЦО', 'ЗАЯВИТЕЛЬ', 'ДОЛЖНИК', 'КРЕДИТОР'];
+
 /** All the words of the role: the index writes the space of "третье лицо" in its own way. */
 const hasRole = (text: string, role: string): boolean => role.split(' ').every((w) => text.includes(w));
 
