@@ -21,6 +21,8 @@ export interface ChangedNorm {
   amended: string;
   /** First day of the present text of the place: a law of July may work from September of the next year. */
   from?: string;
+  /** The article or chapter lost force, or the paragraph is not there any more. */
+  gone?: 'article' | 'paragraph';
   /** The act as a whole lost force after the consultation: the last day, and what the database says of it. */
   ended?: { last: string; reason: string | null };
 }
@@ -33,6 +35,8 @@ interface Act {
 
 /** "(в ред. Федерального закона от 04.08.2023 N 474-ФЗ)", "(п. 5 введен ...)": a note, not the text. */
 const NOTE = /^\s*\(.*(?:в ред|введен)/;
+/** "Статья 55.1. Утратила силу. - ..." */
+const REPEALED = /^\s*(?:Статья\s+[\d.-]+\.?\s*)?(?:Утратил[аи]?|Исключен[аы]?)(?:\s+силу)?(?!\p{L})/iu;
 const NOTE_OR_REPEAL = /^\s*\(.*(?:в ред|введен)|утратил/;
 const DAY = /от (\d\d)\.(\d\d)\.(\d{4})/g;
 /** Texts of acts kept while several consultations are looked at: they refer to the same codes. */
@@ -112,6 +116,12 @@ export class NormChecker {
       if (ended) continue;
       const now = this.edition(link.targetId);
       const place = now && this.article(now, link.targetLabel);
+      const lost = now && this.lost(link.targetId, link.targetLabel, day, now);
+      if (lost) {
+        const old = out.get(`${now.id}#${lost.number}`);
+        if (!old || (lost.gone === 'article' && old.gone !== 'article')) out.set(`${now.id}#${lost.number}`, { bank: law, id: now.id, article: `Статья ${lost.number}`, paragraph: lost.at, label: link.targetLabel, amended: '', gone: lost.gone });
+        continue;
+      }
       // Of several places of one article the one whose notes give the day.
       const known = now && place && out.get(`${now.id}#${place.number}`);
       if (!now || !place || known?.amended) continue;
@@ -122,7 +132,28 @@ export class NormChecker {
       if (known && !amended) continue;
       out.set(`${now.id}#${place.number}`, { bank: law, id: now.id, article: `Статья ${place.number}`, paragraph: place.at, label: link.targetLabel, amended });
     }
-    return [...out.values()];
+    // What is no longer in force goes first.
+    const rank = (n: ChangedNorm): number => (n.ended || n.gone === 'article' ? 0 : 1);
+    return [...out.values()].sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** A place the act had on the day and has no more: the whole article repealed, or the paragraph taken out of it. */
+  private lost(target: number, label: number, day: string, now: Act): { number: string; at: number; gone: 'article' | 'paragraph' } | undefined {
+    const here = this.article(now, label);
+    const repealed = (from: number, to: number): boolean => now.paragraphs.slice(from, Math.min(to, from + 3)).some((p) => REPEALED.test(p));
+    // The articles of a repealed chapter lead to its heading.
+    if (here && !(here.at === here.from && repealed(here.from, here.to)) && !/^\s*(?:Глава|Раздел|§)/i.test(now.paragraphs[here.at])) return undefined;
+    const then = this.edition(target, day);
+    const was = then && then.id !== now.id ? this.article(then, label) : undefined;
+    if (!was || then!.paragraphs.slice(was.from, was.from + 3).some((p) => REPEALED.test(p))) return undefined;
+    const i = now.articles.findIndex((h) => h.number === was.number);
+    if (i < 0) return { number: was.number, at: 0, gone: 'article' };
+    const [from, to] = [now.articles[i].paragraph, now.articles[i + 1]?.paragraph ?? now.paragraphs.length];
+    if (repealed(from, to)) return { number: was.number, at: from, gone: 'article' };
+    // The label alone may be lost while the words stand.
+    const words = essence(then!.paragraphs[was.at]);
+    if (!words || now.paragraphs.slice(from, to).some((p) => essence(p) === words)) return undefined;
+    return { number: was.number, at: from, gone: 'paragraph' };
   }
 
   /** The day the place got its present text; undefined when there is no time to look. */

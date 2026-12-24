@@ -50,3 +50,22 @@ test('figures raised above the line are marked', () => {
   const text = pageText([...line('статья 333', 10, 20), ...line('40', 70, 16, 6).map((g, i) => ({ ...g, x: 70 + i * 3, end: 73 + i * 3 }))], []);
   assert.deepEqual(text, ['статья 333^40']);
 });
+
+test('a heading in the middle of a page of text makes no margin', () => {
+  const text = [...Array(8)].flatMap((_, i) => line('в данном календаре приводится норма рабочего времени на месяцы', 10, 60 + i * 12));
+  const lines = pageText([...line('КОММЕНТАРИЙ', 160, 40), ...text], []);
+  assert.equal(lines[0], 'КОММЕНТАРИЙ');
+  assert.ok(lines.slice(1).every((l) => l.startsWith('в данном календаре приводится норма')));
+});
+
+test('a low row with the numbers of the columns is a row of its own', () => {
+  const xs = [10, 110, 210];
+  const glyphs = [...line('5', 12, 12, 3), ...line('6', 112, 12, 3), ...line('1028,19', 12, 24), ...line('2,30', 112, 24)];
+  assert.deepEqual(pageText(glyphs, grid(xs, [9, 12.5, 30])), ['5 | 6', '1028,19 | 2,30']);
+});
+
+test('days of a calendar stand in the rows of their weekdays', () => {
+  const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг'];
+  const glyphs = days.flatMap((d, i) => [...line(d, 10, 30 + i * 14), ...line(`${i + 4} ${i + 11}`, 102, 30 + i * 14), ...line(`${i + 1} ${i + 8}`, 202, 30 + i * 14)]);
+  assert.deepEqual(pageText(glyphs, grid([100, 200, 300], [2, 16, 80])), ['Понедельник | 4 11 | 1 8', 'Вторник | 5 12 | 2 9', 'Среда | 6 13 | 3 10', 'Четверг | 7 14 | 4 11']);
+});

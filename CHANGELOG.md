@@ -17,6 +17,7 @@ write only significant changes, as a chat using the server would notice them, no
   subject after it («ст 333 ГК РФ уменьшение неустойки»), points of decrees and rulings («п. 148 ПП 354», «п. 38 Пленума 25»), the name and the number together
   («закон о банкротстве 127-ФЗ ст. 213.4 п. 4»), laws of Moscow, its region and Saint Petersburg («КоАП Москвы ст. 8.25»). A year or a sum in the
   query does not hide the act («закон о рекламе 2027»); annexes («приложение 2 к ПП 354»), subpoints («пп. "б" п. 34 ПП 354»), §, notes by number, sections of the ПДД and points such as 42(1) are found, a repealed point is marked,
+  of several laws or rulings with one number the one the other words are about is taken («ст. 24 закона 35-ФЗ о противодействии терроризму», «п. 17 Пленума 58 об ОСАГО»), repealed ones with their status, and with a full date no act of another number,
   and a point of a decree says whose it is, the decree's own one before that of the rules it approves. The part asked for is found in the article, or the note says the article has none.
 - `judge` and `first_court` in `search`: court decisions by the judge who made them and by the court where the case began, together with
   `dispute`, `outcome` and the rest; `vocabulary` lists both. Several judges = all of them in one bench; a court is found under the name people
@@ -26,6 +27,7 @@ write only significant changes, as a chat using the server would notice them, no
 - `next_edition` on an act, in the search, the card, the text and `named_act`: the edition that takes over on a known day within a year, for questions about the time after it.
 - `forms` in `search`: a request to draw up a paper («образец договора подряда», «подготовить доверенность», «бланк приказа об увольнении») brings up to five
   ready forms in force, the paper itself before its annexes, with links to the form and to its file (RTF, DOCX, XLS) when it has one.
+  The name of a paper with its subject is enough («приказ о выговоре за прогул», «иск на алименты», «должностная инструкция бухгалтера», «счет на оплату»).
   Sums, dates, terms and everyday words in the request («с 15 января 2027 года», «за свой счет», «в долг», «на машину») do not spoil the choice, plain and general forms go before those for one case,
   and a form for the opposite («без условия об испытательном сроке», «с отработкой») is not put first. The name of a paper alone is a request too («брачный контракт», «ДКП машины», «дарственная на квартиру», «ТОРГ-12», «авансовый отчет»); `forms_note` says when none is close or none was found.
 - `read what=attachments` reads the text of PDF, DOC and XLS too: forms with comments on their risks, filled-in samples of official forms, tariffs, regional lists. Dates and percents of XLS and XLSX
@@ -33,9 +35,10 @@ write only significant changes, as a chat using the server would notice them, no
   Tables of a PDF are read by their ruling lines, values filled into the fields of a form and the comments in its margin are in the text, pages are marked, DOC has the automatic numbers of its points, XLS the notes of its cells.
   A page that is only a drawing or a scan is named, so that the user can be given the link, and so is a form that is a picture with values typed over it.
   Ticks of a PDF are shown (☑, ☐), DOCX has the automatic numbers and letters of its points and its footnotes, sheets of XLSX their names, with a mark on hidden ones.
+  RTF has its footnotes apart from the sentence; days of a calendar stand in the rows of their weekdays.
   Empty cells keep the values under their headings. `contains` gives only the lines of the file with these words, also when a phrase goes over the end of a line.
 - `norms_changed_since` on a consultation (its card, its text, search results, `similar_questions`): the articles amended after it was written, in the very paragraph it
-  refers to with all its points, or anywhere when it refers to the article as a whole, and the acts that are no longer in force; «changed from» is the first day of the new text, with the date of the amending act, which may be older than the consultation; `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ.
+  refers to with all its points, or anywhere when it refers to the article as a whole, the articles and chapters that were repealed (ЕНВД), first of all, and the acts that are no longer in force; «changed from» is the first day of the new text, with the date of the amending act, which may be older than the consultation; `norms_unchecked` names the results there was no time to check. A 2023 answer about court fees is marked with ст. 333.21 НК РФ.
 - `overturned=true` in `search`: only decisions that a higher court later overturned or changed, e.g. those of one judge.
 - `editions` compares every part of an article with itself, also after renumbering: it no longer misses a change when the old sentence
   still stands in another part (fines in ст. 12.15 and 12.16 КоАП). It compares annexes too, those of government rules («приложение 1(1)»)
@@ -59,6 +62,9 @@ write only significant changes, as a chat using the server would notice them, no
 - `read what=find` and `contains` find a number in every way to write it («50000 рублей» for «50 000 рублей» and «пятидесяти тысяч рублей», «450 миллионов» for «450 млн.», «13%» for «13 процентов»), never inside a longer number, and say so in `found_as`.
 - An unknown parameter is an error that names those the tool has: `bank` in `search` (it is `banks`) no longer goes unnoticed. `query_note` also tells that there are no operators such as «-слово» or NOT.
 - `dispute` takes an article («12.15 КоАП», «ч. 1 ст. 12.8 КоАП РФ»), `number` a case written with Latin letters or as УИД, `what=article` goes on from `from_paragraph`.
+  A category that names one thing («увольнение за прогул») no longer brings every case under a heading with one of its words, «159 УК» works without «ст.».
+- `banks` = «апелляция» takes in the regional courts of general jurisdiction, «кассация» the Intellectual Property Court.
+- `find` knows fractions («1/4» = «одной четверти»), «20 календарных дней» for «20 дней» and the lower end of «от … до … рублей».
 - `party` takes a number with a role («7708503727 истец», «7708503727 третье лицо»), `number` takes «N 29н».
 - `vocabulary field=term` no longer shows the definition of another term.
 - `read`: the last article of an act ends before its annexes, and `unit=annex` reads an annex, also «1(1)» and «A». An edition that has ended or is not yet in

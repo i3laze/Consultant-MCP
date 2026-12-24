@@ -6,10 +6,12 @@ const BANKS = ['LAW', 'ARB', 'ACN', 'AMS', 'RAPS001', 'RAPS021', 'MARB', 'KSOJ00
 const of = (name: string): string[] => BANKS.filter((b) => bankGroup(name)!.test(b));
 
 test('a group of courts brings its banks only', () => {
-  assert.deepEqual(of('Кассация'), ['ACN', 'AMS', 'KSOJ001', 'KSOJF']);
-  assert.deepEqual(of('арбитражная  кассация'), ['ACN', 'AMS']);
+  assert.deepEqual(of('Кассация'), ['ACN', 'AMS', 'KSOJ001', 'KSOJF', 'SIP']);
+  assert.deepEqual(of('арбитражная  кассация'), ['ACN', 'AMS', 'SIP']);
   assert.deepEqual(of('кассация общей юрисдикции'), ['KSOJ001', 'KSOJF']);
-  assert.deepEqual(of('апелляция'), ['RAPS001', 'RAPS021', 'MARB']);
+  assert.deepEqual(of('апелляция'), ['RAPS001', 'RAPS021', 'MARB', 'SOCN', 'SOAS']);
+  assert.deepEqual(of('арбитражная апелляция'), ['RAPS001', 'RAPS021', 'MARB']);
+  assert.deepEqual(of('апелляция сою'), ['MARB', 'SOCN', 'SOAS']);
   assert.deepEqual(of('суды общей юрисдикции'), ['MARB', 'KSOJ001', 'KSOJF', 'SOCN', 'SOAS']);
   assert.deepEqual(of('высшие суды'), ['ARB']);
   assert.equal(bankGroup('LAW'), undefined);

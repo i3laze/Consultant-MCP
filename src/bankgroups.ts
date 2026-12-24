@@ -11,13 +11,18 @@ interface Group {
 const COMMERCIAL_CASSATION = 'ACN|ADV|AMS|APV|ASK|ASZ|AUR|AVS|AVV|AZS';
 /** Cassation courts of general jurisdiction, the military one included. */
 const GENERAL_CASSATION = 'KSOJ\\w+';
+/** Courts of the regions and appeal courts of general jurisdiction, Saint Petersburg, military ones. */
+const REGIONAL = 'SO(?:CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|RASVR';
 
 const GROUPS: Group[] = [
-  { names: ['кассация'], banks: new RegExp(`^(${COMMERCIAL_CASSATION}|${GENERAL_CASSATION})$`) },
-  { names: ['арбитражная кассация', 'кассация арбитражная'], banks: new RegExp(`^(${COMMERCIAL_CASSATION})$`) },
+  { names: ['кассация'], banks: new RegExp(`^(${COMMERCIAL_CASSATION}|${GENERAL_CASSATION}|SIP)$`) },
+  { names: ['арбитражная кассация', 'кассация арбитражная'], banks: new RegExp(`^(${COMMERCIAL_CASSATION}|SIP)$`) },
   { names: ['кассация общей юрисдикции', 'кассация сою'], banks: new RegExp(`^(${GENERAL_CASSATION})$`) },
+  // The courts of the regions decide appeals of general jurisdiction.
+  { names: ['апелляция'], banks: new RegExp(`^(RAPS\\d+|${REGIONAL}|MARB)$`) },
+  { names: ['апелляция общей юрисдикции', 'апелляция сою'], banks: new RegExp(`^(${REGIONAL}|MARB)$`) },
   // The 9th and the 10th appeal courts are in MARB, together with the other courts of Moscow and its region.
-  { names: ['апелляция', 'арбитражная апелляция', 'апелляция арбитражная'], banks: /^(RAPS\d+|MARB)$/ },
+  { names: ['арбитражная апелляция', 'апелляция арбитражная'], banks: /^(RAPS\d+|MARB)$/ },
   // SOCN.. = courts of the regions, by cassation district; SOAS = appeal courts; SARB = Saint Petersburg; OFS = military.
   { names: ['суды общей юрисдикции', 'сою'], banks: new RegExp(`^(${GENERAL_CASSATION}|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR)$`) },
   { names: ['высшие суды', 'верховный суд'], banks: /^ARB$/ },

@@ -26,7 +26,7 @@ function inWords(value: number): string | undefined {
   let rest = value;
   for (const [size, name] of [[1e9, 'миллиард\\p{L}*'], [1e6, 'миллион\\p{L}*'], [1e3, 'тысяч\\p{L}*']] as const) {
     const n = Math.floor(rest / size);
-    if (n) out.push(n === 1 && size === 1e3 && !out.length ? `(?:${UNITS[1]} )?${name}` : `${below1000(n)} ${name}`);
+    if (n) out.push(n === 1 && size === 1e3 && !out.length ? `(?:${UNITS[1]} )?(?<!\\d[  ]?)${name}` : `${below1000(n)} ${name}`);
     rest %= size;
   }
   if (rest) out.push(below1000(rest));
@@ -39,6 +39,7 @@ function partsInWords(whole: number, parts: string): string | undefined {
   const of = parts.length === 1 ? 'десят\\p{L}+' : 'сот\\p{L}+';
   const few = below1000(Number(parts)).replace('(?:один|одна|одно|одного|одной|одну|одному)', '(?:одна|одной|одну)');
   const main = whole ? `${below1000(whole % 1000)} цел\\p{L}+(?: и)? ${few} ${of}` : `(?:ноль целых(?: и)? )?${few} ${of}`;
+  if (!whole && parts === '5') return `(?:половин\\p{L}+|${main})`;
   return whole === 1 && parts === '5' ? `(?:полтора|полутора|${main})` : main;
 }
 
@@ -100,9 +101,21 @@ function withFigures(text: string): string {
 
 const literal = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[  ]');
 const NUMBER = new RegExp(`(?<![\\d.,/№-])(?<!(?:№|(?<!\\p{L})n) )(\\d{1,3}(?: \\d{3})+|\\d+)(?:,(\\d{1,3}))?(?![\\d/]|[.-]\\d|-\\p{L})(?: ?(${SCALE}))?`, 'gu');
+const RUBLES = '[.  ]*(?:\\([^)]{0,90}\\)[  ]*)?(?:руб(?:л\\p{L}*|\\.)?|₽)';
+/** "от сорока пяти тысяч до пятидесяти тысяч рублей": the lower end has no rubles; "от 5 до 10 тысяч рублей" is not about 5. */
+const RUBLES_LATER = '(?=[  ]до[  ][^.;()]{1,60}?[  ]руб)';
+const LOWER_END = 100;
+/** The usual fractions in words. */
+const NTH: Record<string, string> = {
+  2: 'втор\\p{L}+', 3: 'трет\\p{L}+', 4: 'четверт\\p{L}+', 5: 'пят(?:ая|ой|ую|ых)', 6: 'шест(?:ая|ой|ую|ых)', 8: 'восьм(?:ая|ой|ую|ых)', 10: 'десят(?:ая|ой|ую|ых)',
+  130: 'сто ?тридцат\\p{L}+', 150: 'сто ?пятидесят\\p{L}+', 300: 'трехсот\\p{L}+', 360: 'трехсот ?шестидесят\\p{L}+',
+};
+const MANY: Record<string, string> = { 1: 'одн(?:а|ой|у)', 2: 'дв(?:е|ух|умя)', 3: 'тр(?:и|ех|емя)' };
+const FRACTION = /^(\d)\/(\d{1,3})(?=$| \p{L})/u;
 const TAILS: [RegExp, string][] = [
+  [/^ (?:дн(?:ей|я)|день)(?!\p{L})/u, '[  ](?:\\([^)]{0,40}\\)[  ])?(?:(?:календарн|рабоч|банковск)\\p{L}+[  ])?(?:день|дн(?:я|ей|ям|ями|ях))(?!\\p{L})'],
   [/^ ?(?:%|процент\p{L}*)/u, '[  ]?(?:%|процент\\p{L}*)'],
-  [/^ ?(?:₽|руб(?:\.|л\p{L}*)?(?!\p{L}))/u, '[.  ]*(?:\\([^)]{0,90}\\)[  ]*)?(?:руб(?:л\\p{L}*|\\.)?|₽)'],
+  [/^ ?(?:₽|руб(?:\.|л\p{L}*)?(?!\p{L}))/u, RUBLES],
   [/^ (?:лет|год(?:а|ов)?)(?!\p{L})/u, '[  ](?:лет|год\\p{L}*)'],
 ];
 
@@ -128,6 +141,11 @@ export function wanted(text: string, exact = false): Wanted {
 
 /** A regular expression for a text with numbers, nothing for one without. */
 function patternOf(asked: string): string | undefined {
+  const fraction = FRACTION.exec(asked);
+  if (fraction && NTH[fraction[2]] && MANY[fraction[1]]) {
+    const words = `(?<!\\p{L})${MANY[fraction[1]]} ${NTH[fraction[2]]}(?!\\p{L})`;
+    return `(?:(?<!\\d)${literal(fraction[0])}(?!\\d)|${words})${literal(asked.slice(fraction[0].length))}`;
+  }
   const text = withFigures(asked);
   let out = '';
   let at = 0;
@@ -140,10 +158,11 @@ function patternOf(asked: string): string | undefined {
     at = m.index + m[0].length;
     const scale = SIZES.find(([, , re]) => m[3] && re.test(m[3]))?.[0] ?? 1;
     const rest = text.slice(at);
-    out += written(Number(m[1].replace(/ /g, '')), m[2] ?? '', scale, /^ ?(?:%|₽|\p{L})/u.test(rest));
+    const whole = Number(m[1].replace(/ /g, ''));
+    out += written(whole, m[2] ?? '', scale, /^ ?(?:%|₽|\p{L})/u.test(rest));
     const tail = TAILS.find(([re]) => re.test(rest));
     if (tail) {
-      out += tail[1];
+      out += tail[1] === RUBLES && whole * scale >= LOWER_END ? `(?:${RUBLES}|${RUBLES_LATER})` : tail[1];
       at += tail[0].exec(rest)![0].length;
     }
   }

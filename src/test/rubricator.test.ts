@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { FACET_FIELDS, findRubrics, parseRubricator, sameSense, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
+import { FACET_FIELDS, findRubrics, inOneName, parseRubricator, sameSense, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
 import { indexOf } from '../search/bankindex.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -69,6 +69,15 @@ test('the number of an article is not that of a rubric', { skip }, () => {
     assert.ok(names(text).length > 0, text);
     assert.ok(names(text).every((n) => article.test(n)), names(text).join('; '));
   }
+});
+
+test('one thing in several words, and a remark in a heading, do not bring other categories', { skip }, () => {
+  const chosen = (text: string): string[] => inOneName(findRubrics(rubricator!.dispute, text), text).map((r) => r.path.join(' > '));
+  assert.ok(chosen('увольнение за прогул').length > 0 && chosen('увольнение за прогул').every((p) => /увольнения за прогул/.test(p)));
+  assert.ok(chosen('алименты').some((p) => /Алименты/.test(p)) && !chosen('алименты').some((p) => /О расторжении брака$/.test(p)));
+  assert.ok(chosen('взыскание неустойки по договору поставки').length > 1);
+  assert.equal(findRubrics(rubricator!.dispute, '159 УК').length, findRubrics(rubricator!.dispute, 'ст. 159 УК').length);
+  assert.ok(chosen('статья 14.10 КоАП часть 1').every((p) => /ч\. 1 ст\. 14\.10 КоАП/.test(p)));
 });
 
 test('subjects of an act come from the index', { skip }, () => {

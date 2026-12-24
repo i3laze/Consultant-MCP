@@ -59,3 +59,9 @@ test('sheets of an XLSX go by their names in the order of the book, hidden ones 
   )!;
   assert.deepEqual(text.split('\n').filter(Boolean), ['# Расчёт', 'итог', '# Справка (скрытый лист)', 'коды']);
 });
+
+test('footnotes of an RTF stand apart from the sentence, their number once', () => {
+  const rtf = (body: string): string => fileText(Buffer.from(`{\\rtf1\\ansi ${body}}`, 'latin1'))!;
+  assert.equal(rtf('Law 35)1{\\footnote 1 Gazette, 2012.} says so.\\par Next').replace(/\s*\n\s*/g, '\n'), 'Law 35)^1 says so.\nNext\n[footnote 1: Gazette, 2012.]');
+  assert.match(rtf('draft{\\footnote {\\super \\chftn} Below: draft.}: text'), /draft\^1: text\s+\[footnote 1: Below: draft\.\]/);
+});

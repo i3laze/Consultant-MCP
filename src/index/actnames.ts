@@ -83,7 +83,7 @@ function lookUp(names: ActNames, phrase: string): NamedAct | undefined {
     .replace(/^федерального закона(?!\p{L})/u, 'федеральный закон')
     .replace(/^закона(?!\p{L})/u, 'закон');
   const bare = short.replace(/ рф$/, '');
-  const about = short.replace(/^(?:федеральный )?закон (?=об? )/, '');
+  const about = short.replace(/^(?:федеральный )?закон (?=об? |(?:n )?\d+ фз$)/, '').replace(/^n (?=\d+ фз$)/, '');
   // "О порядке рассмотрения обращений граждан" is a law, though an article in it is called much the same.
   const whole = /^об? /.test(short) ? (names.get(`${bare} российской федерации`) ?? names.get(`${bare} рф`)) : undefined;
   if (whole && !whole.label) return whole;
@@ -119,7 +119,8 @@ const ACT_FIRST = new RegExp(`^(\\P{L}*\\p{L}.*?) ((?:${BELOW}(?: \\d+)* )*)(${U
 const PART_AFTER = new RegExp(`^(${UNIT}\\d+(?: \\d+)*?)((?: ${BELOW}(?: \\d+)*?)+) (.*\\p{L}.*)$`, 'u');
 /** "ст 30 1 коап ч 3": the part after the act. */
 const PART_LAST = new RegExp(`^(${UNIT}\\d+(?: \\d+)*) (\\P{L}*\\p{L}.*?)((?: ${BELOW}(?: \\d+)*)+)$`, 'u');
-const SHORT_CODE = '(?:гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап)';
+const SHORT_CODE = '(?:тк еаэс|тк тс|гк|тк|ук|нк|жк|ск|зк|бк|кас|апк|гпк|упк|уик|коап)';
+const ONLY_CODE = new RegExp(`^(?!тк еаэс|тк тс)${SHORT_CODE}$`, 'u');
 /** "коап 20 1", "пдд 13 9", "коап 12 15 ч 4": a code and a bare number, which is no year. */
 const BARE_NUMBER = new RegExp(`^((?:${SHORT_CODE}|пдд|\\S+(?: \\S+)? кодекс)(?: рф)?) (?!(?:19|20)\\d\\d(?: |$))(\\d+(?: \\d+)*)((?: ${BELOW}(?: \\d+)*)*)$`, 'u');
 /** "ст 333 гк рф уменьшение неустойки": an article of a code among other words. */
@@ -189,6 +190,7 @@ export function actNamed(names: ActNames, text: string): NamedAct | undefined {
   const phrase = withoutDate(names, phraseOf(text.replace(/(?<=\d)\((\d+)\)/g, '.$1')))
     .replace(ROMAN, (r) => String(fromRoman(r)))
     .replace(/^(?:закон\p{L}* )?(?:n )?2300 1(?= (?:ст|п|ч))/u, 'закон о защите прав потребителей')
+    .replace(/таможенн\p{L}+ кодекс\p{L}* (?:евразийск\p{L}+ (?:экономическ\p{L}+ )?союза|еаэс)(?!\p{L})/gu, 'тк еаэс')
     // "ст81 тк рф", "семейным кодексом ст 81".
     .replace(/(?<![\p{L}\p{N}])(ст|гл|пп|п|ч)(?=\d)/gu, '$1 ')
     .replace(/(\p{L}{3,}?)(?:ым|им|ому|ом)(?= (?:\p{L}+ )?кодекс(?:ом|у|е)(?!\p{L}))/gu, '$1ого')
@@ -325,7 +327,10 @@ function articleOf(names: ActNames, phrase: string): NamedAct | undefined {
   const words = m[2].split(' ');
   // "ст 5 44 фз": the first number that leaves a name.
   for (let n = 1; n < words.length && /^\d+$/.test(words[n - 1]); n++) {
-    const act = lookUp(names, words.slice(n).join(' '));
+    // The number of a law is no part of that of the article.
+    if (words[n] === 'фз') break;
+    const name = words.slice(n).join(' ');
+    const act = lookUp(names, ONLY_CODE.test(name) ? `${name} рф` : name);
     if (act && !act.label) return { ...act, article: words.slice(0, n).join('.'), ...(unit ? { unit } : {}) };
   }
   return undefined;

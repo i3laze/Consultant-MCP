@@ -784,6 +784,7 @@ const STAMP = /Подготовлено с использованием сист
 /** A page with fewer letters and a picture is a picture; with so many curves its letters are drawn. */
 const FEW_LETTERS = 250;
 const DRAWN_CURVES = 1500;
+const TYPED_LINES = 3;
 /** A comment put beside the form. */
 const COMMENTED = /^(?:(?:Юридический|Налоговый|Финансовый|Бухгалтерский) )?(?:Риск|Рекомендация|Примечание|Комментарий|Внимание):/i;
 
@@ -832,7 +833,11 @@ export function pdf(data: Buffer): string | null {
         }
         const own = text.map((l) => l.replace(STAMP, '').trim()).filter(Boolean);
         const letters = own.join('').length;
-        if (drawn.curves > DRAWN_CURVES || (letters < FEW_LETTERS && (drawn.images > 0 || drawn.curves > DRAWN_CURVES / 5))) pictures.push(i + 1);
+        // Many figures on the picture of a page were typed into a form.
+        const figures = own.filter((l) => /\d/.test(l) && !/\p{L}/u.test(l));
+        const typedOver = drawn.images > 0 && letters < FEW_LETTERS && figures.length >= TYPED_LINES;
+        if (typedOver) nameless.push(i + 1);
+        else if (drawn.curves > DRAWN_CURVES || (letters < FEW_LETTERS && (drawn.images > 0 || drawn.curves > DRAWN_CURVES / 5))) pictures.push(i + 1);
         else {
           const area = areaOf(objects, page, 0);
           const typed = own.filter((l) => !COMMENTED.test(l)).join('');

@@ -194,8 +194,24 @@ function rtf(data: Buffer): string {
     if (bytes.length) out.push(cp1251.decode(Uint8Array.from(bytes)));
     bytes = [];
   };
-  const stack: { skip: boolean; uc: number }[] = [];
-  let state = { skip: false, uc: 1 };
+  /** `note`: where in `out` the footnote begins that the group is in. */
+  type State = { skip: boolean; uc: number; note?: number };
+  const stack: State[] = [];
+  let state: State = { skip: false, uc: 1 };
+  const notes: string[] = [];
+  const endNote = (from: number): void => {
+    flush();
+    const text = out.splice(from).join('').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    // Its number may be typed both before the note and in it.
+    const typed = /^\d{1,3}(?=\D)/.exec(text)?.[0];
+    const before = out[out.length - 1] ?? '';
+    const both = typed !== undefined && before.endsWith(typed);
+    const number = both ? typed : String(notes.length + 1);
+    if (both) out[out.length - 1] = before.slice(0, -typed.length);
+    out.push(`^${number}`);
+    notes.push(`[footnote ${number}: ${both ? text.slice(typed.length).trim() : text}]`);
+  };
   // Characters after \uN that repeat it for old readers.
   let drop = 0;
   const token = /\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)/gi;
@@ -204,13 +220,18 @@ function rtf(data: Buffer): string {
       stack.push({ ...state });
       drop = 0;
     } else if (m[5] === '}') {
+      const { note } = state;
       state = stack.pop() ?? state;
       drop = 0;
+      if (note !== undefined && state.note === undefined) endNote(note);
     } else if (m[1]) {
       const word = m[1];
       if (word === 'bin') token.lastIndex += Math.max(0, Number(m[2] ?? 0));
       else if (RTF_SKIP.has(word)) state.skip = true;
-      else if (word === 'uc') state.uc = Number(m[2] ?? 1);
+      else if (word === 'footnote' && !state.skip) {
+        flush();
+        state.note ??= out.length;
+      } else if (word === 'uc') state.uc = Number(m[2] ?? 1);
       else if (word === 'u' && !state.skip) {
         flush();
         out.push(String.fromCharCode(Number(m[2]) & 0xffff));
@@ -234,7 +255,7 @@ function rtf(data: Buffer): string {
     }
   }
   flush();
-  return out.join('');
+  return [out.join(''), ...notes].join('\n');
 }
 
 const WORD_STREAM = Buffer.from('WordDocument', 'utf16le');

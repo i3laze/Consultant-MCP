@@ -25,6 +25,11 @@ test('a place of an act is found among other words, not when they name another p
   assert.equal(label('отпуск 28 дней по ст. 115 ТК РФ'), label('ст. 115 ТК РФ'));
   assert.equal(actNamed(real!, 'ст. 115 ТК РФ и ст. 120 ТК РФ отпуск'), undefined);
   assert.equal(actNamed(real!, 'отпуск 28 дней'), undefined);
+  // The code of the Union, not that of labour; the number of a law is no part of that of the article.
+  assert.equal(label('ст. 84 ТК ЕАЭС выпуск'), label('ст. 84 ТК ЕАЭС'));
+  assert.equal(actNamed(real!, 'ст. 84 ТК ЕАЭС выпуск')?.id, actNamed(real!, 'ТК ЕАЭС')?.id);
+  assert.notEqual(actNamed(real!, 'ст. 5 38-ФЗ реклама')?.article, '5.38');
+  assert.equal(actNamed(real!, 'ст 159 жк субсидия')?.id, actNamed(real!, 'ст 159 жк рф')?.id);
 });
 
 test('names of the database', { skip: !real }, () => {

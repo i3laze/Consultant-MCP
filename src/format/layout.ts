@@ -87,6 +87,7 @@ function withoutFrames(text: string): string {
 function withoutDashes(text: string): string {
   if (!text.includes('--') && !text.includes('- -')) return text;
   if (text.length > 4 && /^[-\s|/]+$/.test(text)) return '';
+  if (!/\p{L}/u.test(text)) text = text.replace(/(?<=\d{2})-{2,}(?=[\s|]|$)/g, '');
   return text
     .replace(/(?<![^\s-])-(?: -){3,}(?![^\s-])/g, '-')
     .replace(/(?<![^\s|])-{3,}(?=[\s|]|$)/g, '-')
@@ -229,19 +230,42 @@ const COMMENT = /^(?:(?:Юридический|Налоговый|Финансо
 /** So many comments in one column make a margin; one word may be a heading of the form. */
 const FEW = 200;
 
+const EDGES = [1.5, 4, 7, 10];
+/** Share of the lines of a margin that a word of the form may run into. */
+const MOST_CUT = 0.2;
+/** Lines in which an upright line goes through a word: a heading in the middle of a page of text makes no margin. */
+function wordsCut(glyphs: Glyph[], x: number, from: number): number {
+  const left = glyphs.filter((g) => g.y >= from && g.x < x && g.end > x - g.size * WORD_GAP && g.text.trim());
+  return new Set(left.filter((g) => glyphs.some((o) => o.x >= x && o.x - g.end < g.size * WORD_GAP && Math.abs(o.y - g.y) < 1 && o.text.trim())).map((g) => Math.round(g.y / 3))).size;
+}
+
 /** Comments in the margin, each as one line, and the characters of the form itself. */
 function marginComments(glyphs: Glyph[]): { form: Glyph[]; comments: Text[] } {
   // A heading is looked for in every column of its own: the form stands on the same height.
   const starts = new Map<number, number>();
   for (const g of glyphs) if (/^[РПКВЮНФБ]/.test(g.text)) starts.set(Math.round(g.x), (starts.get(Math.round(g.x)) ?? 0) + 1);
   for (const x of [...starts.keys()].sort((a, b) => b - a)) {
-    const column = glyphs.filter((g) => g.x >= x - 1.5);
+    let edge = x - EDGES[0];
+    let column = glyphs.filter((g) => g.x >= edge);
     if (column.length < 20 || column.length === glyphs.length) continue;
-    const lines = linesOf(column);
-    const heads = lines.filter((l) => Math.abs(l.x - x) < 2 && COMMENT.test(l.text));
+    let lines = linesOf(column);
+    const headsOf = (list: Line[]): Line[] => list.filter((l) => Math.abs(l.x - x) < 2 && COMMENT.test(l.text));
+    let heads = headsOf(lines);
+    if (heads.length) {
+      // The text of the comments may begin a little to the left of their heading.
+      const cuts = EDGES.map((e) => wordsCut(glyphs, x - e, heads[0].y));
+      const best = cuts.indexOf(Math.min(...cuts));
+      if (best) {
+        edge = x - EDGES[best];
+        column = glyphs.filter((g) => g.x >= edge);
+        lines = linesOf(column);
+        heads = headsOf(lines);
+      }
+    }
     // The column holds comments only: all of its lines begin at its edge.
     if (!heads.length || lines.filter((l) => Math.abs(l.x - x) < 14).length < lines.length * 0.8) continue;
     const from = heads[0].y;
+    if (wordsCut(glyphs, edge, from) > lines.filter((l) => l.y >= from).length * MOST_CUT) continue;
     const comments: Text[] = [];
     for (const l of lines) {
       if (l.y < from) continue;
@@ -251,7 +275,7 @@ function marginComments(glyphs: Glyph[]): { form: Glyph[]; comments: Text[] } {
     }
     const top = from - heads[0].size;
     // There may be another column of them to the left.
-    const left = marginComments(glyphs.filter((g) => g.x < x - 1.5 || g.y < top));
+    const left = marginComments(glyphs.filter((g) => g.x < edge || g.y < top));
     return { form: left.form, comments: [...comments, ...left.comments].sort((a, b) => a.y - b.y) };
   }
   return { form: glyphs, comments: [] };
@@ -360,7 +384,8 @@ function tablesOf(glyphs: Glyph[], rulers: Ruler[]): { rest: Glyph[]; rows: Row[
     const heights: Cell[][] = [];
     for (const c of table) {
       const row = heights[heights.length - 1];
-      if (row && c.top - row[0].top <= NEAR * 2) row.push(c);
+      // A row of the numbers of the columns may be this low.
+      if (row && c.top - row[0].top <= NEAR * 2 && !row.some((o) => Math.abs(o.left - c.left) < NEAR && c.top > o.bottom - 0.5)) row.push(c);
       else heights.push([c]);
     }
     const columns: number[] = [];
@@ -371,8 +396,14 @@ function tablesOf(glyphs: Glyph[], rulers: Ruler[]): { rest: Glyph[]; rows: Row[
     }
     const place = (x: number): number => columns.findLastIndex((c) => c <= x + NEAR * 2);
     for (const row of heights) {
+      row.sort((a, b) => a.left - b.left);
+      const days = calendarRows(row, lines, rest);
+      if (days.length) {
+        rows.push(...days);
+        continue;
+      }
       const texts: string[] = [];
-      for (const c of row.sort((a, b) => a.left - b.left)) {
+      for (const c of row) {
         const at = place(c.left);
         while (texts.length < at) texts.push('');
         const text = lines.get(c)!.map((l) => l.text.replaceAll(CELL, ' ')).reduce((a, b) => (a ? joined(a, b) : b), '');
@@ -386,6 +417,23 @@ function tablesOf(glyphs: Glyph[], rulers: Ruler[]): { rest: Glyph[]; rows: Row[
     }
   }
   return { rest, rows };
+}
+
+const FEWEST_DAYS = 4;
+/**
+ * A calendar: the days of a month stand in one cell, the names of the days and the last month outside of the ruled ones.
+ * One row for each line, a month to a cell; the characters used are taken out of `rest`.
+ */
+function calendarRows(row: Cell[], lines: Map<Cell, Line[]>, rest: Glyph[]): Row[] {
+  if (row.length < 2 || row.some((c) => lines.get(c)!.length < FEWEST_DAYS || lines.get(c)!.some((l) => /\p{L}/u.test(l.text)))) return [];
+  const [left, right] = [row[0].left, row[row.length - 1].right];
+  const beside = (g: Glyph): boolean => g.y > row[0].top && g.y < row[0].bottom + g.size / 2 && (g.end <= left + NEAR || g.x >= right - NEAR);
+  const names = linesOf(rest.filter((g) => beside(g) && g.x < left));
+  if (names.length < FEWEST_DAYS || names.some((l) => !/^\p{L}+$/u.test(l.text))) return [];
+  const last = linesOf(rest.filter((g) => beside(g) && g.x >= left));
+  const at = (list: Line[], y: number): string => list.filter((l) => Math.abs(l.y - y) < l.size * 0.8).map((l) => l.text.replaceAll(CELL, ' ')).join(' ');
+  for (let i = rest.length - 1; i >= 0; i--) if (beside(rest[i])) rest.splice(i, 1);
+  return names.map((l) => ({ text: [l.text, ...row.map((c) => at(lines.get(c)!, l.y)), ...(last.length ? [at(last, l.y)] : [])].join(CELL), y: l.y, bottom: l.y, left, right }));
 }
 
 /** Two pages of a book on one sheet: nothing stands in the middle. */

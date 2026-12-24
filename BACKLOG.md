@@ -90,7 +90,16 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - The name of an act inside a longer question for `named_act` - dfed. Too many names are everyday words.
 - A spelling suggested for a mistyped word - 3046. `without_word` names the word in the way.
 - Less noise in the results of everyday questions - dfed. `similar_questions` and `law_hint` are the answer to them.
-- `named_act` for repealed acts (КЗоТ, 94-ФЗ) - 3046. The list of names does not hold them; a title search finds them with their status.
+- `named_act` for repealed acts without a date or a subject (КЗоТ, ПБУ 6/01, an old СанПиН) - 3046; iteration 2, acts. The list of names does not hold them; a title or number search finds them with their status.
+- Two editions of the classifier with other words for one thing, or rubrics that lost force - iteration 2, courts. Each bank keeps the wording of its years; the near rubrics in the error help.
+- The main law before the amending ones for `number: "44-ФЗ"` - iteration 2, acts. The search sorts by date; the number as a query gives `named_act`.
+- Bare numbers below a thousand in words for `find` ("500") - iteration 2, acts. Too many false finds; "500 рублей" is found in words.
+- Numbers of a PDF in a colour close to white - iteration 2, files. White letters on dark ground are common and the ground is not known.
+- The border between the months of the calendars of 2026 and 2027 as PDF - iteration 2, files. Their DOCX beside it has it.
+- Each margin comment of a form at the very row its arrow points to - iteration 2, files. Arrows are not read; the order down the page is kept.
+- «amended» for an article to which only a new part was added, links to it as a whole - iteration 2, papers. The part may be about the very case; the note says «any part».
+- More everyday names of laws in `known_as` («закон Яровой») - iteration 2, papers. The names are those the editors give.
+- XLS numbers rounded as the cell shows them - iteration 2, files. The exact value does no harm.
 - A mark on a consultation when only another part of the article it links to has changed, or when it names an article without a link - 6511. Built in
   1.5.0 for the linked paragraph and for an article linked as a whole (23 of 33 changed ones among 150 answers); the rest would mark too much.
 - A general reminder that consultations grow old (`old_answers`) - 18ae: it came with every search and said nothing of the answer at hand.

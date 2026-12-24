@@ -113,8 +113,8 @@ export function looserTexts(text: string): string[] {
 export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[] {
   const article = ARTICLE.exec(text);
   if (article) {
-    const [part, number] = [article[1] ?? article[4], article[2] ?? article[3]];
-    const rest = text.replace(article[0], ' ');
+    const [part, number] = [article[1] ?? article[5], article[2] ?? article[3]];
+    const rest = text.replace(article[0], ` ${article[4] ?? ''} `);
     const of = (re: RegExp): Rubric[] => findRubrics(rubrics, rest.trim() || 'ст*').filter((r) => r.path.some((name) => re.test(name)));
     const place = `(?<!\\p{L})ст(?:ать\\p{L}*|\\.)?\\s*${number.replaceAll('.', '\\.')}(?!\\d|[.-]\\d)`;
     const exact = part ? of(new RegExp(`(?<!\\p{L})ч(?:аст\\p{L}*|\\.)?\\s*(?:[\\d., и-]+[, и-])?${part.replaceAll('.', '\\.')}(?!\\d|\\.\\d)(?:[, и-]+[\\d.]+)*\\s*${place}`, 'iu')) : [];
@@ -152,12 +152,20 @@ export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[
     });
   }
   if (!tests.length) return [];
+  // "Споры в сфере брачных отношений, в т.ч. в связи с взысканием алиментов": a remark, all below it is not about alimony.
+  const strict = holding(rubrics, tests, (name) => name.replace(REMARK, ''));
+  return strict.length ? strict : holding(rubrics, tests, (name) => name);
+}
+
+const REMARK = /,?\s*в т\.\s?ч\. в связи с .*$/iu;
+
+function holding(rubrics: Map<number, Rubric>, tests: ((name: string, words: string[]) => boolean)[], shown: (name: string) => string): Rubric[] {
   // The names above are shared by many rubrics: each is looked at once.
   const holds = new Map<string, boolean[]>();
   const heldBy = (name: string): boolean[] => {
     let held = holds.get(name);
     if (!held) {
-      const words = wordsOf(name);
+      const words = wordsOf(shown(name));
       holds.set(name, (held = tests.map((t) => t(name, words))));
     }
     return held;
@@ -169,7 +177,30 @@ export function findRubrics(rubrics: Map<number, Rubric>, text: string): Rubric[
 }
 
 /** "ч. 1 ст. 12.8 КоАП", "12.15 КоАП": an article, whose number is not that of a rubric. */
-const ARTICLE = /(?:(?<!\p{L})ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*)\s*,?\s*)?(?:(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:\.\d+)*)|(?<![\d.])(\d+(?:\.\d+)+)(?=\s*(?:КоАП|УК|ГК|ТК|НК)(?!\p{L})))(?:\s*,?\s*ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*))?/iu;
+const ARTICLE = /(?:(?<!\p{L})ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*)\s*,?\s*)?(?:(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:\.\d+)*)|(?<![\d.])(\d+(?:\.\d+)*)(?=\s*(?:КоАП|УК|ГК|ТК|НК)(?!\p{L})))(\s*(?:КоАП|УК|НК|ТК|ГК)(?:\s*РФ)?)?(?:\s*,?\s*ч(?:аст\p{L}*|\.)?\s*(\d+(?:\.\d+)*))?/iu;
+
+const PREPOSITION = /\s(?:за|по|в|на|о|об|от|с|из|при|без|для|к)\s/iu;
+/**
+ * "увольнение за прогул" is one thing: when rubrics have all of it in one name, those where the words come from several levels
+ * ("Увольнение" with "Оплата за вынужденный прогул" below) are about something else.
+ */
+export function inOneName(rubrics: Rubric[], text: string): Rubric[] {
+  if (!PREPOSITION.test(text) || /["«*\d]/.test(text)) return rubrics;
+  const matchers = wordsOf(text).map(wordMatcher);
+  const known = new Map<string, boolean>();
+  const whole = rubrics.filter((r) =>
+    r.path.some((name) => {
+      let has = known.get(name);
+      if (has === undefined) {
+        const words = wordsOf(name);
+        // One after another: "О взыскании неустойки по договору купли-продажи (поставки)" is of leasing.
+        known.set(name, (has = words.some((_, i) => matchers.every((m, k) => i + k < words.length && m(words[i + k])))));
+      }
+      return has;
+    }),
+  );
+  return whole.length ? whole : rubrics;
+}
 
 /** Words that turn a result round: "отказано", "не выявлено". */
 const REFUSAL = /(?<!\p{L})(?:не|отказ\p{L}*)(?!\p{L})/iu;
