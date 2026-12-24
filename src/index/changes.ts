@@ -66,8 +66,8 @@ const GONE = /^абзац(?:ы\s[^.]{3,60})?\s(?:исключен|утратил
 const isNote = (text: string): boolean => NOTE.test(text) || GONE.test(text);
 const REPEALED = /^Статья \S+\s+(?:Утратила силу|Исключена|Отменена)/i;
 const ACT = /от (\d\d\.\d\d\.\d{4}) N ([^\s,;()]+)/g;
-/** "7.", "7.1.", "2)", and "7(4)." of a point put in later. */
-const PART = /^(\d+(?:[.-]\d+)*(?:\(\d+(?:\.\d+)*\))?)[.)]\s/;
+/** "7.", "7.1.", "2)", and "7(4)." of a point put in later, "2(2).6." of a chapter put in later. */
+const PART = /^(\d+(?:[.-]\d+)*(?:\(\d+(?:\.\d+)*\)(?:\.\d+)*)?)[.)]\s/;
 
 /** "3.34 "Движение автобусов запрещено".": a row of an annex, its number without a sign after it. */
 const ROW = /^(\d+(?:\.\d+)+)\s(?=["«]|[А-ЯЁ][а-яё])/;
@@ -233,7 +233,7 @@ export function present(text: ActText, scope: Scope): string[] {
   const whole = text.size === 1 ? text.get('') : undefined;
   return [
     ...scope.articles.filter((a) => units.some(([n]) => unitKey(n) === a) || whole?.annexes?.has(a) || whole?.lines.some((l) => unitKey(l.part) === a || unitKey(l.part).startsWith(`${a}-`))).map(unitName),
-    ...scope.chapters.filter((c) => units.some(([, u]) => unitKey(u.chapter) === c)).map((c) => `глава ${c.replace(/-/g, '.')}`),
+    ...scope.chapters.filter((c) => units.some(([, u]) => unitKey(u.chapter) === c) || whole?.lines.some((l) => unitKey(l.part).startsWith(`${c}-`))).map((c) => `глава ${c.replace(/-/g, '.')}`),
   ];
 }
 
@@ -245,7 +245,8 @@ export function narrow(text: ActText, scope: Scope): ActText {
   const whole = text.size === 1 ? text.get('') : undefined;
   // No articles: the points asked about, with those below them.
   if (whole) {
-    for (const a of articles) {
+    // A chapter of an act without articles is told by the numbers of its points.
+    for (const a of [...articles, ...chapters]) {
       const annex = whole.annexes?.get(a);
       if (annex) {
         out.set(annex.number, { ...whole, lines: whole.lines.filter((l) => l.annex === a), acts: annex.acts });

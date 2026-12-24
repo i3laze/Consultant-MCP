@@ -77,6 +77,9 @@ test('one thing in several words, and a remark in a heading, do not bring other 
   assert.ok(chosen('алименты').some((p) => /Алименты/.test(p)) && !chosen('алименты').some((p) => /О расторжении брака$/.test(p)));
   assert.ok(chosen('взыскание неустойки по договору поставки').length > 1);
   assert.equal(findRubrics(rubricator!.dispute, '159 УК').length, findRubrics(rubricator!.dispute, 'ст. 159 УК').length);
+  // Other words may stand between those of the category; without the very words nothing is left out.
+  const liability = tree(['О привлечении к ответственности'], ['О привлечении директора к субсидиарной ответственности'], ['О привлечении свидетеля', 'К ответственности']);
+  assert.deepEqual(inOneName(findRubrics(liability, 'привлечение к ответственности'), 'привлечение к ответственности').map((r) => r.code), [0, 1]);
   assert.ok(chosen('статья 14.10 КоАП часть 1').every((p) => /ч\. 1 ст\. 14\.10 КоАП/.test(p)));
 });
 

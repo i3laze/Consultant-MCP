@@ -26,6 +26,9 @@ const GROUPS: Group[] = [
   // SOCN.. = courts of the regions, by cassation district; SOAS = appeal courts; SARB = Saint Petersburg; OFS = military.
   { names: ['суды общей юрисдикции', 'сою'], banks: new RegExp(`^(${GENERAL_CASSATION}|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR)$`) },
   { names: ['высшие суды', 'верховный суд'], banks: /^ARB$/ },
+  { names: ['проводки', 'корреспонденция счетов'], banks: /^KOR$/ },
+  { names: ['последние изменения', 'изменения'], banks: /^IPNK$/ },
+  { names: ['консультации'], banks: /^(QUEST|KGL|KOR|PKBO|PBI|CJI)$/ },
   { names: ['формы', 'формы документов', 'бланки'], banks: /^(PAP|FKR\w+)$/ },
 ];
 

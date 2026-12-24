@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
+import { everydayActs } from '../index/everyday.js';
 import { namedByEditors } from '../index/editornames.js';
 import { NormChecker } from '../index/outdated.js';
+import { namedByTitle } from '../search/similar.js';
 import { checkDigitsAgree, mayBe, misspelt } from '../search/near.js';
 import { fold, wanted } from '../search/numbers.js';
 import { linesWith as lines_ } from '../search/spellings.js';
@@ -78,4 +80,25 @@ test('a change of a norm is told by the day it took effect, also when the law is
   assert.deepEqual(look('CJI', 148369), [{ article: 'Статья 12.21.4', from: '2024-09-01', amended: '2023-07-31' }]);
   assert.deepEqual(look('KGL', 87378), [{ article: 'Статья 20', from: '2026-01-20', amended: '2025-07-23' }]);
   assert.deepEqual(look('KGL', 31138), []);
+});
+
+test('acts and tables that bear the name asked for', { skip: !law }, () => {
+  const titles = (q: string): string[] => namedByTitle([law!], q, 3).map((s) => law!.card(s.id).title);
+  assert.match(titles('единая предельная величина базы для исчисления страховых взносов 2026')[0], /N 1705/);
+  assert.match(titles('производственный календарь 2026 перенос выходных дней')[0], /N 1466/);
+  assert.match(titles('тарифы страховых взносов на 2026 год')[0], /Справочная информация/);
+  for (const q of ['соседи шумят ночью куда жаловаться', 'могут ли уволить на больничном', 'возврат товара', 'страховые взносы']) assert.deepEqual(titles(q).filter((t) => !/взнос/i.test(t)), [], q);
+});
+
+test('of a book only the norms of the place read', { skip: !law || !base!.bank('PBI')?.has(269188) }, () => {
+  const book = base!.bank('PBI')!;
+  const at = (from: number): number => new NormChecker(base!, 20_000).changedSince(book, 269188, [from - 20, from + 20]).length;
+  const whole = new NormChecker(base!, 20_000).changedSince(book, 269188).length;
+  assert.ok(at(15703) < whole, `${at(15703)} of ${whole}`);
+});
+
+test('everyday names of laws the database does not know', () => {
+  assert.match(everydayActs('Антиколлекторский закон')[0], /230-ФЗ/);
+  assert.match(everydayActs('как получить единое пособие на ребенка')[0], /N 2330/);
+  for (const q of ['пособие по безработице', 'единовременное пособие при рождении', 'ипотека для семьи', 'закон о рекламе']) assert.deepEqual(everydayActs(q), [], q);
 });

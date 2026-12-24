@@ -85,7 +85,7 @@ function rulesOf(paragraphs: string[], headings: Heading[]): Rules[] {
   return [...annexes, ...approved].sort((a, b) => a.at - b.at);
 }
 
-const ITSELF = 'сам акт';
+export const ITSELF = 'сам акт';
 const MEANS_RULES = /(?<!\p{L})(?:правил|положени|порядк|порядок|методик|инструкци|пдд)/iu;
 /** An act that only approves rules says so in its first point. */
 const ONLY_APPROVES = /^\s*1\.\s+(?:Утвердить|Ввести|Принять|Внести|Признать)/iu;

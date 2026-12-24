@@ -185,21 +185,25 @@ const PREPOSITION = /\s(?:за|по|в|на|о|об|от|с|из|при|без|�
  * ("Увольнение" with "Оплата за вынужденный прогул" below) are about something else.
  */
 export function inOneName(rubrics: Rubric[], text: string): Rubric[] {
+  // One rubric that says it in these very words shows that it is one thing; the others may put words between:
+  // "О привлечении генерального директора ... к субсидиарной ответственности".
   if (!PREPOSITION.test(text) || /["«*\d]/.test(text)) return rubrics;
   const matchers = wordsOf(text).map(wordMatcher);
   const known = new Map<string, boolean>();
+  let literal = false;
   const whole = rubrics.filter((r) =>
     r.path.some((name) => {
       let has = known.get(name);
       if (has === undefined) {
         const words = wordsOf(name);
         // One after another: "О взыскании неустойки по договору купли-продажи (поставки)" is of leasing.
-        known.set(name, (has = words.some((_, i) => matchers.every((m, k) => i + k < words.length && m(words[i + k])))));
+        literal ||= words.some((_, i) => matchers.every((m, k) => i + k < words.length && m(words[i + k])));
+        known.set(name, (has = matchers.every((m) => words.some(m))));
       }
       return has;
     }),
   );
-  return whole.length ? whole : rubrics;
+  return literal ? whole : rubrics;
 }
 
 /** Words that turn a result round: "отказано", "не выявлено". */

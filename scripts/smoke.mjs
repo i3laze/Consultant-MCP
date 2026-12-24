@@ -217,6 +217,9 @@ await call('get_links', { bank: 'LAW', id: 541289, direction: 'incoming', paragr
 // A paper to draw up: its ready forms, with their files; a question about the law brings none.
 await call('search', { title: 'образец договор подряда', limit: 1 }, (t) => t.includes('"forms"') && t.includes('/PAP/90610') && t.includes('/PAP/90610/file/1'));
 await call('search', { query: 'срок подачи искового заявления', banks: ['LAW', 'PAP'], limit: 1 }, (t) => !t.includes('"forms"'));
+// A list of references is checked one by one, a wrong date is named; amounts of years to come within the text.
+await call('search', { query: 'ст. 9 Федерального закона от 06.12.2012 N 402-ФЗ; ст. 81 ТК РФ' }, (t) => t.includes('"references"') && t.includes('WRONG DATE') && t.includes('Статья 81'));
+await call('search', { query: 'проводки недостача', banks: ['проводки'], limit: 1 }, (t) => t.includes('"KOR"'));
 await call('search', { query: 'сл*во' }, isError);
 await call('search', {}, isError);
 await call('search', { query: 'штраф', database: 'nosuch' }, isError);

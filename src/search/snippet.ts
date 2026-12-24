@@ -83,10 +83,10 @@ export function snippets(
   const word = (body: string): RegExp => new RegExp(`(?<![${LETTER}])${body}(?![${LETTER}])`);
   // A quoted run of groups is one pattern: its words next to each other, so the snippet shows the phrase itself.
   const inPhrase = new Set(phrases.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k)));
-  const patterns = [
-    ...groups.filter((_, g) => !inPhrase.has(g)).map((forms) => word(alt(forms))),
-    ...phrases.filter(([, b]) => b < groups.length).map(([a, b]) => word(groups.slice(a, b + 1).map(alt).join(`[^${LETTER}]+`))),
-  ];
+  const quoted = phrases.filter(([, b]) => b < groups.length).map(([a, b]) => word(groups.slice(a, b + 1).map(alt).join(`[^${LETTER}]+`)));
+  // The phrase goes first: what was put in quotes is what the reader wants to see.
+  const patterns = [...quoted, ...groups.filter((_, g) => !inPhrase.has(g)).map((forms) => word(alt(forms)))];
+  const best = patterns.length + quoted.length * patterns.length;
   const found: { i: number; score: number; at: number; p: string }[] = [];
   let complete = 0;
   // «Внести в Кодекс (…) следующие изменения:» says nothing without the paragraphs after it.
@@ -105,8 +105,9 @@ export function snippets(
     }
     const matched = (p: string): { score: number; at: number } => {
       const text = fold(p);
-      const places = patterns.map((re) => re.exec(text)?.index ?? -1).filter((k) => k >= 0);
-      return { score: places.length, at: places[0] ?? -1 };
+      const all = patterns.map((re) => re.exec(text)?.index ?? -1);
+      const places = all.filter((k) => k >= 0);
+      return { score: places.length + all.slice(0, quoted.length).filter((k) => k >= 0).length * patterns.length, at: places[0] ?? -1 };
     };
     const whole = matched(paragraph);
     if (!whole.score) continue;
@@ -118,7 +119,7 @@ export function snippets(
     found.push(item);
     if (shortened && short.trimEnd().endsWith(':') && short.length < maxChars) unfinished = item;
     // Enough paragraphs with every group: nothing later can rank higher.
-    if (whole.score === patterns.length) complete++;
+    if (whole.score === best) complete++;
     if (complete >= count && !unfinished) break;
   }
   found.sort((a, b) => b.score - a.score || a.i - b.i);

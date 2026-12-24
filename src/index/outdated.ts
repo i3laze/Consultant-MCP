@@ -93,8 +93,8 @@ export class NormChecker {
     this.law = base.bank('LAW');
   }
 
-  /** The norms of a consultation that changed since; only a changed paragraph itself or an article referred to as a whole. */
-  changedSince(bank: Bank, id: number): ChangedNorm[] {
+  /** `within`: of a book only the norms these paragraphs refer to. The norms of a consultation that changed since; only a changed paragraph itself or an article referred to as a whole. */
+  changedSince(bank: Bank, id: number, within?: [number, number]): ChangedNorm[] {
     this.ranOut = false;
     const law = this.law;
     const day = bank.card(id).date;
@@ -108,6 +108,7 @@ export class NormChecker {
         break;
       }
       if (link.targetBank !== 'LAW' || link.targetLabel === null || !link.inText) continue;
+      if (within && (link.paragraph === null || link.paragraph < within[0] || link.paragraph > within[1])) continue;
       const key = `${link.targetId}#${link.targetLabel}`;
       if (seen.has(key)) continue;
       seen.add(key);

@@ -9,6 +9,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export interface NamedAct {
+  /** What to say of the reference besides its place. */
+  remark?: string;
   bank: string;
   /** Id of the first edition. */
   id: number;

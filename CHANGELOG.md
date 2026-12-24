@@ -80,6 +80,19 @@ write only significant changes, as a chat using the server would notice them, no
 - `spelling_note`: Latin letters typed within a Russian word are read as Cyrillic, and a word that no document has is named. A question of more than 25 words
   brings `similar_questions` at once (`too_many_words`).
 - A date that does not exist, or one not written YYYY-MM-DD, is an error.
+- `references`: a query that is a list of references («ст. 9 Федерального закона от 06.12.2011 N 402-ФЗ; ст. 81 ТК РФ; …», up to 20) checks each: the act in force,
+  the place, its status, and a wrong date in the reference is named.
+- `editions` tells what comes without a new edition: `to_come` (the editors' notes on changes to come) and `dated_in_text` (amounts the text itself
+  sets for the next years, such as the fixed contributions of ст. 430 НК РФ for 2027).
+- Court decisions without a snippet come with `decision`, their result in one line; a search by `dispute` alone counts the results by outcome (`per_outcome`),
+  and `outcome_note` says when only a few of the decisions have a recorded one. Bills come with their `stage`.
+- `acts_by_title`: the act, the reference table or the digest of changes that bears the name asked for («предельная величина базы страховых взносов 2027»), when thick books hide it.
+- Treaties whose application is suspended have a `validity_note`; reviews of court practice replaced by a newer edition are marked (`superseded`), with a link to it.
+- `links` to the heading of an article counts the links to all its parts. `banks` also takes «проводки», «последние изменения» and «консультации».
+- `read what=find` looks in several documents by one call (`items`), e.g. how each decision treats ст. 333 ГК РФ.
+- `known_as` knows a dozen names in common use («антиколлекторский закон», «единое пособие», «семейная ипотека», «закон Яровой»); a word that hardly any document has
+  («пришол», «вайлдберис») is named in `spelling_note`; `per_bank` counts the fifteen banks with the most hits.
+- Of a book the changed norms of the place read are shown, not those of the whole book.
 
 ## 1.4.2 (2026-12-23)
 

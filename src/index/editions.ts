@@ -27,7 +27,7 @@ import { IndexFile, readPostings } from './indexfile.js';
 const F_EDITION_DATE = 17;
 const F_FAMILY = 19;
 const F_DATE = 6;
-const F_PLACE = 53;
+export const F_PLACE = 53;
 const F_STATUS = 56;
 const F_FROM = 67;
 const F_FROM_PARTIAL = 77;

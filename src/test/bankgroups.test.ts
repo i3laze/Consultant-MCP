@@ -14,6 +14,7 @@ test('a group of courts brings its banks only', () => {
   assert.deepEqual(of('апелляция сою'), ['MARB', 'SOCN', 'SOAS']);
   assert.deepEqual(of('суды общей юрисдикции'), ['MARB', 'KSOJ001', 'KSOJF', 'SOCN', 'SOAS']);
   assert.deepEqual(of('высшие суды'), ['ARB']);
+  assert.ok(bankGroup('проводки')!.test('KOR') && bankGroup('последние изменения')!.test('IPNK') && bankGroup('консультации')!.test('QUEST'));
   assert.equal(bankGroup('LAW'), undefined);
   for (const n of GROUP_NAMES) assert.ok(bankGroup(n));
 });

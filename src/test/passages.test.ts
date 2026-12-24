@@ -4,7 +4,7 @@ import { dropBegun } from '../search/bankindex.js';
 import { IdSet } from '../search/idset.js';
 import { packDate } from '../search/requisites.js';
 import { courtNames } from '../search/search.js';
-import { passages, snippet } from '../search/snippet.js';
+import { passages, snippet, snippets } from '../search/snippet.js';
 
 test('matches whose surroundings meet make one passage', () => {
   assert.deepEqual(passages([{ index: 27 }, { index: 63 }, { index: 66 }, { index: 68, through: 69 }], 2, 71), [
@@ -43,4 +43,10 @@ test('the snippet of an amending act skips its publications and goes on to the a
   assert.deepEqual(snippet(act, [['КОДЕКС']]), { paragraph: 0, text: 'Внести в Кодекс (…) следующие изменения: 1) в статье 3.5 слова исключить; конец' });
   // Asked for by its own words, the list is shown.
   assert.match(snippet(act, [['ЗАКОНОДАТЕЛЬСТВА']])!.text, /Собрание законодательства/);
+});
+
+test('a snippet is taken where the quoted phrase stands', () => {
+  const text = ['Гонорар представителя не возвращен, успех дела от него не зависит.', 'Стороны договорились о гонораре успеха в договоре.'];
+  assert.equal(snippets(text, [['ГОНОРАР', 'ГОНОРАРЕ'], ['УСПЕХ', 'УСПЕХА']], 1, 360, [[0, 1]])[0].paragraph, 1);
+  assert.equal(snippet(text, [['ГОНОРАР', 'ГОНОРАРЕ'], ['УСПЕХ', 'УСПЕХА']])!.paragraph, 0);
 });

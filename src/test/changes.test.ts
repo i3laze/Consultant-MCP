@@ -242,3 +242,14 @@ test('annexes in a list', () => {
   assert.deepEqual(parseScope('приложение 3, 4').articles, parseScope('приложение 3, приложение 4').articles);
   assert.deepEqual(parseScope('приложение 3, п. 4').articles, ['ПРИЛОЖЕНИЕ-3', '4']);
 });
+
+test('points of a chapter put in later, 2(2).6', () => {
+  const act = (days: string): string[] => ['2. Общее', 'Глава 2(2). Новая', '2(2).5. Один.', `2(2).6. Срок ${days} дней.`, '3. Иное'];
+  const was = actText(act('пять'));
+  const now = actText(act('семь'));
+  const [change] = compareTexts(was, now);
+  assert.deepEqual(change.now.map((l) => l.part), ['2(2).6']);
+  assert.equal(compareTexts(narrow(was, parseScope('2(2).6')), narrow(now, parseScope('2(2).6'))).length, 1);
+  assert.equal(compareTexts(narrow(was, parseScope('глава 2(2)')), narrow(now, parseScope('глава 2(2)'))).length, 1);
+  assert.equal(compareTexts(narrow(was, parseScope('2(2).5')), narrow(now, parseScope('2(2).5'))).length, 0);
+});

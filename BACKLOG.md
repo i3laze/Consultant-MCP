@@ -98,8 +98,14 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - The border between the months of the calendars of 2026 and 2027 as PDF - iteration 2, files. Their DOCX beside it has it.
 - Each margin comment of a form at the very row its arrow points to - iteration 2, files. Arrows are not read; the order down the page is kept.
 - «amended» for an article to which only a new part was added, links to it as a whole - iteration 2, papers. The part may be about the very case; the note says «any part».
-- More everyday names of laws in `known_as` («закон Яровой») - iteration 2, papers. The names are those the editors give.
 - XLS numbers rounded as the cell shows them - iteration 2, files. The exact value does no harm.
+- A series of equal regulations of regional offices folded into one line of `links` - iteration 3, company. `from_banks` and dates narrow it; the titles do differ.
+- The order of terms in `vocabulary` for «конфликт интересов» - iteration 3, company. The order is that of the list; the term is in the answer.
+- The day from which a new form is applied beside `next_edition` (6-НДФЛ for 2027) - iteration 3, books. It stands in the amending act in free words.
+- Fewer results, or titles of results among `similar_questions`, for a sentence in everyday words - iteration 3, citizen. When the words stand far apart cannot be
+  told from a good answer by their distance alone; `similar_questions` stand before the results.
+- The norms in force a consultation rests on beside each `similar_questions` - iteration 3, citizen. `links` direction=outgoing gives them; the changed ones are shown.
+- Folded copies counted in `limit` - iteration 3, court. `showing` and the offset go by documents, or the next page would repeat some.
 - A mark on a consultation when only another part of the article it links to has changed, or when it names an article without a link - 6511. Built in
   1.5.0 for the linked paragraph and for an article linked as a whole (23 of 33 changed ones among 150 answers); the rest would mark too much.
 - A general reminder that consultations grow old (`old_answers`) - 18ae: it came with every search and said nothing of the answer at hand.
@@ -136,7 +142,6 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Reading a decision from its end - 94c0, e34a. The end is boilerplate: in the decisions compared the reasoning stands in
   the middle, and the last 2,500 characters repeat the limits of cassation and the operative part. «Выводы суда» of the
   card is in nearly every court decision (about 440 characters); what it leaves out is found with `read what=find`.
-- One word found in several documents by one call - f8a3, f386. The answers were complete without it; `card` with `items` compares, `card` names the files.
 - Links to paragraphs in `read what=text` - f386. They would lengthen every answer; `find` and `article` give them.
 - A mark that a letter rests on a repealed act - f386. No field of the card tells it.
 - Showing only rubrics whose own name holds all the words of `dispute` - 94c0. Tried: «поставка неустойка» then gave only
