@@ -228,6 +228,25 @@ await call('search', { query: 'правила полетов дронов', lega
   return r.by_legal_query?.results.some((d) => /N 138 /.test(d.link)) && /беспилотн/.test(r.words_in_law?.[0]?.definition ?? '') && !r.law_hint;
 });
 await call('search', { query: 'эвакуация машины с человеком внутри', legal_query: 'задержание транспортного средства устранение причины задержания' }, (t) => JSON.parse(t).by_legal_query?.results.slice(0, 3).some((d) => /об административных правонарушениях/.test(d.link)));
+// The words of an act: the article with that heading first, the acts of a region that is named, no calendars.
+const byLaw = (t) => JSON.parse(t).by_legal_query;
+await call('search', { query: 'выложили мою фотку', legal_query: 'охрана изображения гражданина', banks: ['LAW'], limit: 1 }, (t) => /Гражданский кодекс/.test(byLaw(t).results[0].link) && byLaw(t).searched.includes('(LAW)'));
+await call('search', { query: 'вернуть товар без чека', legal_query: 'отсутствие кассового чека отказ в удовлетворении требований потребителя', limit: 1 }, (t) => /защите прав потребителей/.test(byLaw(t).results[0].link) && !/Правовой календарь/.test(JSON.stringify(byLaw(t).results)));
+await call('search', { query: 'шум ночью Москва', legal_query: 'соблюдение покоя граждан и тишины', limit: 1 }, (t) => byLaw(t).results[0].id === 175074 && byLaw(t).searched.includes('MLAW'));
+await call('search', { query: 'самокат на тротуаре', legal_query: 'п. 24.6 ПДД; ст. 12.29 КоАП', limit: 1 }, (t) => byLaw(t).references?.length === 2);
+// The number of a case as the query or among its words; an act on a past day; a question of one word.
+await call('search', { query: 'дело А41-74275/24', limit: 1 }, (t) => t.includes('N 305-ЭС26-192') && total(t) < 10);
+await call('search', { query: 'вайлдберриз А41-74275/2024 доставка', limit: 1 }, (t) => JSON.parse(t).case?.total >= 3);
+await call('search', { query: 'ГК 395 на 1 мая 2015', limit: 1 }, (t) => JSON.parse(t).named_act?.edition_on_the_date?.id === 177647);
+await call('search', { query: 'ст. 164 НК РФ редакция 2015', limit: 1 }, (t) => /for 2015/.test(JSON.parse(t).named_act?.note ?? ''));
+await call('search', { query: 'Постановление Правительства РФ от 06.05.2011 N 354', limit: 1 }, (t) => !!JSON.parse(t).named_act && !/edition in force today/.test(JSON.parse(t).named_act.note ?? ''));
+await call('search', { query: 'алименты', limit: 1 }, (t) => t.includes('"law_hint"'));
+await call('search', { query: 'запрет продажи вейпов', limit: 1 }, (t) => /PRJ/.test(JSON.parse(t).drafts_note ?? ''));
+await call('search', { query: 'спам звонки', limit: 1 }, (t) => /телематическ/.test(JSON.parse(t).words_in_law?.[0]?.definition ?? ''));
+await call('search', { title: 'апелляционное определение', banks: ['апелляция общей юрисдикции'], limit: 1 }, (t) => t.includes('"SOCN"') && !t.includes('"MARB"'));
+// Values the database keeps away from their rows are put back by the order of the years.
+await call('read_article', { bank: 'MLAW', id: 438057, number: '2', max_chars: 3000 }, (t) => t.includes('свыше 125 л.с. до 150 л.с. (свыше 91,94 кВт до 110,33 кВт) включительно: 35}'));
+await call('get_links', { bank: 'LAW', id: 541275, direction: 'incoming', paragraph: 2080, from_banks: ['высшие суды'], limit: 1 }, (t) => JSON.parse(t).earlier_editions?.some((e) => e.id === 450444));
 await call('search', { legal_query: 'средство индивидуальной мобильности', banks: ['LAW'], limit: 1 }, (t) => t.includes('"results"') && !t.includes('by_legal_query'));
 await call('search', { query: 'договор аренды квартиры', banks: ['LAW'], limit: 1 }, (t) => !t.includes('words_in_law'));
 await call('search', { query: 'беспилотных воздушных судов', title: 'Московской области', limit: 1 }, (t, r) => r.isError || !/О бюджете|исполнении бюджета/.test(t));

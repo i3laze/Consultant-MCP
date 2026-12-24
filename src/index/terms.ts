@@ -69,20 +69,24 @@ export function findTerms(bank: Bank, text: string): { exact: Term[]; others: Te
   }
 }
 
-/** The terms of one word that some of the words are, in any form: "дронов" is «Дрон». */
-export function termsNamed(bank: Bank, words: string[]): { word: string; term: Term }[] {
+/**
+ * The terms of one word that some of the words are, in any form: "дронов" is «Дрон», "спам" is «Спам при оказании
+ * телематических услуг связи» (the field is of the editors), but not «Спам-фильтр». Terms that only begin with the word,
+ * "майнинг" in «Майнинг цифровых валют», are `longer`.
+ */
+export function termsNamed(bank: Bank, words: string[]): { word: string; term: Term; longer?: boolean }[] {
   const matchers = words.map((word) => ({ word, fits: wordMatcher(word.toUpperCase().replace(/Ё/g, 'Е')) }));
-  const found = new Map<string, { word: string; term: Term }>();
+  const found = new Map<string, { word: string; term: Term; longer?: boolean }>();
   const file = new DataFile(bank.file('NX1'));
   try {
     for (const { value, ids } of stringEntries(file, F_TERM)) {
-      if (/\s/.test(value.trim())) continue;
-      const [only] = wordsOf(value);
-      const word = only && matchers.find((m) => m.fits(only))?.word;
-      if (!word) continue;
+      const own = wordsOf(FIELD_OF_TERM.exec(value.trim())?.[1] ?? value);
+      const word = own.length && matchers.find((m) => m.fits(own[0]))?.word;
+      const longer = own.length > 1;
+      if (!word || (longer && (own.length > 3 || !/^[\p{L}]+\s/u.test(value.trim())))) continue;
       const known = found.get(value);
       if (known) known.term.ids.push(...ids.filter((id) => !known.term.ids.includes(id)));
-      else found.set(value, { word, term: { name: value, ids: [...ids] } });
+      else found.set(value, { word, term: { name: value, ids: [...ids] }, ...(longer ? { longer } : {}) });
     }
   } finally {
     file.close();

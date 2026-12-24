@@ -35,6 +35,7 @@ test('fleeting vowels in -ок/-ек/-ец/-ем join both stems, other words ar
     ['ОТЕЦ', 'ОТЦА'], ['БОЕЦ', 'БОЙЦА'], ['ЗАЕМ', 'ЗАЙМА'], ['ЗАЙМА', 'ЗАЕМ'],
   ]) assert.ok(joins(w, f), `${w} -> ${f}`);
   assert.ok(!joins('ПАКЕТ', 'ПАКТА'));
+  assert.ok(!joins('САМОКАТ', 'САМКИ'));
   assert.ok(!joins('ГОРОД', 'ГОРДЫЙ'));
   assert.ok(!joins('БАНК', 'БАНОК')); // the word itself is not a stem cut from an ending
   assert.ok(!joins('УБЫТОК', 'УБЫТКОВЫЙ'));

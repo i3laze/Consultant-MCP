@@ -47,6 +47,8 @@ export interface SearchRequest {
   inForceOnly?: boolean;
   /** The banks were named in the request, so drafts are wanted as much as acts. */
   banksNamed?: boolean;
+  /** The rule itself is looked for: an article with the words in its heading or close together goes before a book-long act that merely has them all. */
+  norms?: boolean;
   /** Also match the other inflected forms of a word written alone in its group (see morph.ts). */
   morphology?: boolean;
   /** Where the words are looked up: document text (default) or document title. */
@@ -394,7 +396,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   const wanted = IdSet.of(candidates);
   const want = (id: number): boolean => wanted.has(id);
   // One group alone has no word order or distance to check: the number of its positions is all the score needs.
-  if (groupKeys.length === 1 && !req.phrases?.length) {
+  if (groupKeys.length === 1 && !req.phrases?.length && !req.norms) {
     const counts = new Uint8Array(candidates.reduce((m, id) => Math.max(m, id), 0) + 1);
     const into = (id: number, n: number): void => {
       counts[id] = Math.min(MAX_COUNTED, counts[id] + n);
@@ -453,6 +455,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   // The title of a decision retells the whole case, and a repealed act is not what a question is about.
   const named = isCourtBank(bank.name) ? undefined : namedByTitle(idx, req, groupKeys, (id) => want(id) && !notInForce.has(id));
 
+  const norm = req.norms && req.scope !== 'title' ? normScore(idx, words, wanted) : undefined;
   const lately = packDate(new Date(Date.now() - LATELY_MS).toISOString().slice(0, 10));
   for (const id of near ?? candidates) {
     if (postings.some((m) => !m.has(id))) continue;
@@ -463,6 +466,11 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     if (!near && brokenPhrase(lists)) continue;
     if (req.mode === 'near' && span >= req.distance) continue;
     if (starts && !sameParagraph(lists, starts.get(id) ?? [])) continue;
+    if (norm) {
+      const titled = named?.has(id) && !amending?.has(id) ? 5 : 0;
+      found(id, norm(id, lists, span) + titled - (budgets?.has(id) ? 3 : 0));
+      continue;
+    }
     let score = 0;
     // In a title a repeated word («О внесении… "О массовых…"») says nothing about relevance: count each group once.
     if (req.scope === 'title') score = lists.length;
@@ -489,6 +497,54 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     closest = nearest.list();
   }
   return result(closest);
+}
+
+/** Codes and laws of the country; a decree of the Union State only outlines the laws of its members. */
+const LAW_KINDS = /^(?:Кодекс|Закон|Федеральный закон|Федеральный конституционный закон|Конституция)(?!\p{L})/iu;
+/** An occurrence beyond this many tells nothing of what the act is about. */
+const COUNTED_IN_NORMS = 16;
+const ARTICLE_WORD = 'СТАТЬЯ';
+/** Words from "Статья" to the end of a heading with the words asked for, besides those words: its number and the small ones. */
+const HEADING_REST = 7;
+
+/** How likely an act holds the rule asked for: its rank, how close the words stand, and whether they are the heading of an article. */
+function normScore(idx: BankIndex, words: PostingIndex, candidates: IdSet): (id: number, lists: number[][], span: number) => number {
+  const having = (forms: string[]): IdSet => {
+    const out = new IdSet();
+    for (const form of forms) for (const id of idx.titleWords().lookup(encodeKey(form)!, false, (n) => candidates.has(n)).ids) out.add(id);
+    return out;
+  };
+  const amending = having(['ВНЕСЕНИИ', 'ВВЕДЕНИИ', 'ПРИЗНАНИИ', 'РАТИФИКАЦИИ']);
+  const laws = new IdSet();
+  for (const k of idx.values('kind')) if (LAW_KINDS.test(k.value.trim())) for (const id of k.ids) if (candidates.has(id) && !amending.has(id)) laws.add(id);
+  const decrees = having(['ПРАВИТЕЛЬСТВА', 'ПЛЕНУМА']);
+  const headings = new Map<number, number[]>();
+  const { ids, positions } = words.lookup(encodeKey(ARTICLE_WORD)!, true, (id) => laws.has(id));
+  ids.forEach((id, i) => headings.set(id, positions![i]));
+  return (id, lists, span) => {
+    const n = lists.length;
+    let score = 0;
+    for (const l of lists) score += 0.3 * Math.log2(1 + Math.min(l.length, COUNTED_IN_NORMS));
+    if (n > 1) score += 3 * n * Math.sqrt(n / Math.max(n, span + 1));
+    if (amending.has(id)) return score - 2;
+    if (laws.has(id)) score += 4;
+    else if (decrees.has(id)) score += 2;
+    const reach = n + HEADING_REST;
+    if (n > 1 && headings.get(id)?.some((p) => lists.every((l) => within(l, p, p + reach)))) score += 6;
+    return score;
+  };
+}
+
+/** Whether an ascending list has a number between the two, both left out. */
+function within(list: number[], from: number, to: number): boolean {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] <= from) lo = mid + 1;
+    else hi = mid;
+  }
+  return list[lo] < to;
 }
 
 /** What a word of the query adds when all of them stand in the title: «Что делать, если шумят соседи?» goes before books that use the words often. */
@@ -521,7 +577,9 @@ const OF_A_BUDGET = 0.2;
 
 /** Laws on a budget and on its fulfilment: their annexes hold the words of every subject. Undefined when the request is about budgets. */
 function budgetActs(idx: BankIndex, req: SearchRequest, candidates: IdSet): IdSet | undefined {
-  if (req.scope === 'title' || req.groups.some((g) => g.some((w) => normalize(w).startsWith('БЮДЖЕТ')))) return undefined;
+  const has = (re: RegExp): boolean => req.groups.some((g) => g.some((w) => re.test(normalize(w))));
+  // "расходы области на 2027 год" is about a budget too.
+  if (req.scope === 'title' || has(/^БЮДЖЕТ/) || (has(/^(?:РАСХОД|ДОХОД|ДЕФИЦИТ)/) && has(/^(?:ОБЛАСТ|ГОРОД|РЕГИОН|КРА[ЙЯЕ]|РАЙОН|ОКРУГ|МОСКВ|МУНИЦИПАЛ|ГОСУДАРСТВ|ФЕДЕРАЛЬН)/))) return undefined;
   const having = (form: string, among: (id: number) => boolean): readonly number[] | Iterable<number> => idx.titleWords().lookup(encodeKey(form)!, false, among).ids;
   const out = new IdSet();
   for (const id of having('БЮДЖЕТЕ', (id) => candidates.has(id))) out.add(id);

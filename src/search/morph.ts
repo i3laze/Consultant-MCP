@@ -230,7 +230,8 @@ export function alternateStems(word: string, wordStems = stems(word)): Alternate
     const vowel = s[n - 2];
     const before = s[n - 3];
     // Drop: убыток → убытк, продавец → продавц, владелец → владельц, боец → бойц, заем → займ.
-    if ((last === 'К' || last === 'Ц') && (vowel === 'О' || vowel === 'Е') && isConsonant(before)) {
+    // The vowel stands only where nothing follows it: "самокат" is not "самок" with an ending.
+    if (s === word && (last === 'К' || last === 'Ц') && (vowel === 'О' || vowel === 'Е') && isConsonant(before)) {
       add(s.slice(0, -2) + last, AFTER_DROP);
       if (before === 'Л' && vowel === 'Е') add(s.slice(0, -2) + 'Ь' + last, AFTER_DROP);
     }

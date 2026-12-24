@@ -52,6 +52,13 @@ export function bankRank(name: string): number {
 
 const normal = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 
+/** Banks that hold decisions of general courts together with those of commercial ones, and the banks that have the former again. */
+const MIXED: Record<string, string[]> = { MARB: ['SOCN', 'SOKI'], RASVR: ['SOUR'] };
+/** Whether to leave the bank out of the group: "how do general courts decide" would be answered with commercial practice. */
+export function mixesCommercial(group: string, bank: string, installed: string[]): boolean {
+  return !!MIXED[bank] && /^(?:апелляция|суды) (?:общей юрисдикции|сою)$|^сою$/.test(normal(group)) && MIXED[bank].every((b) => installed.includes(b));
+}
+
 /** Which bank codes the group of this name holds; undefined when it names no group. */
 export function bankGroup(name: string): RegExp | undefined {
   const wanted = normal(name);
