@@ -5,6 +5,13 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.6.0 (2026-12-24)
+
+- `legal_query` in `search`: the same question in the words an act would use («правила полетов дронов» → «беспилотное воздушное судно разрешение использование воздушного пространства»).
+  Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`. `law_hint` asks for it when no rule in force is among the first results.
+- `words_in_law`: what an act in force means by an everyday word of the query («дрон», «квадрокоптер»), from the dictionary of terms.
+- Laws on budgets and on their fulfilment no longer stand first in a search about something else, and drafts stand below the acts with the same words unless the query asks for a draft or `banks` is given.
+
 ## 1.5.0 (2026-12-24)
 
 - `named_act`: a query or title that is what people call an act or an article («ПДД», «ТК ЕАЭС», «44-ФЗ», «ст 81 ТК РФ», «491») brings

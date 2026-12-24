@@ -401,6 +401,13 @@ export function adoptedAs(law: Bank, title: string, day: number): number | undef
   return same.length === 1 ? same[0] : undefined;
 }
 
+/** The words of a request that the titles of the bank hardly know: "дрон", "квадрокоптер", not "договор". */
+export function unknownToTitles(bank: Bank, query: string, most: number): string[] {
+  if (!indexOf(bank).searchable) return [];
+  const words = [...new Set(query.match(/(?<![\p{L}\d-])[а-яё]{4,}(?![\p{L}\d*|-])/giu) ?? [])].slice(0, 12);
+  return words.filter((w) => !COMMON.test(w.toUpperCase()) && withTitleWord(bank, w.toUpperCase().replace(/Ё/g, 'Е')).size <= most);
+}
+
 /** Words of the name of an act that tell nothing of its subject. */
 const OF_ANY_NAME = /^(?:УТВЕРЖДЕНИИ|УСТАНОВЛЕНИИ|НЕКОТОРЫХ|ВОПРОСАХ|ГОД|ГОДА|ГОДУ|ГОДЫ|ЯНВАРЯ|РОССИЙСКОЙ|ФЕДЕРАЦИИ|РОССИИ)$/;
 const AMENDS_ONE = /^\W*Об? (?:внесении|признании|отмене|изменени)/i;

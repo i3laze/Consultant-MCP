@@ -45,6 +45,8 @@ export interface SearchRequest {
   allEditions: boolean;
   /** Leave out acts that are repealed or not yet in force; documents without a status are kept. */
   inForceOnly?: boolean;
+  /** The banks were named in the request, so drafts are wanted as much as acts. */
+  banksNamed?: boolean;
   /** Also match the other inflected forms of a word written alone in its group (see morph.ts). */
   morphology?: boolean;
   /** Where the words are looked up: document text (default) or document title. */
@@ -381,6 +383,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     closest,
   });
 
+  const draft = !req.banksNamed && req.scope !== 'title' && DRAFTS.test(bank.name) && !asksForDrafts(req);
   // Only the number of documents is wanted, and words anywhere in the text need no positions to be counted.
   if (req.keep && !req.keep.best && !req.keep.newest && !req.keep.recent && req.mode === 'document' && !req.phrases?.length) {
     for (const id of candidates) found(id, 0);
@@ -404,10 +407,13 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     }
     const amending = amendingTitles(words, req, groupKeys, wanted);
     const acts = mainActs(idx, req);
+    const budgets = budgetActs(idx, req, wanted);
     for (const id of candidates) {
       let score = req.scope === 'title' ? 1 : Math.log2(1 + counts[id]);
       if (amending?.has(id)) score -= 8;
       else if (acts?.has(id)) score += 0.5;
+      if (budgets?.has(id)) score *= OF_A_BUDGET;
+      if (draft) score *= OF_A_DRAFT;
       found(id, score);
     }
     return result();
@@ -443,6 +449,7 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
 
   const amending = amendingTitles(words, req, groupKeys, wanted);
   const acts = mainActs(idx, req);
+  const budgets = budgetActs(idx, req, wanted);
   // The title of a decision retells the whole case, and a repealed act is not what a question is about.
   const named = isCourtBank(bank.name) ? undefined : namedByTitle(idx, req, groupKeys, (id) => want(id) && !notInForce.has(id));
 
@@ -464,6 +471,8 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     else if (lists.length > 1 && span < 20) score += 2;
     if (amending?.has(id)) score -= 8;
     else if (acts?.has(id)) score += 0.5;
+    if (budgets?.has(id)) score *= OF_A_BUDGET;
+    if (draft) score *= OF_A_DRAFT;
     if (named?.has(id)) score += NAMED * lists.length * ((dates[id] ?? 0) >= lately ? 1 : 0.5);
     found(id, score);
   }
@@ -500,6 +509,26 @@ function namedByTitle(idx: BankIndex, req: SearchRequest, groupKeys: Buffer[][],
     named = ids;
   }
   return named;
+}
+
+/** What is left of the score of a draft when the request does not ask for one: the act in force has the same words. */
+const OF_A_DRAFT = 0.6;
+const DRAFTS = /^(?:PNPA|PRJ)$/;
+const asksForDrafts = (req: SearchRequest): boolean => req.groups.some((g) => g.some((w) => /^(?:ЗАКОНО)?ПРОЕКТ/.test(normalize(w))));
+
+/** What is left of the score of a budget when the request is not about one. */
+const OF_A_BUDGET = 0.2;
+
+/** Laws on a budget and on its fulfilment: their annexes hold the words of every subject. Undefined when the request is about budgets. */
+function budgetActs(idx: BankIndex, req: SearchRequest, candidates: IdSet): IdSet | undefined {
+  if (req.scope === 'title' || req.groups.some((g) => g.some((w) => normalize(w).startsWith('БЮДЖЕТ')))) return undefined;
+  const having = (form: string, among: (id: number) => boolean): readonly number[] | Iterable<number> => idx.titleWords().lookup(encodeKey(form)!, false, among).ids;
+  const out = new IdSet();
+  for (const id of having('БЮДЖЕТЕ', (id) => candidates.has(id))) out.add(id);
+  const fulfilled = new IdSet();
+  for (const form of ['ИСПОЛНЕНИИ', 'ИСПОЛНЕНИЮ']) for (const id of having(form, (id) => candidates.has(id))) fulfilled.add(id);
+  for (const form of ['БЮДЖЕТА', 'БЮДЖЕТОВ']) for (const id of having(form, (id) => fulfilled.has(id))) out.add(id);
+  return out;
 }
 
 /** Occurrences of a word beyond this many add nothing to a document's score. */

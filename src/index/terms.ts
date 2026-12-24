@@ -69,6 +69,27 @@ export function findTerms(bank: Bank, text: string): { exact: Term[]; others: Te
   }
 }
 
+/** The terms of one word that some of the words are, in any form: "дронов" is «Дрон». */
+export function termsNamed(bank: Bank, words: string[]): { word: string; term: Term }[] {
+  const matchers = words.map((word) => ({ word, fits: wordMatcher(word.toUpperCase().replace(/Ё/g, 'Е')) }));
+  const found = new Map<string, { word: string; term: Term }>();
+  const file = new DataFile(bank.file('NX1'));
+  try {
+    for (const { value, ids } of stringEntries(file, F_TERM)) {
+      if (/\s/.test(value.trim())) continue;
+      const [only] = wordsOf(value);
+      const word = only && matchers.find((m) => m.fits(only))?.word;
+      if (!word) continue;
+      const known = found.get(value);
+      if (known) known.term.ids.push(...ids.filter((id) => !known.term.ids.includes(id)));
+      else found.set(value, { word, term: { name: value, ids: [...ids] } });
+    }
+  } finally {
+    file.close();
+  }
+  return [...found.values()];
+}
+
 /** Codes and laws first: a definition in an order is of that order. */
 export function actRank(title: string): number {
   if (/^"?[^"]{0,60}кодекс/i.test(title)) return 0;

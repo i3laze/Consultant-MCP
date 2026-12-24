@@ -18,6 +18,8 @@ export interface BankJob {
   distance: number;
   allEditions: boolean;
   inForceOnly: boolean;
+  /** The request named its banks: a draft is then as welcome as an act. */
+  banksNamed?: boolean;
   /** Leave out rulings by which the Supreme Court refused to take a case up. */
   reviewedOnly?: boolean;
   morphology: boolean;
@@ -64,7 +66,7 @@ function refusals(bank: Bank): IdSet {
 
 export function runJob(bank: Bank, job: BankJob): BankOutcome {
   const exclude = job.reviewedOnly && bank.name === SUPREME ? refusals(bank) : undefined;
-  const common = { allEditions: job.allEditions, inForceOnly: job.inForceOnly, morphology: job.morphology, exclude };
+  const common = { allEditions: job.allEditions, inForceOnly: job.inForceOnly, banksNamed: job.banksNamed, morphology: job.morphology, exclude };
   const out: BankOutcome = { total: 0, hits: [], recent: [], groups: [], closest: [], withAllWords: 0, titleTotal: 0, titleForms: [], newestDate: 0 };
   let filter: IdFilter | undefined = requisiteFilter(bank, job.conditions);
 

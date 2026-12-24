@@ -222,6 +222,15 @@ await call('search', { query: 'ст. 9 Федерального закона о�
 // An item that is no act of the database does not turn the list off; two articles of one act; the number of one act with the name of another.
 await call('search', { query: 'Ссылки:\nст. 99 и 152 ТК РФ;\nГОСТ Р 7.0.97-2016;\nот 27.07.2006 N 153-ФЗ «О персональных данных»;\n273-ФЗ' }, (t) => ['"not_found"', 'Статья 99', 'Статья 152', '"name_differs"', '"same_number"'].every((s) => t.includes(s)));
 await call('search', { query: 'увольнение по ст. 81 ТК РФ; восстановление на работе', banks: ['LAW'], limit: 1 }, (t) => !t.includes('"references"'));
+// The question in the words of the user and in those of the law: two lists; what acts call a thing with an everyday name.
+await call('search', { query: 'правила полетов дронов', legal_query: 'беспилотное воздушное судно разрешение использование воздушного пространства', banks: ['LAW'], limit: 3 }, (t) => {
+  const r = JSON.parse(t);
+  return r.by_legal_query?.results.some((d) => /N 138 /.test(d.link)) && /беспилотн/.test(r.words_in_law?.[0]?.definition ?? '') && !r.law_hint;
+});
+await call('search', { query: 'эвакуация машины с человеком внутри', legal_query: 'задержание транспортного средства устранение причины задержания' }, (t) => JSON.parse(t).by_legal_query?.results.slice(0, 3).some((d) => /об административных правонарушениях/.test(d.link)));
+await call('search', { legal_query: 'средство индивидуальной мобильности', banks: ['LAW'], limit: 1 }, (t) => t.includes('"results"') && !t.includes('by_legal_query'));
+await call('search', { query: 'договор аренды квартиры', banks: ['LAW'], limit: 1 }, (t) => !t.includes('words_in_law'));
+await call('search', { query: 'беспилотных воздушных судов', title: 'Московской области', limit: 1 }, (t, r) => r.isError || !/О бюджете|исполнении бюджета/.test(t));
 // Rules repealed inside an act that stays in force; a draft and the act it became; the tables and digests of the editors.
 await call('search', { query: 'правила продажи', banks: ['LAW'], limit: 1 }, (t) => t.includes('"repealed_rules"') && t.includes('"see_instead"'));
 await call('search', { query: 'предельная величина базы взносов 2027', banks: ['PNPA', 'LAW'], limit: 3 }, (t) => t.includes('"adopted_as"'));
