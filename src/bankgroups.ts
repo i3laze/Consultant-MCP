@@ -27,7 +27,7 @@ const GROUPS: Group[] = [
   { names: ['суды общей юрисдикции', 'сою'], banks: new RegExp(`^(${GENERAL_CASSATION}|SO(CN|DV|KI|PV|SB|SK|SZ|UG|UR|AS)|SARB|OFS|MARB|RASVR)$`) },
   { names: ['высшие суды', 'верховный суд'], banks: /^ARB$/ },
   { names: ['проводки', 'корреспонденция счетов'], banks: /^KOR$/ },
-  { names: ['последние изменения', 'изменения'], banks: /^IPNK$/ },
+  { names: ['последние изменения', 'изменения'], banks: /^(IPNK|IPKBO|IPNVBO|IV(BS|GZ|KP|PV|RD|SR))$/ },
   { names: ['консультации'], banks: /^(QUEST|KGL|KOR|PKBO|PBI|CJI)$/ },
   { names: ['формы', 'формы документов', 'бланки'], banks: /^(PAP|FKR\w+)$/ },
 ];

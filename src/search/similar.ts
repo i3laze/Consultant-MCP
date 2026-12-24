@@ -350,6 +350,57 @@ export function formsFor(banks: Bank[], query: string, limit: number): Similar[]
   return list.filter((f) => f.score >= Math.max(WEAKEST_FORM, list[0].score * NEAR_THE_BEST)).slice(0, limit);
 }
 
+/** Codes in the names of the digests and in the words of questions. */
+const FIELDS: [RegExp, RegExp][] = [
+  [/(?<![А-Я])(?:ТК|ТРУДОВ[А-Я]+)(?![А-Я])/, /ТРУДОВ/],
+  [/(?<![А-Я])(?:НК|НАЛОГОВ[А-Я]+)(?![А-Я])/, /В НАЛОГОВОМ/],
+  [/(?<![А-Я])(?:КОАП|КОДЕКС[А-Я]* ОБ АДМИНИСТРАТИВН[А-Я]+)(?![А-Я])/, /КОАП/],
+  [/(?<![А-Я])(?:УК|УГОЛОВНЫЙ КОДЕКС|УГОЛОВНОМ КОДЕКСЕ)(?![А-Я])/, /УК РФ/],
+  [/(?<![А-Я])(?:ГК|ГРАЖДАНСК[А-Я]+ КОДЕКС[А-Я]*)(?![А-Я])/, /ГК РФ/],
+  [/(?<![А-Я])(?:ПДД|ПРАВИЛ[А-Я]* ДОРОЖНОГО)(?![А-Я])/, /ПДД/],
+  [/(?<![А-Я])(?:ГОСЗАКУП[А-Я]+|44-ФЗ)(?![А-Я])/, /ГОСЗАКУП/],
+  [/223-ФЗ/, /223-ФЗ/],
+  [/БАНКРОТ/, /БАНКРОТ/],
+  [/ТОРГОВЛ|ПОТРЕБИТЕЛ/, /ТОРГОВЛ/],
+];
+/** "изменения в трудовом кодексе 2027": the digest of the changes of a year that the editors keep. */
+function digests(banks: Bank[], text: string, years: string[], thisYear: number): (Similar & { date: number })[] {
+  const bank = banks.find((b) => b.name === 'LAW');
+  const field = FIELDS.find(([asked]) => asked.test(text))?.[1];
+  if (!bank || !field || !/ИЗМЕНЕНИ|ПОПРАВК|ЧТО НОВОГО|НОВШЕСТВ/.test(text) || !indexOf(bank).searchable) return [];
+  const { dates, hidden, nonCurrent, notInForce } = indexOf(bank).requisites();
+  const main = withTitleWord(bank, 'ОСНОВНЫЕ');
+  const wanted = years.length ? years.map(Number) : [thisYear, thisYear + 1];
+  const out: (Similar & { date: number })[] = [];
+  for (const id of withTitleWord(bank, 'ОБЗОР')) {
+    if (!main.has(id) || hidden.has(id) || nonCurrent.has(id) || notInForce.has(id)) continue;
+    const title = bank.card(id).title.toUpperCase();
+    const span = /В (20\d\d)(?:\s*-\s*(20\d\d))? ГОД/.exec(title);
+    if (!/ОБЗОР: "ОСНОВНЫЕ ИЗМЕНЕНИЯ/.test(title) || !field.test(title) || !span) continue;
+    if (wanted.some((y) => y >= Number(span[1]) && y <= Number(span[2] ?? span[1]))) out.push({ bank, id, score: 100, date: dates[id] ?? 0 });
+  }
+  return out;
+}
+
+/** The act a draft became: the same name, a later day. */
+export function adoptedAs(law: Bank, title: string, day: number): number | undefined {
+  const name = /^\W*Проект[^"]*"(.{12,}?)"(?=\s*(?:\(|$))/s.exec(title)?.[1];
+  if (!name || !indexOf(law).searchable) return undefined;
+  const plain = (s: string): string => (s.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}|\d+/g) ?? []).filter((w) => !/^(?:ГОД|ГОДА|ГОДУ)$/.test(w)).join(' ');
+  const words = [...new Set(name.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{5,}/g) ?? [])].filter((w) => !OF_ANY_NAME.test(w)).slice(0, 8);
+  if (words.length < 2) return undefined;
+  const { dates, hidden, nonCurrent } = indexOf(law).requisites();
+  let ids: number[] | undefined;
+  for (const word of words) {
+    const having = withTitleWord(law, word);
+    ids = ids ? ids.filter((id) => having.has(id)) : [...having].filter((id) => (dates[id] ?? 0) >= day && !hidden.has(id) && !nonCurrent.has(id));
+    if (!ids.length) return undefined;
+  }
+  // "О внесении изменений в Налоговый кодекс" is the name of many laws: one act only is the one.
+  const same = ids!.filter((id) => plain(/"(.{12,}?)"(?=\s*(?:\(|$))/s.exec(law.card(id).title)?.[1] ?? '') === plain(name));
+  return same.length === 1 ? same[0] : undefined;
+}
+
 /** Words of the name of an act that tell nothing of its subject. */
 const OF_ANY_NAME = /^(?:УТВЕРЖДЕНИИ|УСТАНОВЛЕНИИ|НЕКОТОРЫХ|ВОПРОСАХ|ГОД|ГОДА|ГОДУ|ГОДЫ|ЯНВАРЯ|РОССИЙСКОЙ|ФЕДЕРАЦИИ|РОССИИ)$/;
 const AMENDS_ONE = /^\W*Об? (?:внесении|признании|отмене|изменени)/i;
@@ -366,25 +417,33 @@ export function namedByTitle(banks: Bank[], query: string, limit: number): Simil
   const years: string[] = text.match(YEAR) ?? [];
   const thisYear = new Date().getFullYear();
   const known = words.map(matcher);
-  const out: (Similar & { date: number })[] = [];
+  const out: (Similar & { date: number })[] = digests(banks, text, years, thisYear);
   for (const bank of banks) {
     const idx = indexOf(bank);
     if (!idx.searchable) continue;
     const { dates, hidden, nonCurrent, notInForce } = idx.requisites();
     const { scores } = titleScores(bank, words);
-    const best = [...scores].filter(([id, s]) => s.words > 1 && !hidden.has(id) && !nonCurrent.has(id)).sort((x, y) => y[1].score - x[1].score || (dates[y[0]] ?? 0) - (dates[x[0]] ?? 0)).slice(0, NAMES_READ);
-    for (const [id] of best) {
+    // The tables bear old days and are kept up to date: they are read besides the newest.
+    const tables = withTitleWord(bank, 'СПРАВОЧНАЯ');
+    const named = [...scores].filter(([id, s]) => s.words > 1 && !hidden.has(id) && !nonCurrent.has(id)).sort((x, y) => y[1].score - x[1].score || (dates[y[0]] ?? 0) - (dates[x[0]] ?? 0));
+    const best = new Set([...named.slice(0, NAMES_READ), ...named.filter(([id, s]) => tables.has(id) && s.words === words.length).slice(0, NAMES_READ)].map(([id]) => id));
+    for (const id of best) {
       const card = bank.card(id);
       // An act that waits for its day is the answer to a question about the next year.
-      if (card.statusCode !== NOT_YET && (notInForce.has(id) || card.statusCode !== IN_FORCE)) continue;
+      // The tables the editors keep have a status of their own.
+      const table = /^\W*Справочная информация/i.test(card.title);
+      if (!table && card.statusCode !== NOT_YET && (notInForce.has(id) || card.statusCode !== IN_FORCE)) continue;
       const title = card.title.replace(/\([^()]*\)/g, ' ');
       const name = /["<]([^"<>].*)[">]/s.exec(title)?.[1] ?? /:\s*(.+)$/s.exec(title)?.[1] ?? title;
       if (AMENDS_ONE.test(name)) continue;
       const own = [...new Set(name.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w) && !OF_ANY_NAME.test(w));
       const inTitle = known.filter((w) => own.some(w.fits)).length / known.length;
       const asked = own.filter((o) => known.some((w) => w.fits(o))).length / Math.max(1, own.length);
-      if (!(own.length > 1 && asked >= 0.8 && inTitle >= 0.5) && !(words.length > 2 && inTitle === 1 && asked >= 0.5)) continue;
-      const of: string[] = name.match(YEAR) ?? [];
+      // One word that is asked and missing, one that is there and not asked: "платных ветеринарных услуг" for "платных образовательных".
+      const same = own.length > 1 && asked >= 0.8 && inTitle >= 0.5 && (asked === 1 || inTitle === 1);
+      const begins = table && inTitle === 1 && own.slice(0, known.length).every((o) => known.some((w) => w.fits(o)));
+      if (!same && !begins && !(words.length > 2 && inTitle === 1 && asked >= 0.6)) continue;
+      const of: string[] = name.match(/(?<!\d)(?:19|20)\d\d(?!\d)/g) ?? [];
       if (of.length && !(years.length ? of.some((y) => years.includes(y)) : of.some((y) => Number(y) >= thisYear))) continue;
       out.push({ bank, id, score: Math.round((inTitle + asked) * 10) + (of.length && years.length ? 3 : 0), date: dates[id] ?? 0 });
     }
@@ -397,8 +456,9 @@ const NOT_YET = 3;
 const IN_FORCE = 2;
 
 export function similarTitles(banks: Bank[], query: string, limit: number): Similar[] {
-  const words = [...new Set(query.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w));
+  const words = [...new Set(query.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w) && !/^(?:ЗАКОН(?:А|Е|У|ОМ|Ы)?|ПРИНЯТ[А-Я]*)$/.test(w));
   if (words.length < 2) return [];
+  const known_ = words.map(matcher);
   const lately = packDate(new Date(Date.now() - OLD_YEARS * 365 * 86_400_000).toISOString().slice(0, 10));
   const lastYear = packDate(new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10));
   const found: Similar[] = [];
@@ -421,7 +481,13 @@ export function similarTitles(banks: Bank[], query: string, limit: number): Simi
   const top = (list: Similar[]): Similar[] => list.sort((x, y) => y.score - x.score).slice(0, READ);
   const best = top(guides);
   const known = new Set(best.map((s) => s.id));
-  best.push(...top(found).filter((s) => s.bank.name !== 'CJI' || !known.has(s.id)));
+  // Authors stand in parentheses at the end of a title: a surname like a word of the question is no likeness.
+  const byName = (s: Similar): boolean => {
+    const own = (s.bank.card(s.id).title ?? '').replace(/\([^()]*\)/g, ' ').toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [];
+    const legal = (w: string): string[] => LEGAL.find(([re]) => re.test(w))?.[1] ?? [];
+    return known_.filter((w, k) => own.some(w.fits) || legal(words[k]).some((l) => own.some(matcher(l).fits))).length > 1;
+  };
+  best.push(...top(found).filter((s) => (s.bank.name !== 'CJI' || !known.has(s.id)) && byName(s)));
   for (const s of best) {
     const title = s.bank.card(s.id).title ?? '';
     // A guide to the very situation before one more question.

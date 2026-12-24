@@ -1,4 +1,5 @@
 import type { Bank } from '../base/bank.js';
+import { indexOf } from './bankindex.js';
 import { IdSet, type IdFilter } from './idset.js';
 import { requisiteFilter, type RequisiteQuery } from './requisites.js';
 import { searchBank, type FormCount, type Hit, type Mode, type SearchRequest } from './search.js';
@@ -22,10 +23,14 @@ export interface BankJob {
   morphology: boolean;
   conditions: RequisiteQuery;
   keep: Keep;
+  /** Fields whose codes are counted over all documents found. */
+  tally?: readonly number[];
 }
 
 /** What one bank gives for a job. */
 export interface BankOutcome {
+  /** Documents with each code of the fields of `tally`, and with any of them. */
+  tally?: { counts: [number, number][]; any: number };
   total: number;
   /** The kept hits, best first. */
   hits: Hit[];
@@ -76,6 +81,7 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
       }),
     );
     const formsOf = (groups: FormCount[][][]): string[] => groups.flat(2).filter((f) => f.documents).map((f) => f.form);
+    if (!job.alternatives.length && job.tally) return tallied(bank, requests, job.tally, out);
     if (!job.alternatives.length) {
       const { total, hits, recent, groups, newestDate } = searchAny(bank, requests, job.keep);
       return { ...out, total, hits, recent, groups, newestDate, titleTotal: total, titleForms: formsOf(groups) };
@@ -99,7 +105,15 @@ export function runJob(bank: Bank, job: BankJob): BankOutcome {
     phrases: job.altPhrases[alt],
     filter,
   });
+  if (job.tally) return tallied(bank, (job.alternatives.length ? job.alternatives : [[]]).map((_, alt) => textRequest(alt)), job.tally, out);
   return { ...out, ...searchAny(bank, (job.alternatives.length ? job.alternatives : [[]]).map((_, alt) => textRequest(alt)), job.keep) };
+}
+
+/** Only the numbers: all documents found, and the codes they carry. */
+function tallied(bank: Bank, requests: SearchRequest[], fields: readonly number[], out: BankOutcome): BankOutcome {
+  const ids = new IdSet();
+  for (const r of requests) for (const id of searchBank(bank, { ...r, keep: { best: 0, newest: 0 }, collectIds: true }).ids!) ids.add(id);
+  return { ...out, total: ids.size, tally: ids.size ? indexOf(bank).tally(fields, ids) : { counts: [], any: 0 } };
 }
 
 type Found = Pick<BankOutcome, 'total' | 'hits' | 'recent' | 'groups' | 'closest' | 'withAllWords' | 'newestDate'>;

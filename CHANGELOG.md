@@ -81,10 +81,11 @@ write only significant changes, as a chat using the server would notice them, no
   brings `similar_questions` at once (`too_many_words`).
 - A date that does not exist, or one not written YYYY-MM-DD, is an error.
 - `references`: a query that is a list of references («ст. 9 Федерального закона от 06.12.2011 N 402-ФЗ; ст. 81 ТК РФ; …», up to 20) checks each: the act in force,
-  the place, its status, and a wrong date in the reference is named.
+  the place, its status. A wrong date, a name that belongs to another act and a number that several acts bear are pointed out («273-ФЗ»: about education or about corruption);
+  «ст. 81, 193 ТК РФ» are two references, an article the next edition adds is said to be coming, an item that is no act of the database does not stop the list.
 - `editions` tells what comes without a new edition: `to_come` (the editors' notes on changes to come) and `dated_in_text` (amounts the text itself
   sets for the next years, such as the fixed contributions of ст. 430 НК РФ for 2027).
-- Court decisions without a snippet come with `decision`, their result in one line; a search by `dispute` alone counts the results by outcome (`per_outcome`),
+- Court decisions without a snippet come with `decision`, what that very court decided, in a sentence or two; a search by `dispute`, `judge` or `party` counts the cases by every recorded outcome (`per_outcome`),
   and `outcome_note` says when only a few of the decisions have a recorded one. Bills come with their `stage`.
 - `acts_by_title`: the act, the reference table or the digest of changes that bears the name asked for («предельная величина базы страховых взносов 2027»), when thick books hide it.
 - Treaties whose application is suspended have a `validity_note`; reviews of court practice replaced by a newer edition are marked (`superseded`), with a link to it.
@@ -92,6 +93,13 @@ write only significant changes, as a chat using the server would notice them, no
 - `read what=find` looks in several documents by one call (`items`), e.g. how each decision treats ст. 333 ГК РФ.
 - `known_as` knows a dozen names in common use («антиколлекторский закон», «единое пособие», «семейная ипотека», «закон Яровой»); a word that hardly any document has
   («пришол», «вайлдберис») is named in `spelling_note`; `per_bank` counts the fifteen banks with the most hits.
+- A draft that has become law names the act (`adopted_as`): «предельная база взносов 2027» no longer looks as if nothing were adopted. When the rules an act approved are repealed and the act
+  itself is not («правила продажи»), `named_act` says so and gives the act to see instead.
+- «изменения в трудовом кодексе 2027» brings the digest of the changes of that year, «ключевая ставка» and «производственный календарь» the table; more everyday names of acts are known (ТН ВЭД, ОСАГО, прививки, командировки).
+- The group «последние изменения» holds all eight such databases, not one.
+- A `dispute` in everyday words («залив квартиры», «долг по расписке») that is no category names the nearest ones and the word none of them has.
+- `read what=find`: `context` leaves out the empty cells of tables, so that the row of a profession or a product comes whole; a year is found in the notes of the editors too («С 01.01.2027 …»).
+- An old answer that refers to no norm says so (`names_no_norm`); `date_from` and `date_to` hold for `similar_questions` too.
 - Of a book the changed norms of the place read are shown, not those of the whole book.
 
 ## 1.4.2 (2026-12-23)

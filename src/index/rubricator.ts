@@ -104,6 +104,22 @@ export function looserTexts(text: string): string[] {
   return [begin(0), begin(4)];
 }
 
+/** Rubrics that hold the most telling of the words, when none holds them all, and the words no rubric has. */
+export function withMostWords(rubrics: Map<number, Rubric>, text: string): { rubrics: Rubric[]; unknown: string[] } {
+  if (/["«*]/.test(text)) return { rubrics: [], unknown: [] };
+  const legal = text.replace(/(?:долг\p{L}*\s+)?по расписк\p{L}*|расписк\p{L}*/iu, 'долг договор займа').replace(/водительск\p{L}*\s+прав\p{L}*/iu, 'право управления транспортным');
+  const words = [...new Set(legal.match(/\p{L}{4,}/gu) ?? [])].filter((w) => !/^(?:между|физическ\p{L}+|лица\p{L}*|дело|спор)$/iu.test(w));
+  const scores = new Map<Rubric, number>();
+  const unknown: string[] = [];
+  for (const w of words) {
+    const has = findRubrics(rubrics, w);
+    if (!has.length) unknown.push(w);
+    for (const r of has) scores.set(r, (scores.get(r) ?? 0) + Math.log(rubrics.size / has.length));
+  }
+  const best = Math.max(0, ...scores.values());
+  return { rubrics: [...scores].filter(([, s]) => s >= best * 0.95).map(([r]) => r), unknown };
+}
+
 /**
  * Rubrics whose path holds every word of `text`, in any inflected form, so that a rubric brings all below it.
  * A trailing `*` matches any ending; a dotted number ("3.12.4") is the number of a rubric. In the order of the tree.

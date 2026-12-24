@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Base } from '../base/base.js';
-import { FACET_FIELDS, findRubrics, inOneName, parseRubricator, sameSense, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
+import { FACET_FIELDS, findRubrics, inOneName, withMostWords, parseRubricator, sameSense, rubricatorOf, type Facet, type Rubric } from '../index/rubricator.js';
 import { indexOf } from '../search/bankindex.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -28,6 +28,14 @@ test('words are looked for in the whole path, in any form; a number brings what 
   assert.deepEqual(found('"поставка" неустойка'), [1], 'a quoted name is the whole name');
   assert.deepEqual(found('Поставка > «О неустойке»'), [1, 3]);
   assert.deepEqual(found('дела по фз "о поставке"'), [4], 'quotes inside a copied name');
+});
+
+test('everyday words that no category holds together bring the nearest ones', () => {
+  const rubrics = tree(['Вред имуществу', 'О возмещении вреда, причиненного заливом'], ['Заем', 'О взыскании долга по договору займа'], ['Перевод долга'], ['Поставка']);
+  const near = (text: string): number[] => withMostWords(rubrics, text).rubrics.map((r) => r.code);
+  assert.deepEqual(near('залив квартиры'), [0]);
+  assert.deepEqual(near('долг по расписке'), [1]);
+  assert.deepEqual(withMostWords(rubrics, 'залив квартиры').unknown, ['квартиры']);
 });
 
 test('a file that is not a rubricator is refused', () => {

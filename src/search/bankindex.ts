@@ -297,6 +297,20 @@ export class BankIndex {
     return out;
   }
 
+  /** Of these documents: how many carry each code of the fields, and how many any of them. */
+  tally(fields: readonly number[], ids: IdSet): { counts: [number, number][]; any: number } {
+    const counts = new Map<number, number>();
+    const any = new IdSet();
+    for (const p of this.codePostings(fields)) {
+      for (const id of p.ids) {
+        if (!ids.has(id)) continue;
+        counts.set(p.code, (counts.get(p.code) ?? 0) + 1);
+        any.add(id);
+      }
+    }
+    return { counts: [...counts], any: any.size };
+  }
+
   /** Number of documents of every code of the fields. */
   codeCounts(fields: readonly number[]): Map<number, number> {
     const out = new Map<number, number>();

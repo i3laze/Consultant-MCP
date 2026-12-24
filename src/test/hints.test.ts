@@ -100,5 +100,8 @@ test('of a book only the norms of the place read', { skip: !law || !base!.bank('
 test('everyday names of laws the database does not know', () => {
   assert.match(everydayActs('Антиколлекторский закон')[0], /230-ФЗ/);
   assert.match(everydayActs('как получить единое пособие на ребенка')[0], /N 2330/);
-  for (const q of ['пособие по безработице', 'единовременное пособие при рождении', 'ипотека для семьи', 'закон о рекламе']) assert.deepEqual(everydayActs(q), [], q);
+  assert.match(everydayActs('код ТН ВЭД ЕАЭС')[0], /N 80/);
+  assert.match(everydayActs('календарь прививок')[0], /1122н/);
+  assert.match(everydayActs('единое пособие на ребенка')[0], /N 2330/);
+  for (const q of ['деттяр', 'единое пособие по безработице', 'антиколлекторское агентство', 'пособие по безработице', 'единовременное пособие при рождении', 'ипотека для семьи', 'закон о рекламе']) assert.deepEqual(everydayActs(q), [], q);
 });

@@ -105,6 +105,16 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - Fewer results, or titles of results among `similar_questions`, for a sentence in everyday words - iteration 3, citizen. When the words stand far apart cannot be
   told from a good answer by their distance alone; `similar_questions` stand before the results.
 - The norms in force a consultation rests on beside each `similar_questions` - iteration 3, citizen. `links` direction=outgoing gives them; the changed ones are shown.
+- Several numbers in one `read what=article` - iteration 4, work. `fragments` takes several places, a list of references gives their paragraphs.
+- The whole row of a table in `find` - iteration 4, work. The files have no marks of rows; `context` counts paragraphs with text and goes up to 20.
+- Paragraph numbers in `read what=text` - iteration 4, work; f386. They would lengthen every answer.
+- The plain form Н-1 before Н-1Е, «акт Н-1 форма» - iteration 4, work. All of them are listed.
+- Links to a chapter heading of an act without articles counted with its points - iteration 4, changes. Points are cited by themselves; `counted` says so.
+- A rule within the text that ends with a year («в 2026 - 2027 гг.») among the changes to come - iteration 4, changes. `dated_in_text` names the article.
+- A treaty before its protocols, ratification laws and decrees in a search by title - iteration 4, finding. `kind` narrows it; `named_act` gives the treaty by its full name.
+- «садик» without the surname Садиков, number «1» without annexes numbered 1 - iteration 4, finding. The words and numbers of the files are searched as they are.
+- `forms` for a refund for a children's club, or for the title of a treaty - iteration 4, finding. `forms_note` tells to check that the form fits.
+- `similar_questions` when only consultations are searched - iteration 4, finding. The results are the consultations then.
 - Folded copies counted in `limit` - iteration 3, court. `showing` and the offset go by documents, or the next page would repeat some.
 - A mark on a consultation when only another part of the article it links to has changed, or when it names an article without a link - 6511. Built in
   1.5.0 for the linked paragraph and for an article linked as a whole (23 of 33 changed ones among 150 answers); the rest would mark too much.

@@ -82,6 +82,8 @@ export class NormChecker {
   private readonly ends = new Map<string, { id: number; last: string; reason: string | null } | null>();
   private readonly deadline: number;
   private readonly law: Bank | undefined;
+  /** Norms the last consultation refers to, by links. */
+  looked = 0;
   /** Whether the time was over before all links of the last consultation were looked at. */
   ranOut = false;
 
@@ -100,6 +102,9 @@ export class NormChecker {
     const day = bank.card(id).date;
     if (!law || law.problem() || !day) return [];
     const out = new Map<string, ChangedNorm>();
+    /** How far from the middle of the place asked about a norm is referred to. */
+    const away = new Map<string, number>();
+    const middle = within ? (within[0] + within[1]) / 2 : 0;
     const seen = new Set<string>();
     for (const link of outgoingLinks(this.base, bank, id, { resolve: true })) {
       if (seen.size >= MOST_LINKS) break;
@@ -112,13 +117,19 @@ export class NormChecker {
       const key = `${link.targetId}#${link.targetLabel}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const far = Math.abs((link.paragraph ?? middle) - middle);
+      const note = (k: string): void => void away.set(k, Math.min(far, away.get(k) ?? far));
       const ended = this.endedSince(link.targetId, day);
       if (ended && !out.has(`${ended.id}`)) out.set(`${ended.id}`, { bank: law, id: ended.id, article: '', paragraph: 0, label: link.targetLabel, amended: '', ended });
-      if (ended) continue;
+      if (ended) {
+        note(`${ended.id}`);
+        continue;
+      }
       const now = this.edition(link.targetId);
       const place = now && this.article(now, link.targetLabel);
       const lost = now && this.lost(link.targetId, link.targetLabel, day, now);
       if (lost) {
+        note(`${now.id}#${lost.number}`);
         const old = out.get(`${now.id}#${lost.number}`);
         if (!old || (lost.gone === 'article' && old.gone !== 'article')) out.set(`${now.id}#${lost.number}`, { bank: law, id: now.id, article: `Статья ${lost.number}`, paragraph: lost.at, label: link.targetLabel, amended: '', gone: lost.gone });
         continue;
@@ -131,11 +142,15 @@ export class NormChecker {
       const before = this.edition(link.targetId, day);
       const amended = noted > day || (before && noted > this.noted(before, link.targetLabel)) ? noted : '';
       if (known && !amended) continue;
+      note(`${now.id}#${place.number}`);
       out.set(`${now.id}#${place.number}`, { bank: law, id: now.id, article: `Статья ${place.number}`, paragraph: place.at, label: link.targetLabel, amended });
     }
+    this.looked = seen.size;
     // What is no longer in force goes first.
     const rank = (n: ChangedNorm): number => (n.ended || n.gone === 'article' ? 0 : 1);
-    return [...out.values()].sort((a, b) => rank(a) - rank(b));
+    if (!within) return [...out.values()].sort((a, b) => rank(a) - rank(b));
+    // Of a place in a book the norms of that very paragraph go first.
+    return [...out].sort(([k, a], [m, b]) => (away.get(k) ?? 0) - (away.get(m) ?? 0) || rank(a) - rank(b)).map(([, n]) => n);
   }
 
   /** A place the act had on the day and has no more: the whole article repealed, or the paragraph taken out of it. */

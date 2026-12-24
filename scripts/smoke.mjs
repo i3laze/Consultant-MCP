@@ -219,6 +219,17 @@ await call('search', { title: 'образец договор подряда', li
 await call('search', { query: 'срок подачи искового заявления', banks: ['LAW', 'PAP'], limit: 1 }, (t) => !t.includes('"forms"'));
 // A list of references is checked one by one, a wrong date is named; amounts of years to come within the text.
 await call('search', { query: 'ст. 9 Федерального закона от 06.12.2012 N 402-ФЗ; ст. 81 ТК РФ' }, (t) => t.includes('"references"') && t.includes('WRONG DATE') && t.includes('Статья 81'));
+// An item that is no act of the database does not turn the list off; two articles of one act; the number of one act with the name of another.
+await call('search', { query: 'Ссылки:\nст. 99 и 152 ТК РФ;\nГОСТ Р 7.0.97-2016;\nот 27.07.2006 N 153-ФЗ «О персональных данных»;\n273-ФЗ' }, (t) => ['"not_found"', 'Статья 99', 'Статья 152', '"name_differs"', '"same_number"'].every((s) => t.includes(s)));
+await call('search', { query: 'увольнение по ст. 81 ТК РФ; восстановление на работе', banks: ['LAW'], limit: 1 }, (t) => !t.includes('"references"'));
+// Rules repealed inside an act that stays in force; a draft and the act it became; the tables and digests of the editors.
+await call('search', { query: 'правила продажи', banks: ['LAW'], limit: 1 }, (t) => t.includes('"repealed_rules"') && t.includes('"see_instead"'));
+await call('search', { query: 'предельная величина базы взносов 2027', banks: ['PNPA', 'LAW'], limit: 3 }, (t) => t.includes('"adopted_as"'));
+await call('search', { query: 'ключевая ставка', banks: ['LAW'], limit: 1 }, (t) => t.includes('Справочная информация'));
+await call('search', { query: 'изменения трудовой кодекс 2027', banks: ['LAW'], limit: 1 }, (t) => t.includes('Основные изменения в трудовом'));
+// How the cases of a category ended, every kind of result; what the court itself decided.
+await call('search', { dispute: 'увольнение за прогул', banks: ['KSOJ002'], limit: 2 }, (t) => t.includes('"per_outcome"') && t.includes('"decision"'));
+await call('read', { what: 'find', bank: 'LAW', id: 541289, contains: ['2027'], limit: 1 }, (t, r) => r.isError || t.includes('in_editors_notes'));
 await call('search', { query: 'проводки недостача', banks: ['проводки'], limit: 1 }, (t) => t.includes('"KOR"'));
 await call('search', { query: 'сл*во' }, isError);
 await call('search', {}, isError);
