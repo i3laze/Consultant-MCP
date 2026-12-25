@@ -263,6 +263,28 @@ await inLaw('ст. 224 НК в редакции ФЗ от 12.07.2024 N 176-ФЗ'
 await inLaw('ст. 178 ТК РФ в редакции ФЗ от 13.07.2020 N 210-ФЗ', (a) => a.edition_with_the_change.id === 357134);
 await inLaw('ст. 81 ТК РФ на 01.05.2027', (a) => a.edition_on_the_date.id === 540439);
 await inLaw('ст. 81 ТК РФ в марте 2019', (a) => a.edition_on_the_date.id === 314838);
+// The law that made the edition by its number, not by its day alone; an article that was not there yet.
+await inLaw('ст. 134 Закона о банкротстве в редакции ФЗ от 30.12.2008 N 306-ФЗ', (a) => a.edition_with_the_change.id === 83539);
+await inLaw('ст. 193 ТК РФ в редакции Федерального закона N 90-ФЗ', (a) => a.edition_with_the_change.id === 61477);
+await inLaw('ст. 193 ТК РФ в редакции ФЗ от 30.06.2006 N 91-ФЗ', (a) => a.edition_with_another_change.id === 61477 && /N 90-ФЗ/.test(a.note) && !a.edition_with_the_change);
+await inLaw('ст. 20.3.3 КоАП РФ в марте 2019', (a) => /had no article 20\.3\.3: it was added by .*N 31-ФЗ/.test(a.note) && !a.edition_on_the_date);
+await inLaw('ст. 13.15 КоАП РФ в марте 2019', (a) => a.edition_on_the_date.id === 317659 && a.edition_at_the_end_of_the_month.id === 320559);
+await inLaw('постановление Конституционного Суда 41-П', (a) => a.acts.length > 5 && a.acts[0].id === 537317);
+await inLaw('41-П Конституционный Суд 2021', (a) => a.id === 396319 && !a.note);
+await call('search', { query: 'законопроект 9999999-8' }, (t) => /No bill N 9999999-8/.test(JSON.parse(t).bill_note));
+await call('search', { query: '33-1234/2022', limit: 1 }, (t) => /every region/.test(JSON.parse(t).number_note));
+await call('search', { query: '33-1234/2022 залив квартиры', legal_query: 'решение суда возмещение ущерба залив', limit: 1 }, (t) => t.includes('"case'));
+// Authorities by the names people use.
+for (const [authority, bank] of [['Правительство Московской области', 'MOB'], ['Мосгордума', 'MLAW'], ['ЦБ РФ', 'LAW'], ['Соцфонд', 'LAW']]) await call('search', { authority, banks: [bank], limit: 1 }, (t) => JSON.parse(t).total > 100);
+await call('search', { authority: 'Минестерство финансов', limit: 1 }, (t) => /Минфин России/.test(JSON.parse(t).authority_note));
+await call('vocabulary', { field: 'authority', text: 'финансов' }, (t) => JSON.parse(t).bank === 'LAW' && t.includes('Минфин России'));
+for (const query of ['ключевая ставка Банка России на 15.03.2022', 'какая сегодня ставка ЦБ']) await call('search', { query, banks: ['LAW'], limit: 1 }, (t) => JSON.parse(t).acts_by_title?.[0]?.id === 12453);
+// Building rules beside the acts; the act that lacks a word of the question; a policy paper is no norm.
+await call('search', { legal_query: 'толщина стяжки пола' }, (t) => JSON.parse(t).standards.results.some((r) => /СП 29\.13330/.test(r.link ?? r.title)) && !t.includes('"devoted"'));
+await call('search', { legal_query: 'тишина и покой граждан Московская область ночное время' }, (t) => { const a = JSON.parse(t); return !!a.acts_note && a.with_fewer_words.results[0].id === 337312; });
+await call('search', { query: 'лимит доходов УСН НДС', legal_query: 'упрощенная система налогообложения снижение порога доходов НДС', banks: ['LAW'], limit: 3 }, (t) => /no norm/.test(JSON.parse(t).by_legal_query.reference_note));
+await call('read', { bank: 'STR', id: 34820, what: 'text', from_paragraph: 270, max_chars: 900 }, (t) => t.includes('марша пандуса до {рисунок} при длине') && t.includes('"pictures"'));
+await call('search', { query: 'сколько дней отпуск в Беларуси', banks: ['LAW'], limit: 1 }, (t) => { const a = JSON.parse(t); return a.database !== undefined || /Belarus is not here/.test(a.scope_note ?? ''); });
 await inLaw('ст. 105 УК РФ в первоначальной редакции', (a) => a.original_edition.id === 10699);
 await inLaw('ст. 105 УК на 01.06.1995', (a) => /did not exist/.test(a.note));
 await inLaw('ст. 105 УК на 31.02.2020', (a) => /no such day/.test(a.note));

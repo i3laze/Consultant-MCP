@@ -9,6 +9,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
   of other banks; DT4 179 beginnings of annexes; 117, 124, 144 layout. Not explained: 22, 45, 55, 58, 88, 91 and the binary sections 0, 1, 100, 110, 191, 216, 255.
 - A PDF whose table has no ruling lines may have its rows torn (PNPA 4279), and some lines with spaced letters stay so (PNPA 100682, file 2) - 642a.
 
+- The act is right and the paragraph shown is of another article in about a quarter of new questions put in the words of the law (115-ФЗ, days of a stay without a visa: 7.1 for art. 5;
+  400-ФЗ, age of a pension: art. 33 for art. 8). `see_also_article` helps in a few. The words of the rule itself are often others than those of the question.
+
 - Morphology is an ending model (src/search/morph.ts). It joins fleeting о/е in -ок/-ек/-ец and -ем after a vowel, and in -ень (перечень / перечня);
   sixteen common nouns (день / дня, мать, пеня, брат) have their forms listed (PARADIGMS), other alternations are not joined. The native program takes its forms from a library built into it (libmorph, in vr402502.res);
   no file of the installation lists them. The native program also joins derived words
@@ -69,7 +72,9 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 
 - Rates of a table with its cells out of place when the count of years and values differs: only a warning, never a guess of the rows.
 - A note at a table that has its years as rows in one column and the rates in the next (MOB 442330): the order is whole, the pairs can be counted.
-- An act that lacks the words of `legal_query` («ночное время», 230-ФЗ says «с 22 до 8 часов»): not found by them, `acts_note` says that the act may be missing.
+- An act that lacks two or more words of `legal_query`, amounts apart: `with_fewer_words` leaves out one at a time, `acts_note` says that the act may be missing.
+- Only acts in force when `banks` is given as STR - iteration 9. The description says that chosen banks are searched as they are.
+- The number of a contract that is also that of a real bill («договор N 639663-8») - iteration 9. The bill is shown apart, the other results stay.
 - «Дрон» as «беспилотное воздушное судно» in `words_in_law`: no act says so; `of` marks the definition as one of a guide, the wording is for `legal_query`.
 - Articles of laws whose headings are close to an everyday question (`articles_to_check`, NX3 field 243) - d4de. Built and taken out before the
   release: on 27 questions of an agent the right article was in 4 of 10 lists, in 1 of 4 with stricter rules. Questions close to the

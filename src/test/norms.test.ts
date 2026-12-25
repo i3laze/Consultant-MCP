@@ -41,6 +41,13 @@ test('an article called by the words raises its law, most of the words being eno
   assert.ok(whole.scores.get(2)! > whole.scores.get(1)!);
 });
 
+test('changes of a standard and lists of prices stand below the rules; a law with "тер" in its name is no price list', () => {
+  const of = (title: string) => titleScore(title, [['ПОЛА', 'ПОЛЫ'], ['ТОЛЩИНА']]);
+  assert.ok(of('"СП 29.13330.2011. Свод правил. Полы"').score > of('"Изменение N 3 к СП 29.13330.2011 "СП 29.13330.2011. Полы"').score);
+  assert.ok(of('Приказ Минстроя России от 17.11.2022 N 969/пр "О формировании классификатора строительных ресурсов"').score < 0);
+  assert.ok(of('Федеральный закон от 07.08.2001 N 115-ФЗ "О противодействии финансированию терроризма"').score >= 0);
+});
+
 test('the name of an act is taken without its number and what else it changes', () => {
   assert.equal(nameOf('Федеральный закон от 27.12.2018 N 498-ФЗ (ред. от 31.07.2025) "Об ответственном обращении с животными и о внесении изменений в отдельные законодательные акты"'), 'Об ответственном обращении с животными');
   assert.ok(titleScore(TITLES[3], forms).score < titleScore(TITLES[1], forms).score);

@@ -144,10 +144,16 @@ const CHAPTER = /^\s*(?:Глава|Раздел|§|[IVXLC]+\.)\s*\S/u;
 const NAMES_ACTS = /^\s*\((?:.{0,30}в ред\.|.{0,30}введен)|(?:закон|постановлени|приказ)\p{L}*\s[^.;]{0,120}?от \d\d?[. ]\S+ (?:\d{4} года |\d{4} г\. )?N/iu;
 /** "1. Утвердить прилагаемые Правила ...": the rules themselves are below. */
 const APPROVES = /^\s*(?:\d+\.\s*)?(?:Утвердить|Признать утратившими?|Установить, что)/iu;
+/** "Статья 37. ... прибывших до вступления в силу настоящего Федерального закона": for those of that time only. */
+const OF_THE_PAST = /(?:до|со) (?:дня )?вступления в силу настоящ|переходн\p{L}+ положени/iu;
+/** "ГОСТ 12.1.004-91 Пожарная безопасность. ...": a line of the list of references. */
+const REFERENCE = /^\s*(?:ГОСТ|СП|СНиП|СанПиН)(?: Р| IEC| ISO| EN)* \d[\d.\/-]*\*?(?= )/u;
+/** How much more of the words the heading of another article has to hold than that of the article shown. */
+const CALLED_BETTER = 0.05;
 /** Occurrences of a word looked at in one paragraph. */
 const PLACES = 12;
 /** Share of the words in the heading of an article worth naming beside the paragraph shown. */
-const CALLED_SO = 0.45;
+const CALLED_SO = 0.5;
 const HEADING_CHARS = 200;
 
 /**
@@ -162,6 +168,8 @@ export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], c
   const total = weights.reduce((a, b) => a + b, 0);
   let [article, chapter] = [new Set<number>(), new Set<number>()];
   const found: { i: number; score: number; close: number; at: number; p: string; within: number }[] = [];
+  let past = false;
+  const headingShare = new Map<number, number>();
   let i = -1;
   let named: boolean = false;
   let within = -1;
@@ -194,6 +202,8 @@ export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], c
     });
     if (heading) {
       within = i;
+      past = OF_THE_PAST.test(p);
+      headingShare.set(i, weight / total);
       // Of two headings with the same words the shorter one is about them.
       const share = weight / total;
       if (share >= CALLED_SO && (!called || share > called.share || (share === called.share && p.length < called.text.length))) called = { paragraph: i, text: p.trim(), share };
@@ -203,12 +213,16 @@ export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], c
     let score = weight + above * 0.5 + (own.size > 1 ? 1 / (1 + width / 150) : 0);
     if (heading) score += total * 0.5 * ((weight + above * 0.5) / total) ** 3;
     if (NAMES_ACTS.test(p)) score -= 1.5;
+    else if (REFERENCE.test(p)) score -= 1.5;
     else if (APPROVES.test(p)) score -= 0.7;
+    if (past) score -= 1.5;
     found.push({ i, score, close: weight / total, at: from, p, within });
   }
   found.sort((a, b) => b.score - a.score || a.i - b.i);
   const shown = found.slice(0, count);
-  const other = called && !shown.some((f) => f.within === called!.paragraph) ? { paragraph: called.paragraph, text: called.text.slice(0, HEADING_CHARS) } : undefined;
+  // The paragraph shown may stand under as good a heading: then the other one is noise.
+  const ownShare = headingShare.get(shown[0]?.within) ?? 0;
+  const other = called && called.share >= ownShare + CALLED_BETTER && !shown.some((f) => f.within === called!.paragraph) ? { paragraph: called.paragraph, text: called.text.slice(0, HEADING_CHARS) } : undefined;
   return shown.map(({ i, at, p, close }, k) => ({ paragraph: i, text: windowAt(p, at, maxChars), close, ...(other && !k ? { other } : {}) }));
 }
 

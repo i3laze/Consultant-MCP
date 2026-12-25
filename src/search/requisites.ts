@@ -174,6 +174,33 @@ export const asksOneMagistrate = (text: string): boolean => {
   return isMagistrate(words) && words.some((w) => !/^(?:МИРОВ|СУДЬ)/.test(w));
 };
 
+/** What people call an authority, and what the cards have: compared with whole requests only. */
+const CALLED: [RegExp, string][] = [
+  [/^(?:ЦБ|ЦЕНТРОБАНК|ЦЕНТРАЛЬНЫЙ БАНК)(?: РФ| РОССИИ)?$/, 'БАНК РОССИИ'],
+  [/^(?:СОЦФОНД|СОЦИАЛЬНЫЙ ФОНД)(?: РФ| РОССИИ)?$/, 'СФР'],
+  [/^(?:МОСГОРДУМА|МГД)$/, 'МОСКОВСКАЯ ГОРОДСКАЯ ДУМА'],
+  [/^МОСОБЛДУМА$/, 'МОСКОВСКАЯ ОБЛАСТНАЯ ДУМА'],
+  [/^(?:ГОСДУМА|ГОСУДАРСТВЕННАЯ ДУМА)(?: РФ| РОССИИ)?$/, 'ГД ФС РФ'],
+  [/^СОВФЕД$/, 'СОВЕТ ФЕДЕРАЦИИ'],
+  [/^(?:КС|КОНСТИТУЦИОННЫЙ СУД)(?: РФ| РОССИИ)?$/, 'КОНСТИТУЦИОННЫЙ СУД'],
+  [/^(?:ВС|ВЕРХОВНЫЙ СУД)(?: РФ| РОССИИ)?$/, 'ВЕРХОВНЫЙ СУД РФ'],
+  [/^НАЛОГОВАЯ(?: СЛУЖБА| ИНСПЕКЦИЯ)?$/, 'ФНС РОССИИ'],
+  [/^МВД$/, 'МВД РОССИИ'],
+];
+/** An authority as the cards may write it: «область» is «обл.» there, «Минфин РФ» is «Минфин России». */
+export function authorityForms(text: string): string[] {
+  const own = fold(text.replace(/[«»"]/g, ' '));
+  const called = CALLED.find(([re]) => re.test(own))?.[1];
+  const forms = new Set([fold(text), own, ...(called ? [called] : [])]);
+  for (const f of [...forms]) forms.add(f.replace(/(?<![А-Я])ОБЛАСТ(?:Ь|И)(?![А-Я])/g, 'ОБЛ.').replace(/(?<![А-Я])ГОРОДА (?=[А-Я])/g, 'Г. '));
+  for (const f of [...forms]) {
+    if (/(?<![А-Я])(?:ГОРОДА |Г\. ?)МОСКВЫ$/.test(f)) forms.add(f.replace(/(?:ГОРОДА |Г\. ?)МОСКВЫ$/, 'МОСКВЫ'));
+    const country = / (?:РФ|РОССИИ|РОССИЙСКОЙ ФЕДЕРАЦИИ)$/;
+    if (country.test(f)) for (const c of ['РФ', 'РОССИИ', 'РОССИЙСКОЙ ФЕДЕРАЦИИ']) forms.add(f.replace(country, ` ${c}`));
+  }
+  return [...forms].filter(Boolean);
+}
+
 /** ISO date -> the database's packed form (see format/dates.ts). */
 export function packDate(iso: string): number {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -201,7 +228,10 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
   if (q.judge) for (const test of judgeTests(q.judge)) sets.push(idx.idsWhere('judge', test));
   if (q.firstCourt) sets.push(idx.idsWhere('first_court', courtTest(q.firstCourt)));
   if (q.kind) byValue('kind', q.kind, false);
-  if (q.authority) byValue('authority', q.authority, false);
+  if (q.authority) {
+    const forms = authorityForms(q.authority);
+    sets.push(idx.idsWhere('authority', (v) => forms.some((f) => v.includes(f))));
+  }
 
   for (const c of q.codes ?? []) {
     const ids = idx.codeIds(c.fields, c.codes);
@@ -229,14 +259,14 @@ export function requisiteFilter(bank: Bank, q: RequisiteQuery): IdFilter | undef
 
 /** Values of a requisite containing `part`, most used first: lets a caller discover exact names. */
 export function listValues(bank: Bank, field: RequisiteField, part: string, limit: number): { value: string; documents: number }[] {
-  const needle = fold(part);
+  const needles = field === 'authority' && part ? authorityForms(part) : [fold(part)];
   const index = indexOf(bank);
   // The index has the judges and courts of the decisions the program never lists too.
   const { hidden } = index.requisites();
   const documents = (ids: number[]): number => (field === 'judge' || field === 'first_court' ? ids.reduce((n, id) => (hidden.has(id) ? n : n + 1), 0) : ids.length);
   return index
     .values(field)
-    .filter((v) => v.folded.includes(needle))
+    .filter((v) => needles.some((n) => v.folded.includes(n)))
     .map((v) => ({ value: v.value, documents: documents(v.ids) }))
     .filter((v) => v.documents > 0)
     .sort((a, b) => b.documents - a.documents)
