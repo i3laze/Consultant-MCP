@@ -1,3 +1,4 @@
+import { isMainThread } from 'node:worker_threads';
 import * as zlib from 'node:zlib';
 import { DataFile } from './file.js';
 import { dig, findAll, HEADER } from './records.js';
@@ -7,7 +8,7 @@ import { loadBlob, saveBlob } from '../index/tablecache.js';
 const DT_HEADER = 10210;
 const MAX_DIRECTORY = 256 * 1024 * 1024;
 /** Unpacked parts of tables kept at once, across every bank: 64 KB each. */
-const CACHED_STREAMS = 64;
+const CACHED_STREAMS = isMainThread ? 256 : 64;
 /** Tables up to this size together (most banks) stay unpacked in memory: a lookup then reads nothing. */
 const KEEP_UNPACKED = 4 * 1024 * 1024;
 

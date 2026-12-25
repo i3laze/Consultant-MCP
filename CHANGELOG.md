@@ -11,9 +11,12 @@ write only significant changes, as a chat using the server would notice them, no
   Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`: the act or article called by these words first, with that very article as the paragraph;
   laws and decrees above orders, orders for one agency or trade, letters and rulings below the general rules, no calendars or digests. The paragraph shown is the one where most of the words stand together; `see_also_article` names another article of the act that is called by them.
   Standards and building rules (ГОСТ, СП, СНиП) are searched too: among the acts when the words are about building, otherwise the best two come apart in `standards`. `acts_note` says when the first acts do not seem to be on the subject
-  or the query is a word or two; `with_fewer_words` then has the acts that lack an amount or one of its words (the law on silence in Moscow region does not say «ночное время»). Given alone, `legal_query` searches the acts in force only.
+  or the query is a word or two, or when consultations on similar questions rest on other acts; `with_fewer_words` then has the acts that lack an amount or one of its words (the law on silence in Moscow region does not say «ночное время»). Given alone, `legal_query` searches the acts in force only.
   Acts of Moscow, its region and Saint Petersburg are searched too when the region is named («в Подмосковье», «в Питере»); `searched` says what was. A list of references in it is checked one by one.
   `law_hint` asks for `legal_query` when no rule in force is among the first results, also for a question of one or two words («алименты», «НДС ставка»).
+- `acts_cited`: the acts in force that consultations on similar questions refer to, with links to the very articles. It does not depend on the wording of `legal_query`: «увольнение» for a question about leaving in the trial period
+  still leads to article 71 of the Labour Code. When the act found is one of them and its paragraph is of another article, `see_also_article` names the article they refer to.
+- When `query` and `legal_query` name different regions, the acts of both are searched and `searched` warns of it.
 - `words_in_law`: what an act in force means by an everyday word of the query («дрон», «майнинг», «спам»), from the dictionary of terms; laws and decrees first, and `of` marks a definition of another document.
 - The number of a case as the query finds the case, however it is written («А41-74275/24», «решение по делу А60-6293/2023», «49-КГ21-1-К6», «Ф05-6972/2019», «305-ES19-16064», a УИД); among other words it brings
   the documents of the case in `case`, several numbers in `cases`. `case_note` says that a case is not in the database. A number without its ending («5-КГ23-12» for «5-КГ23-12-К2») finds the case with a `remark`,
@@ -29,6 +32,7 @@ write only significant changes, as a chat using the server would notice them, no
   `vocabulary` without `bank` looks for authorities and kinds in the bank of the acts.
 - `{рисунок}` in a text marks a number or a formula that is a picture in the database («уклон не более {рисунок}»): before, it was missing without a trace.
 - A question about Belarus with the database of Russia only, or one in English, is told so (`scope_note`).
+- «115-ФЗ ст. 13.3»: of the laws with this number the one that has the article; «424-ФЗ» finds the law that is no mere amendment.
 - «Какая сейчас ключевая ставка», «ставка ЦБ на 15.03.2022»: the table of the rate, kept up to date, is in `acts_by_title`.
 - `authority_note` no longer offers names of persons for a ministry and sends to the bank QUEST for its letters; a `dispute` that is only the name of a whole section has a `note`.
 - `read what=text` has the number of every tenth paragraph; `editions` says when the act was not in force yet on the day and when it has one edition only.

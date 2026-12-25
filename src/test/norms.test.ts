@@ -41,6 +41,11 @@ test('an article called by the words raises its law, most of the words being eno
   assert.ok(whole.scores.get(2)! > whole.scores.get(1)!);
 });
 
+test('rules for everybody before the agreement of one trade', () => {
+  const of = (title: string) => titleScore(title, [['МИКРОКЛИМАТА'], ['УСЛОВИЙ']]).score;
+  assert.ok(of('"Отраслевое соглашение по авиационной промышленности на 2026 - 2028 годы"') < of('Постановление Главного государственного санитарного врача РФ от 28.01.2021 N 2 "Об утверждении санитарных правил и норм СанПиН 1.2.3685-21"'));
+});
+
 test('changes of a standard and lists of prices stand below the rules; a law with "тер" in its name is no price list', () => {
   const of = (title: string) => titleScore(title, [['ПОЛА', 'ПОЛЫ'], ['ТОЛЩИНА']]);
   assert.ok(of('"СП 29.13330.2011. Свод правил. Полы"').score > of('"Изменение N 3 к СП 29.13330.2011 "СП 29.13330.2011. Полы"').score);
@@ -77,7 +82,16 @@ test('the words of a chapter count for the articles in it, and an article called
   ];
   const groups = [['ВАХТОВЫЙ', 'ВАХТОВЫМ', 'ВАХТОВОМ'], ['МЕТОД', 'МЕТОДОМ', 'МЕТОДЕ'], ['ПРОДОЛЖИТЕЛЬНОСТЬ'], ['ВАХТЫ']];
   assert.equal(ruleSnippets(chapter, groups, 1)[0].paragraph, 1);
-  const rule = ['Статья 5. Сроки', 'Выдача разрешения на стройку не требуется при ремонте.', 'Статья 51. Разрешение на стройку'];
-  const [best] = ruleSnippets(rule, [['ВЫДАЧА'], ['РАЗРЕШЕНИЯ', 'РАЗРЕШЕНИЕ'], ['СТРОЙКУ'], ['ТРЕБУЕТСЯ']], 1);
+  const rule = ['Статья 5. Сроки', 'Выдача разрешения на стройку не требуется при ремонте.', 'Статья 51. Выдача разрешения на стройку'];
+  const words = [['ВЫДАЧА'], ['РАЗРЕШЕНИЯ', 'РАЗРЕШЕНИЕ'], ['СТРОЙКУ'], ['ТРЕБУЕТСЯ']];
+  const [best] = ruleSnippets(rule, words, 1);
   assert.deepEqual([best.paragraph, best.close, best.other?.paragraph], [1, 1, 2]);
+  // Half of the words in a heading are no call.
+  assert.equal(ruleSnippets([...rule.slice(0, 2), 'Статья 51. Разрешение на стройку'], words, 1)[0].other, undefined);
+});
+
+test('a form of two groups counts for both, and words of another word do not', () => {
+  const [one] = ruleSnippets(['Работам и работе', 'Работам в срок'], [['РАБОТ', 'РАБОТАМ'], ['РАБОТАМ', 'РАБОТЫ']], 1);
+  assert.deepEqual([one.paragraph, one.close], [0, 1]);
+  assert.deepEqual(ruleSnippets(['Сработать'], [['РАБОТ']], 1), []);
 });

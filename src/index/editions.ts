@@ -140,12 +140,61 @@ export function today(now = new Date()): string {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
+/** A code has hundreds of editions, each a card to unpack, and one answer asks for the same chain many times. */
+const KEPT_CHAINS = 48;
+type Listed = Omit<Edition, 'inForce'> & { sort: string };
+interface Family {
+  family: number;
+  complete: boolean;
+  list: Listed[];
+}
+const chains = new WeakMap<Bank, { version: string; of: Map<number, number>; families: Map<number, Family> }>();
+
+/** What the cards say of every edition of the act, whatever the day; kept until the bank changes. */
+function familyOf(bank: Bank, id: number): Family {
+  const version = bank.version;
+  let kept = chains.get(bank);
+  if (kept?.version !== version) chains.set(bank, (kept = { version, of: new Map(), families: new Map() }));
+  const known = kept.of.get(id);
+  const hit = known === undefined ? undefined : kept.families.get(known);
+  if (hit) {
+    kept.families.delete(known!);
+    kept.families.set(known!, hit);
+    return hit;
+  }
+  const read = readFamily(bank, id);
+  // Without the index every document is a chain of its own.
+  const key = read.complete ? read.family : -id;
+  kept.families.set(key, read);
+  for (const e of read.complete ? read.list : [{ id }]) kept.of.set(e.id, key);
+  if (kept.families.size > KEPT_CHAINS) {
+    const [oldest, { list }] = kept.families.entries().next().value!;
+    kept.families.delete(oldest);
+    for (const e of list) if (kept.of.get(e.id) === oldest) kept.of.delete(e.id);
+  }
+  return read;
+}
+
 /**
  * The chain of editions the document belongs to, oldest first, with the
  * edition in force on `onDate` (default: today) marked.
  */
 export function editions(bank: Bank, id: number, onDate: string = today()): EditionChain {
   if (!/^\d{4}-\d\d-\d\d$/.test(onDate)) throw new Error(`date must be YYYY-MM-DD, got "${onDate}"`);
+  const { family, complete, list: listed } = familyOf(bank, id);
+  const list = listed.map((e): Edition & { sort: string } => {
+    let inForce: boolean | null = null;
+    if (e.from !== null) {
+      if (onDate < e.from) inForce = false;
+      else if (e.openEnded) inForce = true;
+      else if (e.to !== null) inForce = onDate <= e.to;
+    } else if (e.to !== null && onDate > e.to) inForce = false;
+    return { ...e, inForce };
+  });
+  return chainOf(bank, id, onDate, family, complete, list);
+}
+
+function readFamily(bank: Bank, id: number): Family {
   const own = bank.cardFields(id);
   const first = own.get(F_FAMILY);
   const family = first?.length === 4 && first.readUInt32LE(0) ? first.readUInt32LE(0) : id;
@@ -155,7 +204,7 @@ export function editions(bank: Bank, id: number, onDate: string = today()): Edit
   const complete = members !== undefined || !first;
   if (!members || !members.includes(id)) members = [...new Set([...(members ?? []), id])];
 
-  const list: (Edition & { sort: string })[] = [];
+  const list: Listed[] = [];
   for (const member of members) {
     let f: Map<number, Buffer>;
     if (member === id) f = own;
@@ -172,12 +221,6 @@ export function editions(bank: Bank, id: number, onDate: string = today()): Edit
     const from = cardDate(f.get(F_FROM));
     const to = openEnded ? null : until;
     const editionDate = cardDate(f.get(F_EDITION_DATE)) ?? cardDate(f.get(F_DATE));
-    let inForce: boolean | null = null;
-    if (from !== null) {
-      if (onDate < from) inForce = false;
-      else if (openEnded) inForce = true;
-      else if (to !== null) inForce = onDate <= to;
-    } else if (to !== null && onDate > to) inForce = false;
     const place = placeCode === null ? 'unknown' : (PLACES[placeCode] ?? 'unknown');
     list.push({
       id: member,
@@ -189,14 +232,16 @@ export function editions(bank: Bank, id: number, onDate: string = today()): Edit
       partialTo: cardDate(f.get(F_UNTIL_PARTIAL)),
       place,
       current: place === 'current',
-      inForce,
       placeCode,
       statusCode: code(f.get(F_STATUS)),
       sort: `${editionDate ?? '0000-00-00'}|${from ?? '0000-00-00'}|${String(member).padStart(10, '0')}`,
     });
   }
   list.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0));
+  return { family, complete, list };
+}
 
+function chainOf(bank: Bank, id: number, onDate: string, family: number, complete: boolean, list: (Edition & { sort: string })[]): EditionChain {
   // The places in the cards are those of the day of the last update. When the current edition has ended since then, the
   // one that has come into force is current.
   const now = today();

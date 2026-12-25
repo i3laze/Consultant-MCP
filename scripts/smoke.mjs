@@ -301,7 +301,15 @@ await call('search', { query: '305-ЭС19-16942(999)' }, (t) => /no ruling/.test
 await call('search', { query: 'чем закончилось дело 33-1234/2022', limit: 1 }, (t) => total(t) > 5 && /every region/.test(JSON.parse(t).number_note));
 await call('search', { query: '20АП-4646/2023', limit: 1 }, (t) => JSON.parse(t).results[0].id === 100119);
 await call('search', { legal_query: 'высота ограждения садового земельного участка', limit: 4 }, (t) => JSON.parse(t).results.some((d) => d.bank === 'STR'));
-await call('search', { query: 'купить участок', legal_query: 'выдача разрешения на строительство не требуется', banks: ['LAW'], limit: 3 }, (t) => byLaw(t).results.some((d) => /^Статья 51/.test(d.see_also_article?.text)));
+// The acts consultations rest on, whatever the words of legal_query; laws of one number; two regions.
+const citedIn = (t, act, place) => JSON.parse(t).acts_cited.acts.some((a) => act.test(a.link ?? a.title) && (!place || (a.places ?? []).some((p) => place.test(p))));
+await call('search', { query: 'уволиться на испытательном сроке, сколько дней отрабатывать', legal_query: 'увольнение' }, (t) => citedIn(t, /Трудовой кодекс/, /Статья 71\./) && !!byLaw(t).acts_note);
+await call('search', { query: 'приехал из Узбекистана, за сколько дней оформить патент на работу', legal_query: 'патент' }, (t) => citedIn(t, /N 115-ФЗ/, /Статья 13\.3\./) && !!byLaw(t).acts_note);
+await call('search', { legal_query: 'ширина эвакуационных выходов в свету' }, (t) => citedIn(t, /СП 1\.13130/));
+await inLaw('115-ФЗ ст. 13.3', (a) => a.id === 540513 && /several laws/.test(a.note));
+await inLaw('424-ФЗ ст. 7', (a) => a.id === 511242 && /^Статья 7\./.test(a.place));
+await inLaw('115-ФЗ ст. 7', (a) => /отмыванию/.test(a.link ?? a.title));
+await call('search', { query: 'вывоз мусора Подмосковье', legal_query: 'обращение с отходами Москва' }, (t) => /different regions/.test(byLaw(t).searched));
 await call('search', { query: 'потерял военный билет', legal_query: 'утрата документов воинского учета административная ответственность', banks: ['LAW'], limit: 1 }, (t) => !byLaw(t).acts_note);
 await call('search', { dispute: 'защита прав потребителей', banks: ['RAPS001'], limit: 1 }, (t) => /whole section/.test(JSON.parse(t).rubrics.dispute.note));
 await call('editions', { bank: 'LAW', id: 10699, on_date: '1990-01-01' }, (t) => /first edition is valid from 1997-01-01/.test(JSON.parse(t).in_force_note));

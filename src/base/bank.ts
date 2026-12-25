@@ -158,6 +158,8 @@ function cleanParagraph(s: string): string {
     .trimEnd();
 }
 
+/** Cards kept unpacked per bank: an answer asks for the same card several times. */
+const CARDS_KEPT = 64;
 /** Characters of decoded text kept per bank (about 2 bytes each in memory). */
 const TEXT_CACHE_CHARS = 16_000_000;
 
@@ -181,6 +183,7 @@ export class Bank {
   /** Recently decoded documents, least recently used first. */
   private readonly texts = new Map<string, DecodedText>();
   private textChars = 0;
+  private readonly cardsKept = new Map<number, Map<number, Buffer>>();
   /** Leading empty paragraphs of documents read through paragraphStream() (no full decode needed for links). */
   private readonly skippedOf = new Map<string, number>();
 
@@ -224,10 +227,16 @@ export class Bank {
       this.dt2.close();
       this.loaded = { stamp, cards: Directory.load(this.dt1), texts: Directory.load(this.dt2) };
       this.texts.clear();
+      this.cardsKept.clear();
       this.textChars = 0;
       this.skippedOf.clear();
     }
     return this.loaded;
+  }
+
+  /** Changes when the files of the bank do. */
+  get version(): string {
+    return this.state().stamp;
   }
 
   /** Null when the bank can be read; otherwise why not (missing or truncated files). */
@@ -266,7 +275,12 @@ export class Bank {
 
   cardFields(id: number): Map<number, Buffer> {
     const st = this.state();
-    return parseCardFields(this.block(this.dt1, st.cards, id));
+    let fields = this.cardsKept.get(id);
+    if (fields) this.cardsKept.delete(id);
+    else fields = parseCardFields(this.block(this.dt1, st.cards, id));
+    this.cardsKept.set(id, fields);
+    if (this.cardsKept.size > CARDS_KEPT) this.cardsKept.delete(this.cardsKept.keys().next().value!);
+    return fields;
   }
 
   card(id: number): Card {

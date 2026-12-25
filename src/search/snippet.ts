@@ -153,7 +153,7 @@ const CALLED_BETTER = 0.05;
 /** Occurrences of a word looked at in one paragraph. */
 const PLACES = 12;
 /** Share of the words in the heading of an article worth naming beside the paragraph shown. */
-const CALLED_SO = 0.5;
+const CALLED_SO = 0.75;
 const HEADING_CHARS = 200;
 
 /**
@@ -161,7 +161,10 @@ const HEADING_CHARS = 200;
  * by half («Продолжительность вахты» stands in the chapter on work «вахтовым методом»); an article called by the words before all.
  */
 export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], count: number, maxChars = 360): Snippet[] {
-  const patterns = groups.map((forms) => new RegExp(`(?<![${LETTER}])(?:${forms.map(escape).join('|')})(?![${LETTER}])`, 'g'));
+  // One pattern for all the words: a pass over the text for each of them took most of the time of an answer.
+  const groupsOf = new Map<string, number[]>();
+  groups.forEach((forms, g) => new Set(forms).forEach((f) => groupsOf.set(f, [...(groupsOf.get(f) ?? []), g])));
+  const anyWord = groupsOf.size ? new RegExp(`(?<![${LETTER}])(?:${[...groupsOf.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})(?![${LETTER}])`, 'g') : undefined;
   const weights = groups.map((forms) => Math.max(0, ...forms.slice(0, 8).map(weightOf)));
   // "без", "при" alone: then they are what there is.
   if (!weights.some(Boolean)) weights.fill(1);
@@ -179,14 +182,16 @@ export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], c
     const text = fold(p);
     const places: [number, number][] = [];
     const own = new Set<number>();
-    patterns.forEach((re, g) => {
-      let n = 0;
-      for (const m of text.matchAll(re)) {
-        own.add(g);
-        places.push([m.index, g]);
-        if (++n >= PLACES) break;
+    if (anyWord) {
+      const seen = new Array<number>(groups.length).fill(0);
+      for (const m of text.matchAll(anyWord)) {
+        for (const g of groupsOf.get(m[0]) ?? []) {
+          if (++seen[g] > PLACES) continue;
+          own.add(g);
+          places.push([m.index, g]);
+        }
       }
-    });
+    }
     const heading = ARTICLE.test(p);
     // Its name goes on in the next lines, in capitals.
     const goesOn: boolean = named && p === p.toUpperCase() && /\p{L}/u.test(p);
@@ -246,7 +251,8 @@ function narrowest(places: [number, number][], kinds: number): { from: number; w
 }
 
 function fold(s: string): string {
-  return s.toUpperCase().replace(/Ё/g, 'Е');
+  const upper = s.toUpperCase();
+  return upper.includes('Ё') ? upper.replace(/Ё/g, 'Е') : upper;
 }
 
 function escape(s: string): string {
