@@ -10,7 +10,7 @@ export interface BookEdition {
  * the book of that name and author. A first edition says nothing of its number: such a title is not taken for a book.
  */
 export function bookEdition(title: string): BookEdition | undefined {
-  const m = /^\W*"(.+?)"\s*\((\d+)-е изд(?:ание|\.)[^)]*\)\s*(\([^()"]+\))?/iu.exec(title);
+  const m = /^\W*"(.+?)"\s*(?:\((?!\d+-е изд)[^()"]*\)\s*)*\((\d+)-е изд(?:ание|\.)[^)]*\)\s*(\([^()"]+\))?/iu.exec(title);
   if (!m) return undefined;
   return { book: `${m[1].replace(/ в (?:19|20)\d\d году/iu, '')} ${m[3] ?? ''}`.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d]+/gu, ' ').trim(), edition: Number(m[2]) };
 }

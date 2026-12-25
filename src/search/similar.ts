@@ -5,6 +5,7 @@
 import type { Bank } from '../base/bank.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import { indexOf } from './bankindex.js';
+import { bookEdition } from './bookeditions.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
 import { packDate } from './requisites.js';
 
@@ -380,6 +381,51 @@ function digests(banks: Bank[], text: string, years: string[], thisYear: number)
     if (wanted.some((y) => y >= Number(span[1]) && y <= Number(span[2] ?? span[1]))) out.push({ bank, id, score: 100, date: dates[id] ?? 0 });
   }
   return out;
+}
+
+/** Titles of one bank that have all the words, read to compare the names. */
+const NAMES_COMPARED = 200;
+function titledWith(bank: Bank, words: string[]): number[] {
+  if (!words.length || !indexOf(bank).searchable) return [];
+  const { hidden, nonCurrent } = indexOf(bank).requisites();
+  let ids: number[] | undefined;
+  for (const word of words) {
+    const having = withTitleWord(bank, word);
+    ids = ids ? ids.filter((id) => having.has(id)) : [...having].filter((id) => !hidden.has(id) && !nonCurrent.has(id));
+    if (!ids.length) return [];
+  }
+  return ids!.sort((x, y) => y - x);
+}
+
+/** Laws and codes with this very name, in force or not: «закон о милиции», «кодекс законов о труде». */
+export function calledSo(law: Bank, text: string): number[] {
+  const wordsOf = (s: string): string[] => [...new Set(s.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{4,}/g) ?? [])].filter((w) => !COMMON.test(w) && !OF_ANY_NAME.test(w) && !/^(?:ФЕДЕРАЛЬН[А-Я]*|СТАРЫЙ|ПРЕЖНИЙ|СТАРОГО|РСФСР|СССР)$/.test(w));
+  const isCode = /^\s*кодекс/iu.test(text);
+  const words = wordsOf(isCode ? text : text.replace(/^\s*(?:федеральн\p{L}+ )?закон\p{L}*/iu, ' '));
+  if (!words.length) return [];
+  const known = words.map(matcher);
+  return titledWith(law, words)
+    .slice(0, NAMES_COMPARED * 5)
+    .filter((id) => {
+      const title = law.card(id).title ?? '';
+      if (!(isCode ? /^\W*Кодекс/i : /^\W*(?:Федеральный )?Закон/i).test(title)) return false;
+      const name = /"([^"]+)"/.exec(title)?.[1] ?? '';
+      return !AMENDS_ONE.test(name) && wordsOf(name).every((w) => known.some((k) => k.fits(w)));
+    });
+}
+
+/** The newest edition of a book, when it is newer than this one. */
+export function newerEdition(bank: Bank, id: number, title: string): number | undefined {
+  const own = bookEdition(title);
+  if (!own) return undefined;
+  // The authors too: "Отпуска" alone stands in hundreds of titles.
+  const words = [...new Set(own.book.toUpperCase().match(/[А-Я]{4,}/g) ?? [])].slice(0, 8);
+  let best = { id, edition: own.edition };
+  for (const other of titledWith(bank, words).slice(0, NAMES_COMPARED)) {
+    const e = other === id ? undefined : bookEdition(bank.card(other).title ?? '');
+    if (e && e.book === own.book && e.edition > best.edition) best = { id: other, edition: e.edition };
+  }
+  return best.id === id ? undefined : best.id;
 }
 
 /** The act a draft became: the same name, a later day. */

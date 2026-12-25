@@ -58,19 +58,26 @@ for (const q of questions) {
   const legal = answer.by_legal_query ?? {};
   const act = new RegExp(q.act, 'i');
   const cited = answer.acts_cited?.acts ?? [];
-  const article = q.article && new RegExp(`(?:Статья |\\[)${q.article.replace(/\./g, '\\.')}(?!\\d)`);
+  const article = q.article && new RegExp(`(?:Статья |\\[)(?:${q.article.replace(/\./g, '\\.')})(?![\\d-])(?!\\.\\d)`);
+  // The article shown in the governing act, and where see_also_article leads from it.
+  const own = (legal.results ?? []).slice(0, 3).find((x) => act.test(x.title ?? x.link ?? ''));
+  const shown = !!article && !!own && article.test(`${own.article ?? ''} ${own.snippet ?? ''}`);
+  const hint = article && own?.see_also_article ? (article.test(own.see_also_article.text) ? 'right' : shown ? 'WRONG' : 'other') : undefined;
   const r = {
     // The place among the acts found by legal_query, or 1 when the act was recognised by its name.
     act: legal.named_act && placeIn([legal.named_act], act) ? 1 : placeIn(legal.results, act),
     beside: better(placeIn(legal.with_fewer_words?.results, act), placeIn(legal.standards?.results, act)),
     cited: placeIn(cited, act),
     ...(article ? { article: cited.some((a) => placeIn([a], act) && (a.places ?? []).some((p) => article.test(p))) } : {}),
+    ...(article && own ? { shown } : {}),
+    ...(hint ? { hint } : {}),
     warned: !!(legal.acts_note || answer.law_hint),
   };
   found[q.id] = r;
   const seen = (x) => (x.act > 0 && x.act <= 3) || x.beside > 0 || x.cited > 0;
   const old = before[q.id];
   const change = !old ? '' : seen(r) && !seen(old) ? ' BETTER' : !seen(r) && seen(old) ? ' WORSE' : '';
+  if (hint === 'WRONG') console.log(`HINT   ${q.id}: the right article is shown, see_also_article leads to ${own.see_also_article.text.slice(0, 80)}`);
   if (!seen(r) || change) console.log(`${(seen(r) ? 'found' : r.warned ? 'missed' : 'SILENT').padEnd(6)} ${q.id}:${change} act ${r.act}, beside ${r.beside}, cited ${r.cited} | ${q.legal_query.slice(0, 70)}`);
 }
 await client.close();
@@ -79,7 +86,7 @@ const summary = (results) => {
   const list = Object.values(results);
   const count = (f) => String(list.filter(f).length).padStart(4);
   const top = (r) => r.act > 0 && r.act <= 3;
-  return `first ${count((r) => r.act === 1)}, in the first three ${count(top)}, with the lists beside ${count((r) => top(r) || r.beside)}, with acts_cited ${count((r) => top(r) || r.beside || r.cited)}, article in acts_cited ${count((r) => r.article)}, missed without a warning ${count((r) => !top(r) && !r.beside && !r.cited && !r.warned)} of ${list.length}`;
+  return `first ${count((r) => r.act === 1)}, in the first three ${count(top)}, with the lists beside ${count((r) => top(r) || r.beside)}, with acts_cited ${count((r) => top(r) || r.beside || r.cited)}, first in acts_cited ${count((r) => r.cited === 1)}, article in acts_cited ${count((r) => r.article)}, article shown ${count((r) => r.shown)}, see_also_article right ${count((r) => r.hint === 'right')} wrong ${count((r) => r.hint === 'WRONG')} other ${count((r) => r.hint === 'other')}, missed without a warning ${count((r) => !top(r) && !r.beside && !r.cited && !r.warned)} of ${list.length}`;
 };
 for (const set of new Set(Object.keys(found).map((id) => id.split('-')[0]))) {
   const own = Object.fromEntries(Object.entries(found).filter(([id]) => id.startsWith(`${set}-`)));

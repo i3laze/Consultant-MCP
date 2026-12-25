@@ -32,12 +32,41 @@ const MOST_LINKS = 80;
 const TEXT_CHARS = 160;
 /** An act with less than this share of the weight of the first one is named by the way. */
 const WORTH = 0.35;
+/** Acts whose articles are compared with the question. */
+const COMPARED = 7;
+/** What an act weighs whose articles say nothing of the question: the consultation may be about something else, or refer by the way. */
+const UNFIT = 0.15;
+/** An act of one consultation only has to have so much of the question in an article. */
+const FIT_ALONE = 0.4;
+/** One of several consultations, so much of it. */
+const FIT_OF_SEVERAL = 0.2;
+/** What the text of an article counts beside its heading. */
+const IN_TEXT = 0.6;
+/** Paragraphs of an article that are looked through. */
+const LOOKED_THROUGH = 120;
+
+/** Words of questions that tell nothing of the subject. */
+const EMPTY_WORD = /^(?:можно|сколько|долж|нужн|надо|если|чтобы|как(?:ой|ая|ое|ие|ую|ого|им)|через|после|перед|могу|может|могут|меня|тебя|себя|него|будет|будут|теперь|есть|этого|того|закон|российск|федерац|статьи?|порядок|прав[аоу]?$|дела(?:ть|ю)|кто-?|где|куда|когда|почему|такое|такой|только|очень|ещ[её]|уже|либо|котор)/u;
+/** «испытательный» and «испытания»: letters that forms and near words have in common. */
+const STEM = 6;
+/** The beginnings of the words that tell the subject of a question. */
+export function subjectOf(text: string): string[] {
+  const words = text.toLowerCase().replace(/ё/g, 'е').match(/\p{L}{4,}|\p{Lu}{3}/gu) ?? [];
+  return [...new Set(words.filter((w) => !EMPTY_WORD.test(w)).map((w) => w.slice(0, Math.min(STEM, Math.max(4, w.length - 3)))))];
+}
+/** The share of the subject a heading and the text below it have. */
+export function fitOf(subjects: string[][], heading: string, text: string): number {
+  const low = (s: string): string => s.toLowerCase().replace(/ё/g, 'е');
+  const [head, body] = [low(heading), low(text)];
+  return Math.max(0, ...subjects.map((stems) => stems.reduce((n, s) => n + (head.includes(s) ? 1 : body.includes(s) ? IN_TEXT : 0), 0) / stems.length));
+}
 
 /** The first consultation is the closest to the question. */
 const weightOfPlace = (k: number): number => 1 / (1 + 0.35 * k);
 
-/** `from`: the consultations, the closest first; `within` limits a long one to its paragraphs. */
-export function actsCited(base: Base, from: { bank: Bank; id: number }[], most: number, places: number, timeLimit: number): CitedAct[] {
+/** `from`: the consultations, the closest first; `about`: the question in its wordings, which the articles are compared with. */
+export function actsCited(base: Base, from: { bank: Bank; id: number }[], about: string[], most: number, places: number, timeLimit: number): CitedAct[] {
+  const subjects = about.map(subjectOf).filter((s) => s.length > 1);
   const until = performance.now() + timeLimit;
   interface Found {
     bank: Bank;
@@ -94,30 +123,46 @@ export function actsCited(base: Base, from: { bank: Bank; id: number }[], most: 
       found.set(key, act);
     }
   });
-  const best = [...found.values()].sort((x, y) => y.score - x.score);
+  const best = [...found.values()]
+    .sort((x, y) => y.score - x.score)
+    .slice(0, COMPARED)
+    .map((a) => {
+      const own = performance.now() > until ? [] : placesOf(a.bank, a.id, a.labels, subjects);
+      const fit = Math.max(0, ...own.map((p) => p.fit));
+      return { ...a, places: own, fit, score: a.score * (subjects.length ? UNFIT + fit : 1) };
+    })
+    .filter((a) => !subjects.length || a.fit >= (a.by.size > 1 ? FIT_OF_SEVERAL : FIT_ALONE))
+    .sort((x, y) => y.score - x.score);
   return best
     .filter((a) => a.score >= best[0].score * WORTH)
     .slice(0, most)
-    .map((a) => ({ bank: a.bank, id: a.id, by: a.by.size, places: performance.now() > until ? [] : placesOf(a.bank, a.id, a.labels, places) }));
+    .map((a) => ({ bank: a.bank, id: a.id, by: a.by.size, places: a.places.slice(0, places).map(({ score: _score, fit: _fit, ...p }) => p) }));
 }
 
-/** The articles the labels stand in, the most cited first; points of an act without articles. */
-function placesOf(bank: Bank, id: number, labels: Map<number, number>, most: number): CitedPlace[] {
+/** The articles the labels stand in, those on the subject and the most cited first; points of an act without articles. */
+function placesOf(bank: Bank, id: number, labels: Map<number, number>, subjects: string[][]): (CitedPlace & { score: number; fit: number })[] {
   if (!labels.size) return [];
   try {
     const paragraphs = bank.paragraphs(id);
     const articles = outline(paragraphs).filter((h) => h.unit === 'article');
-    const out = new Map<number, CitedPlace & { score: number }>();
+    const out = new Map<number, CitedPlace & { score: number; fit: number }>();
     for (const [label, score] of labels) {
       const at = paragraphOfLabel(bank, id, label);
       if (at === null) continue;
-      const heading = articles.findLast((h) => h.paragraph <= at);
+      const h = articles.findLastIndex((a) => a.paragraph <= at);
+      const heading = articles[h];
       const paragraph = heading?.paragraph ?? at;
       const known = out.get(paragraph);
       if (known) known.score += score;
-      else out.set(paragraph, { label, paragraph, score, text: cut((heading?.text ?? paragraphs[at]).trim()) });
+      else {
+        const text = (heading?.text ?? paragraphs[at]).trim();
+        const end = Math.min(articles[h + 1]?.paragraph ?? Infinity, paragraph + LOOKED_THROUGH);
+        const fit = subjects.length ? fitOf(subjects, text, heading ? paragraphs.slice(paragraph + 1, end).join('\n') : '') : 0;
+        out.set(paragraph, { label, paragraph, score, fit, text: cut(text) });
+      }
     }
-    return [...out.values()].sort((x, y) => y.score - x.score || x.paragraph - y.paragraph).slice(0, most).map(({ score: _score, ...p }) => p);
+    const weight = (p: { score: number; fit: number }): number => p.score * (subjects.length ? UNFIT + p.fit : 1);
+    return [...out.values()].sort((x, y) => weight(y) - weight(x) || x.paragraph - y.paragraph);
   } catch {
     return [];
   }

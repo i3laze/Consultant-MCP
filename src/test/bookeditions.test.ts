@@ -10,6 +10,7 @@ test('editions of one book are told from other books', () => {
   assert.notEqual(bookEdition('"НДС: практика исчисления и уплаты" (9-е издание) (Дубрава А.А.) ("Другое", 2022)')?.book, ninth?.book);
   assert.equal(bookEdition('"Торговля: "Опт" и розница" (3-е издание) (Осинова Т.Л.)')?.edition, 3);
   assert.equal(bookEdition('"Зарплата в 2018 году" (21-е издание)')?.book, bookEdition('"Зарплата" (24-е издание)')?.book);
+  assert.equal(bookEdition('"Комментарий к кодексу" (постатейный) (8-е издание, исправленное) (под ред. Т.Л. Осиновой)')?.edition, 8);
   assert.equal(bookEdition('"Торговля" (Осинова Т.Л.) ("Издательство", 2019)'), undefined);
   assert.equal(bookEdition('Вопрос: О втором издании книги (2-е издание)'), undefined);
 });

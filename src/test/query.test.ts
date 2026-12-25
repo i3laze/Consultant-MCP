@@ -46,6 +46,10 @@ test('numbers with hyphens and names with commas become words of the index', () 
   assert.equal(tidyQuery('"14-6/ООГ-1756"'), '"14 6 ООГ 1756"');
   assert.equal(tidyQuery('закон № 44-ФЗ - убытк*, договор'), 'закон  "44 ФЗ"  убытк* договор');
   assert.equal(tidyQuery('купля-продажа|мена'), '("купля продажа")|(мена)');
+  // With spaces round the bar these are words to choose from, without them forms of one.
+  for (const q of ['командировка | аванс', 'командировка |аванс', '(командировка | аванс)']) assert.equal(tidyQuery(q), '(командировка)|(аванс)');
+  assert.deepEqual(expandAlternatives(tidyQuery('(подряд | аренда) неустойка')), ['подряд неустойка', 'аренда неустойка']);
+  assert.equal(tidyQuery('выплата|выплаты'), 'выплата|выплаты');
 });
 
 test('what the index understands is left alone, and so is a misplaced star', () => {

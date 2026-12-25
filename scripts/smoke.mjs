@@ -227,7 +227,7 @@ await call('search', { query: 'срок подачи искового заявл
 // A list of references is checked one by one, a wrong date is named; amounts of years to come within the text.
 await call('search', { query: 'ст. 9 Федерального закона от 06.12.2012 N 402-ФЗ; ст. 81 ТК РФ' }, (t) => t.includes('"references"') && t.includes('WRONG DATE') && t.includes('Статья 81'));
 // An item that is no act of the database does not turn the list off; two articles of one act; the number of one act with the name of another.
-await call('search', { query: 'Ссылки:\nст. 99 и 152 ТК РФ;\nГОСТ Р 7.0.97-2016;\nот 27.07.2006 N 153-ФЗ «О персональных данных»;\n273-ФЗ' }, (t) => ['"not_found"', 'Статья 99', 'Статья 152', '"name_differs"', '"same_number"'].every((s) => t.includes(s)));
+await call('search', { query: 'Ссылки:\nст. 99 и 152 ТК РФ;\nГОСТ Р 7.0.97-2016;\nГОСТ Р 99.9.97-2016;\nот 27.07.2006 N 153-ФЗ «О персональных данных»;\n273-ФЗ' }, (t) => ['"not_found"', '7.0.97-2025', 'Статья 99', 'Статья 152', '"name_differs"', '"same_number"'].every((s) => t.includes(s)));
 await call('search', { query: 'увольнение по ст. 81 ТК РФ; восстановление на работе', banks: ['LAW'], limit: 1 }, (t) => !t.includes('"references"'));
 // The question in the words of the user and in those of the law: two lists; what acts call a thing with an everyday name.
 await call('search', { query: 'правила полетов дронов', legal_query: 'беспилотное воздушное судно разрешение использование воздушного пространства', banks: ['LAW'], limit: 3 }, (t) => {
@@ -400,6 +400,18 @@ for (const [url, want] of [['/LAW/' + LABOUR_2026 + '/' + label, 200], ['/GRZN/1
   if (status !== want) failures++;
   console.log(`\n== ${status === want ? 'ok  ' : 'FAIL'} link endpoint HEAD ${url} -> ${status}`);
 }
+
+// Acts that lost force, by their names, with what took their place.
+await inLaw('СП 2.4.3648-20', (a) => a.id === 522968 && /2\.4\.2\.4283-26/.test(a.ended_by) && !!a.lost_force);
+await inLaw('закон о милиции', (a) => a.id === 102036 && /3-ФЗ/.test(a.ended_by));
+await inLaw('КЗоТ ст 33', (a) => a.id === 32447 && /^Статья 33\./.test(a.place) && /197-ФЗ/.test(a.ended_by));
+await inLaw('закон о полиции', (a) => !a.lost_force);
+// The article lost its force in the best known law of this number.
+await inLaw('7-ФЗ ст. 15', (a) => a.acts.some((x) => x.id === 510610) && /lost its force/.test(a.note));
+await call('search', { query: 'командировка | аванс', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 5000);
+await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1569, from_banks: ['кассация общей юрисдикции'] }, (t) => /"earlier_editions"/.test(t) && t.includes('519026'));
+await call('get_editions', { bank: 'LAW', id: 483052, on_date: '2011-10-01' }, (t) => /not in force yet: signed on 2011-07-18.*2012-01-01/.test(t) && t.includes('116964'));
+await call('read_article', { bank: 'LAW', id: 527116, number: 'ст. 99 ч. 6' }, (t) => t.includes('Статья 99. Сверхурочная работа'));
 
 // Links between documents and editions.
 await call('get_editions', { bank: 'LAW', id: LABOUR_FIRST, on_date: '2026-10-30' }, (t) => t.includes('"in_force_id": ' + LABOUR_2026));

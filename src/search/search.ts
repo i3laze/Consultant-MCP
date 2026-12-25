@@ -126,7 +126,7 @@ const QUOTES = /["«»“”„]/g;
 
 /** Alternatives joined by "|": each a block in parentheses, a phrase in quotes or a word. */
 const OPERAND = '(?:\\([^()]*\\)|["«“„][^"«»“”„()]*["»”]|[^\\s"«»“”„()|]+)';
-const JOINED = new RegExp(`${OPERAND}(?:\\s*\\|\\s*${OPERAND})+`, 'g');
+const JOINED = new RegExp(`${OPERAND}(?:\\s*\\|\\s*${OPERAND})+|["«“„][^"«»“”„]*["»”]`, 'g');
 const PHRASE = /^["«“„]\s*\S+\s+\S/;
 
 /**
@@ -137,7 +137,10 @@ function phraseAlternatives(query: string): string {
   const joined = (text: string): string =>
     text.replace(JOINED, (chain) => {
       const operands = chain.match(new RegExp(OPERAND, 'g')) ?? [];
-      if (operands.every((o) => o.startsWith('(')) || !operands.some((o) => PHRASE.test(o) || o.startsWith('('))) return chain;
+      if (operands.length < 2 || operands.every((o) => o.startsWith('('))) return chain;
+      // «командировка | аванс» with spaces are two words, «выплата|выплаты» without them forms of one.
+      if (/\s\||\|\s/.test(chain) && operands.length <= MAX_ALTERNATIVES) return operands.map((o) => (o.startsWith('(') ? o : `(${o})`)).join('|');
+      if (!operands.some((o) => PHRASE.test(o) || o.startsWith('('))) return chain;
       return operands.map((o) => (o.startsWith('(') ? o : `(${o})`)).join('|');
     });
   const bare = query.replace(/(?<!\|\s*)\(([^()]*)\)(?!\s*\|)/g, (block, inner: string) => {
