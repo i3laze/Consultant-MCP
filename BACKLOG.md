@@ -197,3 +197,5 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - `known_as` for more questions - iteration 1, acts. It has the names the editors recorded, no others.
 - Rows of a table without ruling lines that goes on from the page before (PNPA 110739, 38884) - iteration 1, files. Taking the ends of the upright lines for the edge of the row spoilt invoices.
 - The names of the lines of a form printed as a picture (FKRNK 236, 293) - iteration 1, files. They are not in the file as text; the note says so and asks for the link.
+- A memory of recent searches - review, 2026-12-25. Only the very same words would hit it; the questions of a chat on one subject are refined, with other words each time.
+- More than four search threads - review, 2026-12-25. Eight took 39 s where four took 41 s, seven searches over all banks, measured twice in turns.

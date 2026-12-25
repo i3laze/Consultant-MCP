@@ -41,6 +41,8 @@ write only significant changes, as a chat using the server would notice them, no
 - «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice;
   «арбитражная апелляция» no longer brings those of the Moscow city and regional courts.
 - `links`: `earlier_editions` also names editions that have documents of their own, not only those with more documents.
+- Of several editions of one book the results show the newest, with the others in `older_editions`: before, the editions of three tax books took 11 places of 15.
+- When the query is the name of an act or its article («ст 81 ТК РФ»), 5 documents that mention it come beside it unless `limit` asks for more: the answer is half as long.
 - «Самокат» no longer finds «самки».
 - Laws on budgets and on their fulfilment no longer stand first in a search about something else, and drafts stand below the acts with the same words unless the query asks for a draft or `banks` is given.
 

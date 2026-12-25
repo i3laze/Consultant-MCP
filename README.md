@@ -292,6 +292,7 @@ npm run build
 npm run build
 npm test                    # модульные тесты; те, что читают базу, без неё пропускаются
 node scripts/smoke.mjs      # сквозной тест через stdio на локальной базе
+node scripts/check-questions.mjs --every 10  # находит ли поиск нужный акт: контрольные вопросы, сравнение с прошлым выпуском
 ```
 
 ## Ограничения

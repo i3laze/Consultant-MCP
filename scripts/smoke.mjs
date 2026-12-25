@@ -306,6 +306,10 @@ const citedIn = (t, act, place) => JSON.parse(t).acts_cited.acts.some((a) => act
 await call('search', { query: 'уволиться на испытательном сроке, сколько дней отрабатывать', legal_query: 'увольнение' }, (t) => citedIn(t, /Трудовой кодекс/, /Статья 71\./) && !!byLaw(t).acts_note);
 await call('search', { query: 'приехал из Узбекистана, за сколько дней оформить патент на работу', legal_query: 'патент' }, (t) => citedIn(t, /N 115-ФЗ/, /Статья 13\.3\./) && !!byLaw(t).acts_note);
 await call('search', { legal_query: 'ширина эвакуационных выходов в свету' }, (t) => citedIn(t, /СП 1\.13130/));
+// An act that is the whole request, and the editions of one book.
+await call('search', { query: 'ст 81 ТК РФ' }, (t) => { const a = JSON.parse(t); return a.named_act.id > 0 && a.results.length === 5 && a.next_offset >= 5; });
+await call('search', { query: 'ст 81 ТК РФ', limit: 7 }, (t) => JSON.parse(t).results.length === 7);
+await call('search', { query: 'можно ли вернуть деньги за подарочный сертификат' }, (t) => { const a = JSON.parse(t); return a.results.length === 15 && a.results.some((r) => /10-е издание/.test(r.link) && r.older_editions.length > 1); });
 await inLaw('115-ФЗ ст. 13.3', (a) => a.id === 540513 && /several laws/.test(a.note));
 await inLaw('424-ФЗ ст. 7', (a) => a.id === 511242 && /^Статья 7\./.test(a.place));
 await inLaw('115-ФЗ ст. 7', (a) => /отмыванию/.test(a.link ?? a.title));

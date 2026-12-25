@@ -21,6 +21,7 @@ import { rowText, shuffledYearTables } from './format/yeartable.js';
 import { actNamed, actNamesOf, datesInFigures, type NamedAct, otherParts, partIn, phraseOf, toRoman } from './index/actnames.js';
 import { actsCited } from './index/cited.js';
 import { NormChecker } from './index/outdated.js';
+import { bookEdition } from './search/bookeditions.js';
 import { ANSWER_BANKS, asksForForm, adoptedAs, unknownToTitles, asTitlesSay, formsFor, namedByTitle, similarTitles } from './search/similar.js';
 import { fold, indexOf, type RequisiteField } from './search/bankindex.js';
 import { isParty, parseParty, ROLES } from './search/parties.js';
@@ -930,6 +931,9 @@ function besideCited(answer: Record<string, unknown>, cited: Cited): void {
   if (!answer.acts_note && !(named && known(named)) && cited.acts.some((c) => c.cited_by > 1) && !first.some(known)) answer.acts_note = OTHER_ACTS;
 }
 
+/** Results when no limit was asked for, and beside an act that is the whole request. */
+const RESULTS = 15;
+const BESIDE_AN_ACT = 5;
 /** A question in two wordings, that of the user and that of the law: two lists, for one search for both finds what neither does. */
 async function searchBoth(a: Record<string, unknown>): Promise<Content> {
   const { legal_query, ...own } = a;
@@ -2178,7 +2182,7 @@ part(
       fragments: z.number().int().min(1).max(5).default(1).describe('How many matching paragraphs to show per document'),
       morphology: z.boolean().default(true).describe('Match other inflected forms of words written alone; false = exact forms only'),
       sort: z.enum(['relevance', 'date']).default('relevance'),
-      limit: z.number().int().min(1).max(50).default(15),
+      limit: z.number().int().min(1).max(50).optional(),
       offset: z.number().int().min(0).default(0).describe('Skip this many results (paging)'),
       norms: z.boolean().default(false),
       only: z.enum(['acts', 'standards']).optional(),
@@ -2186,6 +2190,8 @@ part(
   },
   guarded(async (a: { norms: boolean; only?: 'acts' | 'standards'; title_mode: 'words' | 'phrase'; query?: string; title?: string; number?: string; party?: string; judge?: string; overturned: boolean; first_court?: string; kind?: string; authority?: string; topic?: string; dispute?: string; outcome?: string; date_from?: string; date_to?: string; banks?: string[]; database?: string; mode: Mode; distance: number; all_editions: boolean; in_force: boolean; reviewed_only: boolean; fragments: number; morphology: boolean; sort: 'relevance' | 'date'; limit: number; offset: number }) => {
     if (!lib.bases.length) throw new CallError(noBase());
+    const noLimit = a.limit === undefined;
+    a.limit ??= RESULTS;
     // Each alternative is a whole query of its own: «(одним гражданином)|(одним лицом)» is two.
     const variants = (text: string | undefined): string[] => (text?.trim() ? expandAlternatives(tidyQuery(text)).filter((q) => parseQuery(q).length) : []);
     const mixed: string[] = [];
@@ -2410,14 +2416,32 @@ part(
       return a.only === 'acts' ? NOT_AN_ACT.test(title) : !IS_A_STANDARD.test(title);
     };
     const listed: Hit[] = [];
+    /** Where the list goes on after each result. */
+    const after: number[] = [];
+    const books = new Map<string, number>();
+    const wantsEdition = /издани/iu.test(`${a.query ?? ''} ${a.title ?? ''}`);
     for (; taken < hits.length && results.length < a.limit && (a.only !== 'standards' || taken < STANDARDS_READ); taken++) {
       if (leftOut(hits[taken])) continue;
       const r = present(hits[taken], true);
       if (a.only === 'standards' && !r.devoted) continue;
-      if (!isCopy(copies, r, String(r.title ?? ''))) {
-        results.push(r);
-        listed.push(hits[taken]);
+      if (isCopy(copies, r, String(r.title ?? ''))) continue;
+      // Editions of one book take one place, that of the best of them: the newest one is shown.
+      const book = wantsEdition ? undefined : bookEdition(String(r.title ?? ''));
+      const at = book && books.get(book.book);
+      if (book && at !== undefined) {
+        const shown = results[at];
+        const newer = book.edition > bookEdition(String(shown.title))!.edition;
+        const [kept, older] = newer ? [r, shown] : [shown, r];
+        const { older_editions: before = [], ...entry } = kept as { older_editions?: string[] };
+        const others = [...((shown.older_editions as string[] | undefined) ?? before), `${older.bank} ${older.id} (${String(older.date ?? '').slice(0, 4)})`];
+        results[at] = { ...entry, older_editions: others };
+        if (newer) listed[at] = hits[taken];
+        continue;
       }
+      if (book) books.set(book.book, results.length);
+      results.push(r);
+      listed.push(hits[taken]);
+      after.push(taken + 1);
     }
     // A copy that would begin the next page belongs to the document it is a copy of.
     for (; taken < hits.length && results.length === a.limit && hits[taken].date === hits[taken - 1].date && hits[taken].bank !== hits[taken - 1].bank; taken++) {
@@ -2640,6 +2664,13 @@ part(
     const words = (a.query || a.title || '').replace(/(?<!\p{L})(?:последние |основные |новые )?(?:изменени\p{L}*|поправк\p{L}*|что нового)(?: в(?=\s))?(?!\p{L})/giu, ' ').replace(/(?<![\p{L}\d.])в? ?20\d\d(?: год\p{L}*| г\.)?\s*$/iu, ' ').trim();
     const aNumber = !a.offset && !a.query && !a.title && /^\s*\d+-\p{L}+\s*$/u.test(a.number ?? '') && !hasConditions({ ...conditions, number: undefined });
     const named = withRepealedRules(targets, a.query || a.title || '', onlyWords ? namedAct(base, targets, (a.query || a.title)!) ?? (words.length > 3 && words !== (a.query || a.title) && /изменени|поправк|что нового/iu.test((a.query || a.title)!) ? namedAct(base, targets, words) : undefined) : aNumber ? namedAct(base, targets, a.number!) : undefined);
+    // The act itself was asked for: a few documents that mention it are enough beside it.
+    const cut = noLimit && !!named?.id && !named.note && results.length > BESIDE_AN_ACT;
+    if (cut) {
+      taken = after[BESIDE_AN_ACT - 1];
+      results.length = BESIDE_AN_ACT;
+      listed.length = BESIDE_AN_ACT;
+    }
     const knownAs = onlyWords
       ? targets
           .filter((b) => NAMED_BANKS.has(b.name) && searchable(b) && !waitsForTables(b))
@@ -2748,7 +2779,7 @@ part(
       total,
       showing: total && a.offset >= total ? `nothing: offset ${a.offset} is past the end, there are ${total}` : `${a.offset + 1}..${taken}`,
       // Copies took places too: the next page does not begin at offset + limit.
-      next_offset: taken > a.offset + a.limit && taken < total ? taken : undefined,
+      next_offset: (taken > a.offset + a.limit || cut) && taken < total ? taken : undefined,
       per_bank: mostHits(perBank),
       alternatives: alternatives.length > 1 ? alternatives.map((gs) => gs.map((g) => g.join('|')).join(' ')) : undefined,
       query_note: queryNote,
@@ -4174,7 +4205,7 @@ function searchShape(): Shape {
           '"залили соседи" -> "возмещение вреда имуществу залив квартиры"; "самокат" -> "средство индивидуальной мобильности". Searched in the acts in force (unless banks, title or a condition on court cases is given), and in those of Moscow, its region or Saint Petersburg when one is named; its results come in by_legal_query. words_in_law in an answer gives the terms of the acts',
       ),
     ...rest,
-    limit: z.number().int().min(1).max(50).optional().describe('15 by default; 8 for each of query and legal_query'),
+    limit: z.number().int().min(1).max(50).optional().describe('15 by default; 5 when the query is the name of an act; 8 for each of query and legal_query'),
   };
 }
 

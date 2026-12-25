@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { bookEdition } from '../search/bookeditions.js';
+
+test('editions of one book are told from other books', () => {
+  const tenth = bookEdition('"НДС: практика исчисления и уплаты" (10-е издание, переработанное и дополненное) (Осинова Т.Л.) ("Издательство", 2024)');
+  const ninth = bookEdition('"НДС: практика исчисления и уплаты" (9-е издание, переработанное) (Осинова Т.Л.) ("Другое", 2022)');
+  assert.deepEqual([tenth?.edition, ninth?.edition], [10, 9]);
+  assert.equal(tenth?.book, ninth?.book);
+  assert.notEqual(bookEdition('"НДС: практика исчисления и уплаты" (9-е издание) (Дубрава А.А.) ("Другое", 2022)')?.book, ninth?.book);
+  assert.equal(bookEdition('"Торговля: "Опт" и розница" (3-е издание) (Осинова Т.Л.)')?.edition, 3);
+  assert.equal(bookEdition('"Зарплата в 2018 году" (21-е издание)')?.book, bookEdition('"Зарплата" (24-е издание)')?.book);
+  assert.equal(bookEdition('"Торговля" (Осинова Т.Л.) ("Издательство", 2019)'), undefined);
+  assert.equal(bookEdition('Вопрос: О втором издании книги (2-е издание)'), undefined);
+});
