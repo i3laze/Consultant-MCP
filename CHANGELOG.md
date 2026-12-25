@@ -8,15 +8,19 @@ write only significant changes, as a chat using the server would notice them, no
 ## 1.6.0 (2026-12-24)
 
 - `legal_query` in `search`: the same question in the words an act would use («правила полетов дронов» → «беспилотное воздушное судно разрешение использование воздушного пространства»).
-  Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`: the article with the words in its heading first, laws and decrees above orders, no calendars or digests.
-  Acts of Moscow, its region and Saint Petersburg are searched too when the region is named; `searched` says what was. A list of references in it is checked one by one.
+  Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`: the act or article called by these words first, with that very article as the paragraph;
+  laws and decrees above orders, orders for one agency or trade, letters and rulings below the general rules, no calendars or digests. `acts_note` says when no act on the subject is among the first. Given alone, `legal_query` searches the acts in force only.
+  Acts of Moscow, its region and Saint Petersburg are searched too when the region is named («в Подмосковье», «в Питере»); `searched` says what was. A list of references in it is checked one by one.
   `law_hint` asks for `legal_query` when no rule in force is among the first results, also for a question of one or two words («алименты», «НДС ставка»).
 - `words_in_law`: what an act in force means by an everyday word of the query («дрон», «майнинг», «спам»), from the dictionary of terms; laws and decrees first, and `of` marks a definition of another document.
-- The number of a case as the query («А41-74275/24») finds the case; among other words it brings the documents of the case in `case`.
+- The number of a case as the query finds the case, however it is written («А41-74275/24», «решение по делу А60-6293/2023», «49-КГ21-1-К6», «Ф05-6972/2019», «305-ES19-16064», a УИД); among other words it brings
+  the documents of the case in `case`, several numbers in `cases`. `case_note` says that a case is not in the database.
 - `named_act` for a past day («ГК 395 на 1 мая 2015») names the edition of that day, `edition_on_the_date`; for a year («ст. 164 НК РФ редакция 2015») it says how to get it.
+  «В редакции от 28.06.2014» and «в редакции Федерального закона от …» name the text with those amendments: `editions_of_that_date`.
 - Tables with a value for every year whose cells the database keeps away from their rows (rates of the transport tax of Moscow): a note `TABLE` before them has the rows put back together, or says that it cannot be told.
-- `drafts_note`: how many drafts have the words of a question about a ban or a change, when none is among the results.
-- «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice.
+- `drafts_note`: how many drafts have the words of a question about a ban or a change, or those of its `legal_query`. `stage` says when work on a draft was given up.
+- «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice;
+  «арбитражная апелляция» no longer brings those of the Moscow city and regional courts.
 - `links`: `earlier_editions` also names editions that have documents of their own, not only those with more documents.
 - «Самокат» no longer finds «самки».
 - Laws on budgets and on their fulfilment no longer stand first in a search about something else, and drafts stand below the acts with the same words unless the query asks for a draft or `banks` is given.

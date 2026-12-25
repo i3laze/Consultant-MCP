@@ -59,6 +59,11 @@ export function mixesCommercial(group: string, bank: string, installed: string[]
   return !!MIXED[bank] && /^(?:апелляция|суды) (?:общей юрисдикции|сою)$|^сою$/.test(normal(group)) && MIXED[bank].every((b) => installed.includes(b));
 }
 
+/** Part of the names of the commercial appeal courts, as the cards have it. */
+export const COMMERCIAL_APPEAL = 'арбитражный апелляционный суд';
+/** Whether the name is that of the group of commercial appeal courts. */
+export const isCommercialAppeal = (name: string): boolean => /^(?:арбитражная апелляция|апелляция арбитражная)$/.test(normal(name));
+
 /** Which bank codes the group of this name holds; undefined when it names no group. */
 export function bankGroup(name: string): RegExp | undefined {
   const wanted = normal(name);

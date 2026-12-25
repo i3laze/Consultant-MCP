@@ -233,6 +233,33 @@ const byLaw = (t) => JSON.parse(t).by_legal_query;
 await call('search', { query: 'выложили мою фотку', legal_query: 'охрана изображения гражданина', banks: ['LAW'], limit: 1 }, (t) => /Гражданский кодекс/.test(byLaw(t).results[0].link) && byLaw(t).searched.includes('(LAW)'));
 await call('search', { query: 'вернуть товар без чека', legal_query: 'отсутствие кассового чека отказ в удовлетворении требований потребителя', limit: 1 }, (t) => /защите прав потребителей/.test(byLaw(t).results[0].link) && !/Правовой календарь/.test(JSON.stringify(byLaw(t).results)));
 await call('search', { query: 'шум ночью Москва', legal_query: 'соблюдение покоя граждан и тишины', limit: 1 }, (t) => byLaw(t).results[0].id === 175074 && byLaw(t).searched.includes('MLAW'));
+// The law itself before orders of agencies, letters and papers that quote it; the paragraph is the article asked for.
+await call('search', { query: 'утечка данных', legal_query: 'обработка персональных данных', banks: ['LAW'], limit: 1 }, (t) => /N 152-ФЗ/.test(byLaw(t).results[0].link));
+await call('search', { query: 'купить без торгов', legal_query: 'закупка у единственного поставщика', banks: ['LAW'], limit: 3 }, (t) => byLaw(t).results.some((d) => /N 44-ФЗ/.test(d.link)));
+await call('search', { query: 'заставляют уволиться', legal_query: 'расторжение трудового договора по инициативе работника', banks: ['LAW'], limit: 1 }, (t) => /^Статья 80/.test(byLaw(t).results[0].snippet));
+await call('search', { query: 'парковка на газоне в Питере', legal_query: 'размещение транспортных средств на территории зеленых насаждений', limit: 1 }, (t) => byLaw(t).results[0].id === 333337);
+await call('search', { query: 'коллекторы звонят', legal_query: 'взаимодействие с должником телефонные переговоры ночное время', banks: ['LAW'], limit: 1 }, (t) => !!byLaw(t).acts_note);
+await call('search', { legal_query: 'правила обеспечения работников средствами индивидуальной защиты', limit: 1 }, (t) => /N 766н/.test(JSON.parse(t).results[0].link) && /acts in force/.test(JSON.parse(t).searched));
+await call('search', { query: 'расторжение брака', banks: ['LAW'], limit: 1 }, (t) => !t.includes('words_in_law'));
+// "в редакции от" names the edition by the act that made it, which took effect later.
+const reference = (t) => JSON.parse(t).references;
+await call('search', { query: 'ст. 81 ТК РФ в редакции от 28.06.2014; ст. 12.8 КоАП в редакции от 23.07.2013; статья 158 УК РФ в редакции Федерального закона от 03.07.2016 № 323-ФЗ; Жилищный кодекс ст. 169 на дату 01.09.2022; Закон о защите прав потребителей от 07.02.1992 ст. 18; п. 1 ст. 126.1 ГК РФ' }, (t) => {
+  const [labour, offences, criminal, housing, consumers, none] = reference(t);
+  return labour.editions_of_that_date[0].id === 164929 && offences.editions_of_that_date.some((e) => e.id === 148888) && /Статья 158/.test(criminal.place) && criminal.editions_of_that_date.length > 0
+    && housing.edition_on_the_date.id === 419231 && /Статья 18/.test(consumers.place) && /126\.1 is not in this document/.test(none.note);
+});
+// Numbers of cases as people write them.
+await call('search', { query: 'определение ВС РФ № 49-КГ21-1-К6', limit: 1 }, (t) => JSON.parse(t).results[0].id === 664112);
+await call('search', { query: 'постановление Ф05-6972/2019', limit: 1 }, (t) => JSON.parse(t).total === 2);
+await call('search', { query: 'УИД 69RS0038-03-2021-003572-77', limit: 1 }, (t) => JSON.parse(t).total >= 2);
+await call('search', { query: '305-ES19-16064', limit: 1 }, (t) => JSON.parse(t).total >= 6);
+await call('search', { query: 'решение по делу А60-6293/2023', limit: 1 }, (t) => JSON.parse(t).total >= 1);
+await call('search', { query: '78-КГ20-18 305-КГ16-10570', limit: 1 }, (t) => JSON.parse(t).cases.length === 2);
+await call('search', { query: 'А40-12345/2019 поставка', limit: 1 }, (t) => /No document/.test(JSON.parse(t).case_note));
+// The bank of Moscow holds the city court too: the group of commercial appeals leaves it out.
+await call('search', { query: 'увольнение за прогул восстановление на работе', banks: ['арбитражная апелляция'], limit: 5 }, (t) => JSON.parse(t).results.every((d) => /арбитражного апелляционного/.test(d.link)));
+await call('search', { query: 'средства индивидуальной мобильности', title: '"дорожного движения"', banks: ['PRJ'] }, (t) => JSON.parse(t).results.some((d) => /прекращена/.test(d.stage)));
+await call('search', { query: 'собираются ли запретить электросамокаты в городах', legal_query: 'средства индивидуальной мобильности', limit: 1 }, (t) => /legal_query/.test(JSON.parse(t).drafts_note));
 await call('search', { query: 'самокат на тротуаре', legal_query: 'п. 24.6 ПДД; ст. 12.29 КоАП', limit: 1 }, (t) => byLaw(t).references?.length === 2);
 // The number of a case as the query or among its words; an act on a past day; a question of one word.
 await call('search', { query: 'дело А41-74275/24', limit: 1 }, (t) => t.includes('N 305-ЭС26-192') && total(t) < 10);
@@ -247,7 +274,7 @@ await call('search', { title: 'апелляционное определение
 // Values the database keeps away from their rows are put back by the order of the years.
 await call('read_article', { bank: 'MLAW', id: 438057, number: '2', max_chars: 3000 }, (t) => t.includes('свыше 125 л.с. до 150 л.с. (свыше 91,94 кВт до 110,33 кВт) включительно: 35}'));
 await call('get_links', { bank: 'LAW', id: 541275, direction: 'incoming', paragraph: 2080, from_banks: ['высшие суды'], limit: 1 }, (t) => JSON.parse(t).earlier_editions?.some((e) => e.id === 450444));
-await call('search', { legal_query: 'средство индивидуальной мобильности', banks: ['LAW'], limit: 1 }, (t) => t.includes('"results"') && !t.includes('by_legal_query'));
+await call('search', { legal_query: 'средство индивидуальной мобильности', banks: ['LAW'], limit: 1 }, (t) => t.includes('"results"') && t.includes('"searched"') && !t.includes('by_legal_query'));
 await call('search', { query: 'договор аренды квартиры', banks: ['LAW'], limit: 1 }, (t) => !t.includes('words_in_law'));
 await call('search', { query: 'беспилотных воздушных судов', title: 'Московской области', limit: 1 }, (t, r) => r.isError || !/О бюджете|исполнении бюджета/.test(t));
 // Rules repealed inside an act that stays in force; a draft and the act it became; the tables and digests of the editors.

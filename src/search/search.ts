@@ -7,6 +7,7 @@ import type { PostingIndex } from '../index/postings.js';
 import { indexOf, type BankIndex } from './bankindex.js';
 import { alternateForm, alternateStems, isGenitivePlural, sameLexeme, stems } from './morph.js';
 import { packDate } from './requisites.js';
+import { rankNorms, type NormCandidate, type NormContext } from './norms.js';
 import { TopHits, type Keep } from './tophits.js';
 
 export type Mode = 'document' | 'phrase' | 'near' | 'paragraph';
@@ -73,6 +74,8 @@ export interface Hit {
   date: number;
   /** Repealed, or not yet in force. */
   notInForce?: boolean;
+  /** With `norms`: the act or an article of it is called by the words asked for. */
+  devoted?: boolean;
   /** Index of the alternative query (from expandAlternatives) that found the document. */
   alt?: number;
 }
@@ -368,9 +371,9 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
 
   const top = new TopHits(req.keep);
   const ids = req.collectIds ? new IdSet() : undefined;
-  const found = (id: number, score: number): void => {
+  const found = (id: number, score: number, devoted = false): void => {
     ids?.add(id);
-    top.add({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}) });
+    top.add({ bank: bank.name, id, score, date: dates[id] ?? 0, ...(notInForce.has(id) ? { notInForce: true } : {}), ...(devoted ? { devoted } : {}) });
   };
   const result = (closest?: Hit[]): BankResult => ({
     bank: bank.name,
@@ -455,20 +458,20 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
   // The title of a decision retells the whole case, and a repealed act is not what a question is about.
   const named = isCourtBank(bank.name) ? undefined : namedByTitle(idx, req, groupKeys, (id) => want(id) && !notInForce.has(id));
 
-  const norm = req.norms && req.scope !== 'title' ? normScore(idx, words, wanted) : undefined;
+  const norm = req.norms && req.scope !== 'title' ? normContext(bank, idx, req, groupKeys, groupForms, wanted, dates) : undefined;
+  const ranked: NormCandidate[] = [];
   const lately = packDate(new Date(Date.now() - LATELY_MS).toISOString().slice(0, 10));
   for (const id of near ?? candidates) {
     if (postings.some((m) => !m.has(id))) continue;
     const lists = listsOf(id);
-    const span = lists.length > 1 ? smallestSpan(lists) : 0;
+    const span = lists.length > 1 && !norm ? smallestSpan(lists) : 0;
     const adjacent = lists.length > 1 && hasPhrase(lists);
     if (req.mode === 'phrase' && lists.length > 1 && !adjacent) continue;
     if (!near && brokenPhrase(lists)) continue;
     if (req.mode === 'near' && span >= req.distance) continue;
     if (starts && !sameParagraph(lists, starts.get(id) ?? [])) continue;
     if (norm) {
-      const titled = named?.has(id) && !amending?.has(id) ? 5 : 0;
-      found(id, norm(id, lists, span) + titled - (budgets?.has(id) ? 3 : 0));
+      ranked.push({ id, lists, inTitle: norm.inTitle(id) });
       continue;
     }
     let score = 0;
@@ -483,6 +486,10 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
     if (draft) score *= OF_A_DRAFT;
     if (named?.has(id)) score += NAMED * lists.length * ((dates[id] ?? 0) >= lately ? 1 : 0.5);
     found(id, score);
+  }
+  if (norm) {
+    const { scores, devoted } = rankNorms(ranked, norm);
+    for (const [id, score] of scores) found(id, score, devoted.has(id));
   }
   // Nothing passed the word order, distance or paragraph check: the best documents that hold every word anywhere,
   // ranked as in document mode, so that the caller sees where the words are without another search.
@@ -501,50 +508,49 @@ export function searchBank(bank: Bank, req: SearchRequest): BankResult {
 
 /** Codes and laws of the country; a decree of the Union State only outlines the laws of its members. */
 const LAW_KINDS = /^(?:Кодекс|Закон|Федеральный закон|Федеральный конституционный закон|Конституция)(?!\p{L})/iu;
-/** An occurrence beyond this many tells nothing of what the act is about. */
-const COUNTED_IN_NORMS = 16;
-const ARTICLE_WORD = 'СТАТЬЯ';
-/** Words from "Статья" to the end of a heading with the words asked for, besides those words: its number and the small ones. */
-const HEADING_REST = 7;
+const HEADING_WORDS = ['СТАТЬЯ', 'ГЛАВА'];
+/** «Об ответственном обращении с животными и о внесении изменений в ...» is the act itself. */
+const ONLY_CHANGES = /["<]\s*(?:Об?|о)\s+(?:внесении|введении|признании|ратификации)/u;
 
-/** How likely an act holds the rule asked for: its rank, how close the words stand, and whether they are the heading of an article. */
-function normScore(idx: BankIndex, words: PostingIndex, candidates: IdSet): (id: number, lists: number[][], span: number) => number {
-  const having = (forms: string[]): IdSet => {
+/** What rankNorms asks of the indexes. */
+function normContext(bank: Bank, idx: BankIndex, req: SearchRequest, groupKeys: Buffer[][], groupForms: FormCount[][], candidates: IdSet, dates: ArrayLike<number | undefined>): NormContext & { inTitle: (id: number) => number } {
+  const inTitles = (keys: Buffer[]): IdSet => {
     const out = new IdSet();
-    for (const form of forms) for (const id of idx.titleWords().lookup(encodeKey(form)!, false, (n) => candidates.has(n)).ids) out.add(id);
+    for (const key of keys) for (const id of idx.titleWords().lookup(key, false, (n) => candidates.has(n)).ids) out.add(id);
     return out;
   };
-  const amending = having(['ВНЕСЕНИИ', 'ВВЕДЕНИИ', 'ПРИЗНАНИИ', 'РАТИФИКАЦИИ']);
+  const amending = inTitles(['ВНЕСЕНИИ', 'ВВЕДЕНИИ', 'ПРИЗНАНИИ', 'РАТИФИКАЦИИ'].map((w) => encodeKey(w)!));
   const laws = new IdSet();
-  for (const k of idx.values('kind')) if (LAW_KINDS.test(k.value.trim())) for (const id of k.ids) if (candidates.has(id) && !amending.has(id)) laws.add(id);
-  const decrees = having(['ПРАВИТЕЛЬСТВА', 'ПЛЕНУМА']);
-  const headings = new Map<number, number[]>();
-  const { ids, positions } = words.lookup(encodeKey(ARTICLE_WORD)!, true, (id) => laws.has(id));
-  ids.forEach((id, i) => headings.set(id, positions![i]));
-  return (id, lists, span) => {
-    const n = lists.length;
-    let score = 0;
-    for (const l of lists) score += 0.3 * Math.log2(1 + Math.min(l.length, COUNTED_IN_NORMS));
-    if (n > 1) score += 3 * n * Math.sqrt(n / Math.max(n, span + 1));
-    if (amending.has(id)) return score - 2;
-    if (laws.has(id)) score += 4;
-    else if (decrees.has(id)) score += 2;
-    const reach = n + HEADING_REST;
-    if (n > 1 && headings.get(id)?.some((p) => lists.every((l) => within(l, p, p + reach)))) score += 6;
-    return score;
-  };
-}
-
-/** Whether an ascending list has a number between the two, both left out. */
-function within(list: number[], from: number, to: number): boolean {
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (list[mid] <= from) lo = mid + 1;
-    else hi = mid;
+  for (const k of idx.values('kind')) {
+    if (!LAW_KINDS.test(k.value.trim())) continue;
+    for (const id of k.ids) {
+      if (!candidates.has(id)) continue;
+      if (amending.has(id) && ONLY_CHANGES.test(bank.card(id).title ?? '')) continue;
+      laws.add(id);
+    }
   }
-  return list[lo] < to;
+  const want = (id: number): boolean => laws.has(id);
+  const headings = new Map<number, number[]>();
+  for (const word of HEADING_WORDS) {
+    const key = encodeKey(word)!;
+    const main = idx.words().lookup(key, true, want);
+    // The newest editions, those of the codes above all, are in the delta.
+    const { ids, positions } = idx.delta()?.overlay(main, key, want) ?? main;
+    ids.forEach((id, i) => headings.set(id, [...(headings.get(id) ?? []), ...positions![i]]));
+  }
+  const titled = groupKeys.map(inTitles);
+  const budgets = budgetActs(idx, req, candidates);
+  return {
+    bank,
+    spanOf: smallestSpan,
+    forms: groupForms.map((g) => g.map((f) => f.form.replace(/Ё/g, 'Е'))),
+    isLaw: want,
+    isAmending: (id) => amending.has(id) && !laws.has(id),
+    isBudget: (id) => !!budgets?.has(id),
+    headings: (id) => headings.get(id),
+    dates,
+    inTitle: (id) => titled.reduce((n, t) => n + Number(t.has(id)), 0),
+  };
 }
 
 /** What a word of the query adds when all of them stand in the title: «Что делать, если шумят соседи?» goes before books that use the words often. */

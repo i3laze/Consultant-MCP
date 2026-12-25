@@ -68,6 +68,8 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 ## Not doing, and why
 
 - Rates of a table with its cells out of place when the count of years and values differs: only a warning, never a guess of the rows.
+- A note at a table that has its years as rows in one column and the rates in the next (MOB 442330): the order is whole, the pairs can be counted.
+- An act that lacks the words of `legal_query` («ночное время», 230-ФЗ says «с 22 до 8 часов»): not found by them, `acts_note` says that the act may be missing.
 - «Дрон» as «беспилотное воздушное судно» in `words_in_law`: no act says so; `of` marks the definition as one of a guide, the wording is for `legal_query`.
 - Articles of laws whose headings are close to an everyday question (`articles_to_check`, NX3 field 243) - d4de. Built and taken out before the
   release: on 27 questions of an agent the right article was in 4 of 10 lists, in 1 of 4 with stricter rules. Questions close to the

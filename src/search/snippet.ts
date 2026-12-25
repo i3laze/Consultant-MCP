@@ -78,6 +78,8 @@ export function snippets(
   count: number,
   maxChars = 360,
   phrases: [number, number][] = [],
+  /** The rule is looked for: the article with the words in its heading, then the paragraph with the words close together. */
+  rule = false,
 ): Snippet[] {
   const alt = (forms: string[]): string => `(?:${forms.map(escape).join('|')})`;
   const word = (body: string): RegExp => new RegExp(`(?<![${LETTER}])${body}(?![${LETTER}])`);
@@ -107,6 +109,7 @@ export function snippets(
       const text = fold(p);
       const all = patterns.map((re) => re.exec(text)?.index ?? -1);
       const places = all.filter((k) => k >= 0);
+      if (rule && places.length) return { score: ruleScore(p, groups, all), at: places[0] };
       return { score: places.length + all.slice(0, quoted.length).filter((k) => k >= 0).length * patterns.length, at: places[0] ?? -1 };
     };
     const whole = matched(paragraph);
@@ -119,7 +122,7 @@ export function snippets(
     found.push(item);
     if (shortened && short.trimEnd().endsWith(':') && short.length < maxChars) unfinished = item;
     // Enough paragraphs with every group: nothing later can rank higher.
-    if (whole.score === best) complete++;
+    if (!rule && whole.score === best) complete++;
     if (complete >= count && !unfinished) break;
   }
   found.sort((a, b) => b.score - a.score || a.i - b.i);
@@ -131,6 +134,23 @@ export function snippets(
       text: (start > 0 ? '…' : '') + p.slice(start, start + maxChars) + (start + maxChars < p.length ? '…' : ''),
     };
   });
+}
+
+const HEADING = /^\s*(?:Статья|Глава|§)\s*\S/u;
+/** "Закон г. Москвы от 12.07.2002 N 42", "(в ред. Федерального закона ...)": the paragraph names acts and is no rule. */
+const NAMES_ACTS = /(?:закон|постановлени|приказ)\p{L}*\s[^.;]{0,60}?от \d\d?[. ]\S+ (?:\d{4} года |\d{4} г\. )?N/iu;
+
+/** How likely a paragraph is the rule asked for, by the words it has and the places of their first occurrences. */
+function ruleScore(p: string, groups: string[][], places: number[]): number {
+  const telling = places.map((at, g) => ({ at, counts: !!groups[g]?.some((w) => w.length > 3 || /\d/.test(w)) })).filter((x) => x.counts);
+  const asked = telling.length || places.length;
+  const found = (telling.length ? telling : places.map((at) => ({ at }))).filter((x) => x.at >= 0).map((x) => x.at);
+  if (!found.length) return 0.1;
+  const width = Math.max(...found) - Math.min(...found);
+  let score = found.length + (found.length > 1 ? 1 / (1 + width / 150) : 0);
+  if (HEADING.test(p) && found.length >= asked * 0.6) score += asked * 0.5;
+  if (NAMES_ACTS.test(p)) score -= 1.5;
+  return Math.max(0.1, score);
 }
 
 function fold(s: string): string {
