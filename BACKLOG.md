@@ -111,7 +111,7 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - The norms in force a consultation rests on beside each `similar_questions` - iteration 3, citizen. `links` direction=outgoing gives them; the changed ones are shown.
 - Several numbers in one `read what=article` - iteration 4, work. `fragments` takes several places, a list of references gives their paragraphs.
 - The whole row of a table in `find` - iteration 4, work. The files have no marks of rows; `context` counts paragraphs with text and goes up to 20.
-- Paragraph numbers in `read what=text` - iteration 4, work; f386. They would lengthen every answer.
+- The number of every paragraph in `read what=text` - iteration 4, work; f386. They would lengthen every answer: every tenth has it.
 - The plain form Н-1 before Н-1Е, «акт Н-1 форма» - iteration 4, work. All of them are listed.
 - Links to a chapter heading of an act without articles counted with its points - iteration 4, changes. Points are cited by themselves; `counted` says so.
 - A rule within the text that ends with a year («в 2026 - 2027 гг.») among the changes to come - iteration 4, changes. `dated_in_text` names the article.
@@ -125,6 +125,11 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A general reminder that consultations grow old (`old_answers`) - 18ae: it came with every search and said nothing of the answer at hand.
 - Fewer distant documents among the results for a question in everyday words - 8598. The useful answers stand in `similar_questions`.
 - Suggesting the right spelling of a mistyped word - 8598, 76f6. The search names the word that no document has.
+- Thick old books before short answers among the ordinary results - iteration 8. `similar_questions` and `by_legal_query` stand apart from them.
+- A claim form of 2013 among `forms` for a consumer - iteration 8. The database keeps it as in force; its date is shown.
+- A mark on a plenum ruling almost all points of which are repealed (VAS N 42) - iteration 8. Repealed points are marked where they are read.
+- The date and the words of a question left out of the search by words once an act or a case is recognised, codes first when the words of `legal_query` stand far apart
+  («задержка рейса») - iteration 8. The act is in `named_act`; the other order made good answers worse.
 - A card that differs from the text of the document - 1863. The summary is written by the editors of the database.
 - Forms of another word such as РУЛЕТ for «рулём», КРОВЬ for «кровли» - 1863, d19f. An ending model cannot tell them; they add little.
 - A change of punctuation alone in `editions` - 041c. It is left out on purpose.

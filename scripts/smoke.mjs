@@ -74,7 +74,14 @@ async function call(oldName, oldArgs, expect) {
   const [name, args] = translate(oldName, oldArgs);
   const r = await client.callTool({ name, arguments: args });
   const text = r.content.map((c) => c.text).join('\n');
-  const ok = expect ? expect(text, r) : !r.isError;
+  let ok = !r.isError;
+  try {
+    if (expect) ok = expect(text, r);
+  } catch (e) {
+    // An answer without the field looked for is a failure of this check, not the end of the others.
+    ok = false;
+    console.log(e.message);
+  }
   if (!ok) failures++;
   console.log(`\n== ${ok ? 'ok  ' : 'FAIL'} ${name} ${JSON.stringify(args)} ${r.isError ? '[error result] ' : ''}(${Math.round(performance.now() - t0)} ms, ${text.length} chars)`);
   console.log(text.slice(0, show));
@@ -245,9 +252,37 @@ await call('search', { query: 'расторжение брака', banks: ['LAW'
 const reference = (t) => JSON.parse(t).references;
 await call('search', { query: 'ст. 81 ТК РФ в редакции от 28.06.2014; ст. 12.8 КоАП в редакции от 23.07.2013; статья 158 УК РФ в редакции Федерального закона от 03.07.2016 № 323-ФЗ; Жилищный кодекс ст. 169 на дату 01.09.2022; Закон о защите прав потребителей от 07.02.1992 ст. 18; п. 1 ст. 126.1 ГК РФ' }, (t) => {
   const [labour, offences, criminal, housing, consumers, none] = reference(t);
-  return labour.editions_of_that_date[0].id === 164929 && offences.editions_of_that_date.some((e) => e.id === 148888) && /Статья 158/.test(criminal.place) && criminal.editions_of_that_date.length > 0
+  const named = (r) => [...(r.editions_of_that_date ?? []).map((e) => e.id), r.edition_with_the_change?.id];
+  return named(labour).includes(164929) && named(offences).includes(148888) && /Статья 158/.test(criminal.place) && /^20\d\d/.test(criminal.edition_with_the_change.valid_from)
     && housing.edition_on_the_date.id === 419231 && /Статья 18/.test(consumers.place) && /126\.1 is not in this document/.test(none.note);
 });
+// The change of an article takes effect later than the edition of its date; the place after the number; days that never were.
+const act = (t) => JSON.parse(t).named_act;
+const inLaw = (query, ok) => call('search', { query, banks: ['LAW'], limit: 1 }, (t) => ok(act(t)));
+await inLaw('ст. 224 НК в редакции ФЗ от 12.07.2024 N 176-ФЗ', (a) => a.edition_with_the_change.id === 466890);
+await inLaw('ст. 178 ТК РФ в редакции ФЗ от 13.07.2020 N 210-ФЗ', (a) => a.edition_with_the_change.id === 357134);
+await inLaw('ст. 81 ТК РФ на 01.05.2027', (a) => a.edition_on_the_date.id === 540439);
+await inLaw('ст. 81 ТК РФ в марте 2019', (a) => a.edition_on_the_date.id === 314838);
+await inLaw('ст. 105 УК РФ в первоначальной редакции', (a) => a.original_edition.id === 10699);
+await inLaw('ст. 105 УК на 01.06.1995', (a) => /did not exist/.test(a.note));
+await inLaw('ст. 105 УК на 31.02.2020', (a) => /no such day/.test(a.note));
+await inLaw('ФЗ от 21.12.2013 N 353-ФЗ ст. 99', (a) => /article 99 is not/.test(a.note));
+await inLaw('ФЗ от 27.07.2006 N 152-ФЗ ст. 9 ч. 4', (a) => /^Статья 9\..*ч 4/.test(a.place));
+await inLaw('постановление Правительства РФ 354 коммунальные услуги', (a) => a.id === 522272);
+await call('search', { query: 'ставка рефинансирования сегодня', banks: ['LAW'], limit: 1 }, (t) => JSON.parse(t).acts_by_title[0].id === 12453);
+// Bills and their fate; the numbers people cut short.
+await call('search', { query: 'законопроект 481586-8' }, (t) => JSON.parse(t).bill.documents.every((d) => /Отклонен/.test(d.stage)));
+await call('search', { query: 'платформенная экономика', banks: ['PRJ'], limit: 3 }, (t) => JSON.parse(t).results.some((d) => /N 289-ФЗ/.test(d.adopted_as)));
+await call('search', { query: 'определение 5-КГ23-12' }, (t) => JSON.parse(t).case.documents[0].id === 755033);
+await call('search', { query: '305-ЭС19-16942(2)' }, (t) => JSON.parse(t).case.documents[0].id === 609760);
+await call('search', { query: '305-ЭС19-16942(999)' }, (t) => /no ruling/.test(JSON.parse(t).case.remark));
+await call('search', { query: 'чем закончилось дело 33-1234/2022', limit: 1 }, (t) => total(t) > 5 && /every region/.test(JSON.parse(t).number_note));
+await call('search', { query: '20АП-4646/2023', limit: 1 }, (t) => JSON.parse(t).results[0].id === 100119);
+await call('search', { legal_query: 'высота ограждения садового земельного участка', limit: 4 }, (t) => JSON.parse(t).results.some((d) => d.bank === 'STR'));
+await call('search', { query: 'купить участок', legal_query: 'выдача разрешения на строительство не требуется', banks: ['LAW'], limit: 3 }, (t) => byLaw(t).results.some((d) => /^Статья 51/.test(d.see_also_article?.text)));
+await call('search', { query: 'потерял военный билет', legal_query: 'утрата документов воинского учета административная ответственность', banks: ['LAW'], limit: 1 }, (t) => !byLaw(t).acts_note);
+await call('search', { dispute: 'защита прав потребителей', banks: ['RAPS001'], limit: 1 }, (t) => /whole section/.test(JSON.parse(t).rubrics.dispute.note));
+await call('editions', { bank: 'LAW', id: 10699, on_date: '1990-01-01' }, (t) => /first edition is valid from 1997-01-01/.test(JSON.parse(t).in_force_note));
 // Numbers of cases as people write them.
 await call('search', { query: 'определение ВС РФ № 49-КГ21-1-К6', limit: 1 }, (t) => JSON.parse(t).results[0].id === 664112);
 await call('search', { query: 'постановление Ф05-6972/2019', limit: 1 }, (t) => JSON.parse(t).total === 2);

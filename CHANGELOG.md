@@ -9,14 +9,22 @@ write only significant changes, as a chat using the server would notice them, no
 
 - `legal_query` in `search`: the same question in the words an act would use («правила полетов дронов» → «беспилотное воздушное судно разрешение использование воздушного пространства»).
   Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`: the act or article called by these words first, with that very article as the paragraph;
-  laws and decrees above orders, orders for one agency or trade, letters and rulings below the general rules, no calendars or digests. `acts_note` says when no act on the subject is among the first. Given alone, `legal_query` searches the acts in force only.
+  laws and decrees above orders, orders for one agency or trade, letters and rulings below the general rules, no calendars or digests. The paragraph shown is the one where most of the words stand together; `see_also_article` names another article of the act that is called by them.
+  Standards and building rules (ГОСТ, СП, СНиП) are searched too when the words are about building. `acts_note` says when the first acts do not seem to be on the subject. Given alone, `legal_query` searches the acts in force only.
   Acts of Moscow, its region and Saint Petersburg are searched too when the region is named («в Подмосковье», «в Питере»); `searched` says what was. A list of references in it is checked one by one.
   `law_hint` asks for `legal_query` when no rule in force is among the first results, also for a question of one or two words («алименты», «НДС ставка»).
 - `words_in_law`: what an act in force means by an everyday word of the query («дрон», «майнинг», «спам»), from the dictionary of terms; laws and decrees first, and `of` marks a definition of another document.
 - The number of a case as the query finds the case, however it is written («А41-74275/24», «решение по делу А60-6293/2023», «49-КГ21-1-К6», «Ф05-6972/2019», «305-ES19-16064», a УИД); among other words it brings
-  the documents of the case in `case`, several numbers in `cases`. `case_note` says that a case is not in the database.
+  the documents of the case in `case`, several numbers in `cases`. `case_note` says that a case is not in the database. A number without its ending («5-КГ23-12» for «5-КГ23-12-К2») finds the case with a `remark`,
+  «305-ЭС19-16942(2)» gives that very ruling first; «33-1234/2022», «88-26577/2022» and «20АП-4646/2023» are understood, with a note that every region has such a number.
+- A bill by its number («принят ли законопроект 818636-8»): `bill` with its card and passport, `stage` tells its fate (rejected, signed), `adopted_as` the law it became.
 - `named_act` for a past day («ГК 395 на 1 мая 2015») names the edition of that day, `edition_on_the_date`; for a year («ст. 164 НК РФ редакция 2015») it says how to get it.
-  «В редакции от 28.06.2014» and «в редакции Федерального закона от …» name the text with those amendments: `editions_of_that_date`.
+  «В редакции от 28.06.2014» and «в редакции Федерального закона от …» name the text with those amendments: `edition_with_the_change` is the first one in which the article asked for was changed by that act, which may be months later
+  (ст. 224 НК, 176-ФЗ of July 2024: from 1 January 2025), `editions_of_that_date` those that bear the date. Also a month («в марте 2019»), a day to come («на 01.05.2027»), «в первоначальной редакции»; a day that does not exist or on which there was no act yet is said to be so.
+- An article after the number of a law is found («ФЗ от 27.07.2006 N 152-ФЗ ст. 9 ч. 4»), and a decree without its date when the other words tell which one («постановление Правительства РФ 354 коммунальные услуги»).
+- «Какая сейчас ключевая ставка», «ставка рефинансирования сегодня»: the table of the rate, kept up to date, is in `acts_by_title`.
+- `authority_note` no longer offers names of persons for a ministry and sends to the bank QUEST for its letters; a `dispute` that is only the name of a whole section has a `note`.
+- `read what=text` has the number of every tenth paragraph; `editions` says when the act was not in force yet on the day and when it has one edition only.
 - Tables with a value for every year whose cells the database keeps away from their rows (rates of the transport tax of Moscow): a note `TABLE` before them has the rows put back together, or says that it cannot be told.
 - `drafts_note`: how many drafts have the words of a question about a ban or a change, or those of its `legal_query`. `stage` says when work on a draft was given up.
 - «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice;

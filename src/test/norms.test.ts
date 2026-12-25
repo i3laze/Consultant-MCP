@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nameOf, rankNorms, titleScore, type NormContext } from '../search/norms.js';
-import { snippets } from '../search/snippet.js';
+import { ruleSnippets, snippets } from '../search/snippet.js';
 
 const TITLES: Record<number, string> = {
   1: 'Федеральный закон от 27.07.2006 N 152-ФЗ (ред. от 24.06.2025) "О персональных данных"',
@@ -56,6 +56,21 @@ test('for a rule the article with the words in its heading is shown, not the lis
     'Статья 1155. Принятие наследства по истечении установленного срока',
   ];
   const groups = [['ПРИНЯТИЕ', 'ПРИНЯТИИ', 'ПРИНЯТО'], ['НАСЛЕДСТВА', 'НАСЛЕДСТВО'], ['ИСТЕЧЕНИИ'], ['УСТАНОВЛЕННОГО', 'УСТАНОВЛЕННЫМ'], ['СРОКА', 'СРОК']];
-  assert.equal(snippets(text, groups, 1, 360, [], true)[0].paragraph, 2);
+  assert.equal(ruleSnippets(text, groups, 1)[0].paragraph, 2);
   assert.equal(snippets(text, groups, 1)[0].paragraph, 0);
+});
+
+test('the words of a chapter count for the articles in it, and an article called by them is named besides', () => {
+  const chapter = [
+    'Глава 47. РАБОТА ВАХТОВЫМ МЕТОДОМ',
+    'Статья 299. Продолжительность вахты',
+    'Продолжительность вахты не должна превышать одного месяца.',
+    'Статья 300. Учет рабочего времени',
+    'При вахтовом методе работы устанавливается учет времени.',
+  ];
+  const groups = [['ВАХТОВЫЙ', 'ВАХТОВЫМ', 'ВАХТОВОМ'], ['МЕТОД', 'МЕТОДОМ', 'МЕТОДЕ'], ['ПРОДОЛЖИТЕЛЬНОСТЬ'], ['ВАХТЫ']];
+  assert.equal(ruleSnippets(chapter, groups, 1)[0].paragraph, 1);
+  const rule = ['Статья 5. Сроки', 'Выдача разрешения на стройку не требуется при ремонте.', 'Статья 51. Разрешение на стройку'];
+  const [best] = ruleSnippets(rule, [['ВЫДАЧА'], ['РАЗРЕШЕНИЯ', 'РАЗРЕШЕНИЕ'], ['СТРОЙКУ'], ['ТРЕБУЕТСЯ']], 1);
+  assert.deepEqual([best.paragraph, best.close, best.other?.paragraph], [1, 1, 2]);
 });

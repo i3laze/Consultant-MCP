@@ -1,3 +1,5 @@
+import { weightOf } from './norms.js';
+
 /** Longest paragraph shown whole by a search inside a document. */
 const WHOLE_PARAGRAPH = 2000;
 /** Characters kept on each side of a match in a longer one. */
@@ -58,6 +60,10 @@ export interface Snippet {
   /** Paragraph index, usable as from_paragraph in read_document. */
   paragraph: number;
   text: string;
+  /** Share of the words asked for that stand in it, by weight; only for a rule. */
+  close?: number;
+  /** Another article whose heading has most of the words: the rule may be there. */
+  other?: { paragraph: number; text: string };
 }
 
 /**
@@ -78,8 +84,6 @@ export function snippets(
   count: number,
   maxChars = 360,
   phrases: [number, number][] = [],
-  /** The rule is looked for: the article with the words in its heading, then the paragraph with the words close together. */
-  rule = false,
 ): Snippet[] {
   const alt = (forms: string[]): string => `(?:${forms.map(escape).join('|')})`;
   const word = (body: string): RegExp => new RegExp(`(?<![${LETTER}])${body}(?![${LETTER}])`);
@@ -109,7 +113,6 @@ export function snippets(
       const text = fold(p);
       const all = patterns.map((re) => re.exec(text)?.index ?? -1);
       const places = all.filter((k) => k >= 0);
-      if (rule && places.length) return { score: ruleScore(p, groups, all), at: places[0] };
       return { score: places.length + all.slice(0, quoted.length).filter((k) => k >= 0).length * patterns.length, at: places[0] ?? -1 };
     };
     const whole = matched(paragraph);
@@ -122,35 +125,110 @@ export function snippets(
     found.push(item);
     if (shortened && short.trimEnd().endsWith(':') && short.length < maxChars) unfinished = item;
     // Enough paragraphs with every group: nothing later can rank higher.
-    if (!rule && whole.score === best) complete++;
+    if (whole.score === best) complete++;
     if (complete >= count && !unfinished) break;
   }
   found.sort((a, b) => b.score - a.score || a.i - b.i);
-  return found.slice(0, count).map(({ i, at, p }) => {
-    if (p.length <= maxChars) return { paragraph: i, text: p };
-    const start = Math.max(0, Math.min(at - Math.floor(maxChars / 3), p.length - maxChars));
-    return {
-      paragraph: i,
-      text: (start > 0 ? '…' : '') + p.slice(start, start + maxChars) + (start + maxChars < p.length ? '…' : ''),
-    };
-  });
+  return found.slice(0, count).map(({ i, at, p }) => ({ paragraph: i, text: windowAt(p, at, maxChars) }));
 }
 
-const HEADING = /^\s*(?:Статья|Глава|§)\s*\S/u;
-/** "Закон г. Москвы от 12.07.2002 N 42", "(в ред. Федерального закона ...)": the paragraph names acts and is no rule. */
-const NAMES_ACTS = /(?:закон|постановлени|приказ)\p{L}*\s[^.;]{0,60}?от \d\d?[. ]\S+ (?:\d{4} года |\d{4} г\. )?N/iu;
+function windowAt(p: string, at: number, maxChars: number): string {
+  if (p.length <= maxChars) return p;
+  const start = Math.max(0, Math.min(at - Math.floor(maxChars / 3), p.length - maxChars));
+  return (start > 0 ? '…' : '') + p.slice(start, start + maxChars) + (start + maxChars < p.length ? '…' : '');
+}
 
-/** How likely a paragraph is the rule asked for, by the words it has and the places of their first occurrences. */
-function ruleScore(p: string, groups: string[][], places: number[]): number {
-  const telling = places.map((at, g) => ({ at, counts: !!groups[g]?.some((w) => w.length > 3 || /\d/.test(w)) })).filter((x) => x.counts);
-  const asked = telling.length || places.length;
-  const found = (telling.length ? telling : places.map((at) => ({ at }))).filter((x) => x.at >= 0).map((x) => x.at);
-  if (!found.length) return 0.1;
-  const width = Math.max(...found) - Math.min(...found);
-  let score = found.length + (found.length > 1 ? 1 / (1 + width / 150) : 0);
-  if (HEADING.test(p) && found.length >= asked * 0.6) score += asked * 0.5;
-  if (NAMES_ACTS.test(p)) score -= 1.5;
-  return Math.max(0.1, score);
+const ARTICLE = /^\s*Статья\s+\d/iu;
+const CHAPTER = /^\s*(?:Глава|Раздел|§|[IVXLC]+\.)\s*\S/u;
+/** "Закон г. Москвы от 12.07.2002 N 42", "(в ред. Федерального закона ...)": the paragraph names acts and is no rule. */
+const NAMES_ACTS = /^\s*\((?:.{0,30}в ред\.|.{0,30}введен)|(?:закон|постановлени|приказ)\p{L}*\s[^.;]{0,120}?от \d\d?[. ]\S+ (?:\d{4} года |\d{4} г\. )?N/iu;
+/** "1. Утвердить прилагаемые Правила ...": the rules themselves are below. */
+const APPROVES = /^\s*(?:\d+\.\s*)?(?:Утвердить|Признать утратившими?|Установить, что)/iu;
+/** Occurrences of a word looked at in one paragraph. */
+const PLACES = 12;
+/** Share of the words in the heading of an article worth naming beside the paragraph shown. */
+const CALLED_SO = 0.45;
+const HEADING_CHARS = 200;
+
+/**
+ * The paragraphs most likely to be the rule asked for: with most of the words, close together, what the headings above say counted
+ * by half («Продолжительность вахты» stands in the chapter on work «вахтовым методом»); an article called by the words before all.
+ */
+export function ruleSnippets(paragraphs: Iterable<string>, groups: string[][], count: number, maxChars = 360): Snippet[] {
+  const patterns = groups.map((forms) => new RegExp(`(?<![${LETTER}])(?:${forms.map(escape).join('|')})(?![${LETTER}])`, 'g'));
+  const weights = groups.map((forms) => Math.max(0, ...forms.slice(0, 8).map(weightOf)));
+  // "без", "при" alone: then they are what there is.
+  if (!weights.some(Boolean)) weights.fill(1);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let [article, chapter] = [new Set<number>(), new Set<number>()];
+  const found: { i: number; score: number; close: number; at: number; p: string; within: number }[] = [];
+  let i = -1;
+  let named: boolean = false;
+  let within = -1;
+  let called: { paragraph: number; text: string; share: number } | undefined;
+  for (const p of paragraphs) {
+    i++;
+    const text = fold(p);
+    const places: [number, number][] = [];
+    const own = new Set<number>();
+    patterns.forEach((re, g) => {
+      let n = 0;
+      for (const m of text.matchAll(re)) {
+        own.add(g);
+        places.push([m.index, g]);
+        if (++n >= PLACES) break;
+      }
+    });
+    const heading = ARTICLE.test(p);
+    // Its name goes on in the next lines, in capitals.
+    const goesOn: boolean = named && p === p.toUpperCase() && /\p{L}/u.test(p);
+    named = goesOn || CHAPTER.test(p) || (named && !p.trim());
+    if (goesOn) chapter = new Set([...chapter, ...own]);
+    else if (CHAPTER.test(p)) [chapter, article] = [own, new Set()];
+    else if (heading) article = own;
+    let weight = 0;
+    let above = 0;
+    weights.forEach((w, g) => {
+      if (own.has(g)) weight += w;
+      else if (article.has(g) || chapter.has(g)) above += w;
+    });
+    if (heading) {
+      within = i;
+      // Of two headings with the same words the shorter one is about them.
+      const share = weight / total;
+      if (share >= CALLED_SO && (!called || share > called.share || (share === called.share && p.length < called.text.length))) called = { paragraph: i, text: p.trim(), share };
+    }
+    if (!weight) continue;
+    const { from, width } = narrowest(places, own.size);
+    let score = weight + above * 0.5 + (own.size > 1 ? 1 / (1 + width / 150) : 0);
+    if (heading) score += total * 0.5 * ((weight + above * 0.5) / total) ** 3;
+    if (NAMES_ACTS.test(p)) score -= 1.5;
+    else if (APPROVES.test(p)) score -= 0.7;
+    found.push({ i, score, close: weight / total, at: from, p, within });
+  }
+  found.sort((a, b) => b.score - a.score || a.i - b.i);
+  const shown = found.slice(0, count);
+  const other = called && !shown.some((f) => f.within === called!.paragraph) ? { paragraph: called.paragraph, text: called.text.slice(0, HEADING_CHARS) } : undefined;
+  return shown.map(({ i, at, p, close }, k) => ({ paragraph: i, text: windowAt(p, at, maxChars), close, ...(other && !k ? { other } : {}) }));
+}
+
+/** The narrowest stretch that has every one of the words found. */
+function narrowest(places: [number, number][], kinds: number): { from: number; width: number } {
+  places.sort((a, b) => a[0] - b[0]);
+  const held = new Map<number, number>();
+  let best = { from: places[0][0], width: Infinity };
+  let left = 0;
+  for (const [at, g] of places) {
+    held.set(g, (held.get(g) ?? 0) + 1);
+    while (held.size === kinds) {
+      const [start, first] = places[left];
+      if (at - start < best.width) best = { from: start, width: at - start };
+      held.set(first, held.get(first)! - 1);
+      if (!held.get(first)) held.delete(first);
+      left++;
+    }
+  }
+  return best;
 }
 
 function fold(s: string): string {

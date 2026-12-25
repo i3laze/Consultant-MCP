@@ -26,7 +26,7 @@ const ENOUGH = 0.4;
 /** The same for a guide of «Азбука права»: its title names the subject alone ("Как взыскать алименты?"). */
 const ENOUGH_FOR_GUIDE = 0.25;
 /** Words of any question; they say nothing about the subject. */
-export const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|ЗАЧЕМ|КУДА|ДЕЛАТЬ|СДЕЛАТЬ|МОЖНО|НУЖНО|НАДО|ЛИ|ЕСЛИ|ЕСТЬ|БЫТЬ|БЫЛ|БЫЛО|ИМЕЕТ|ИМЕЮ|ПРАВО|МЕНЯ|МНЕ|МОЙ|МОЯ|МОИ|ОНА|ОНИ|ЕГО|ЭТО|ЭТОТ|ДЛЯ|ПРИ|БЕЗ|ИЛИ|КАКОЙ|КАКИЕ|КАКАЯ|СКОЛЬКО)$/;
+export const COMMON = /^(?:ЧТО|КАК|ГДЕ|КОГДА|КТО|ПОЧЕМУ|ЗАЧЕМ|КУДА|ДЕЛАТЬ|СДЕЛАТЬ|МОЖНО|НУЖНО|НАДО|ЛИ|ЕСЛИ|ЕСТЬ|БЫТЬ|БЫЛ|БЫЛО|ИМЕЕТ|ИМЕЮ|ПРАВО|МЕНЯ|МНЕ|МОЙ|МОЯ|МОИ|ОНА|ОНИ|ЕГО|ЭТО|ЭТОТ|ДЛЯ|ПРИ|БЕЗ|ИЛИ|КАКОЙ|КАКИЕ|КАКАЯ|КАКОВА|СКОЛЬКО|СЕЙЧАС|СЕГОДНЯ|ТЕКУЩАЯ|ТЕКУЩИЙ|ТЕКУЩЕЕ)$/;
 /** Titles longer than this tell a story, and hold many words by chance. */
 const PLAIN_TITLE = 160;
 const OLD_YEARS = 5;
@@ -443,13 +443,16 @@ export function namedByTitle(banks: Bank[], query: string, limit: number): Simil
       const title = card.title.replace(/\([^()]*\)/g, ' ');
       const name = /["<]([^"<>].*)[">]/s.exec(title)?.[1] ?? /:\s*(.+)$/s.exec(title)?.[1] ?? title;
       if (AMENDS_ONE.test(name)) continue;
-      const own = [...new Set(name.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? [])].filter((w) => !COMMON.test(w) && !OF_ANY_NAME.test(w));
+      const inOrder = (name.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{3,}/g) ?? []).filter((w) => !COMMON.test(w) && !OF_ANY_NAME.test(w));
+      const own = [...new Set(inOrder)];
       const inTitle = known.filter((w) => own.some(w.fits)).length / known.length;
       const asked = own.filter((o) => known.some((w) => w.fits(o))).length / Math.max(1, own.length);
       // One word that is asked and missing, one that is there and not asked: "платных ветеринарных услуг" for "платных образовательных".
       const same = own.length > 1 && asked >= 0.8 && inTitle >= 0.5 && (asked === 1 || inTitle === 1);
       const begins = table && inTitle === 1 && own.slice(0, known.length).every((o) => known.some((w) => w.fits(o)));
-      if (!same && !begins && !(words.length > 2 && inTitle === 1 && asked >= 0.6)) continue;
+      // "ставка рефинансирования" stands within the name of the table of the key rate.
+      const together = table && inTitle === 1 && !/\d/.test(text) && words.some((w) => !/^(?:ФЕДЕРАЛЬН|ЗАКОН)/.test(w)) && inOrder.some((_, at) => at + known.length <= inOrder.length && inOrder.slice(at, at + known.length).every((o) => known.some((w) => w.fits(o))));
+      if (!same && !begins && !together && !(words.length > 2 && inTitle === 1 && asked >= 0.6)) continue;
       const of: string[] = name.match(/(?<!\d)(?:19|20)\d\d(?!\d)/g) ?? [];
       if (of.length && !(years.length ? of.some((y) => years.includes(y)) : of.some((y) => Number(y) >= thisYear))) continue;
       out.push({ bank, id, score: Math.round((inTitle + asked) * 10) + (of.length && years.length ? 3 : 0), date: dates[id] ?? 0 });

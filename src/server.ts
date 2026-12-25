@@ -28,14 +28,14 @@ import { MAIN_KINDS, CLOSEST, everydayWords, expandAlternatives, expandPrefix, p
   courtNames, tidyQuery, suspiciousAlternatives, validateQuery, type Hit, type Mode } from './search/search.js';
 import { type BankJob } from './search/job.js';
 import { SearchClient } from './search/client.js';
-import { aroundMatches, passages, snippets } from './search/snippet.js';
+import { ruleSnippets, aroundMatches, passages, snippets } from './search/snippet.js';
 import { everydayActs } from './index/everyday.js';
 import { bankGroup, bankRank, GROUP_NAMES } from './bankgroups.js';
 import { bankName, describeBanks } from './banknames.js';
 import { banksToSkip } from './search/prune.js';
 import { documentUrl, labelUrl, markdownLink } from './doclink.js';
 import { bankSubjects } from './index/bankcodes.js';
-import { actText, beginOf, changedParagraphs, narrow, type ChangedParagraph, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
+import { actText, beginOf, bySuccession, changedParagraphs, narrow, type ChangedParagraph, changeHistory, parseScope, scopeNames, unitKey, type EditionChanges } from './index/changes.js';
 import { actRank, definitionFor, findTerms, termsNamed, isGlossary, type Term } from './index/terms.js';
 import { editions, F_PLACE, OPEN_ENDED, today, type EditionChain } from './index/editions.js';
 import { isPrepared, markPrepared } from './index/tablecache.js';
@@ -338,20 +338,49 @@ function isGoneAnnex(paragraphs: string[], phrase: string): boolean {
 }
 
 /** "в 2015 году", "на 1 мая 2015", "в редакции от 01.05.2015", "редакция 2015": a day or a year past, not the date of the act itself. */
-function pastTime(text: string): { words: string; year: string; day?: string; amended?: true } | undefined {
+function pastTime(text: string): { words: string; year: string; day?: string; amended?: true; original?: true; impossible?: string } | undefined {
   const figures = datesInFigures(text.toLowerCase());
+  const without = (part: string): string => figures.replace(part, ' ').replace(/\s+/g, ' ').trim();
+  const first = /(?<!\p{L})(?:в )?(?:самой )?(?:перво(?:начальн\p{L}*|й)|изначальн\p{L}*)\s+ред(?:акци\p{L}*|\.)/u.exec(figures);
+  if (first) return { words: without(first[0]), year: '', original: true };
   // "в редакции Федерального закона от 03.07.2016 N 323-ФЗ": the law that made the edition, not the one asked about.
   const by = BY_A_LAW.exec(figures);
   if (by) return { words: figures.replace(by[0], ' ').replace(/\s+/g, ' ').trim(), year: by[3], day: `${by[3]}-${by[2]}-${by[1].padStart(2, '0')}`, amended: true };
   const day = /(?<!\p{L})(?:(?:в )?ред(?:акци\p{L}*|\.)?(?:,? действ\p{L}+)?(?: на| от)?|(?:по состоянию )?на(?: дату)?|действ\p{L}+(?: на)?)\s+(\d\d?)[. ](\d\d)[. ]((?:19|20)\d\d)(?!\d)(?:\s*г(?:\.|од\p{L}*))?/u.exec(figures);
   const year = day ? undefined : /(?<!\p{L})(?:(?:в|за|на)\s+((?:19|20)\d\d)\s*(?:г\.|год\p{L}*)|(?:в )?ред(?:акци\p{L}*|\.)(?: на| за| от)?\s+((?:19|20)\d\d)(?![\d.])(?:\s*(?:г\.|год\p{L}*))?)|(?<=\p{L}\p{L}\s)((?:19|20)\d\d)(?:\s*(?:г\.|год\p{L}*))?\s*$/u.exec(figures);
-  const found = day ?? year;
+  // "в марте 2019": its first day.
+  const month = day ? undefined : /(?<!\p{L})(?:в|на|за)\s+(январ|феврал|март|апрел|ма|июн|июл|август|сентябр|октябр|ноябр|декабр)\p{L}{0,2}\s+((?:19|20)\d\d)(?!\d)(?:\s*г(?:\.|од\p{L}*))?/u.exec(figures);
+  const found = day ?? month ?? year;
   if (!found) return undefined;
-  const date = day && `${day[3]}-${day[2]}-${day[1].padStart(2, '0')}`;
-  if (date && Number.isNaN(Date.parse(date))) return undefined;
-  const of = day?.[3] ?? year![1] ?? year![2] ?? year![3];
-  if (date ? date >= today() : Number(of) >= new Date().getFullYear()) return undefined;
+  const date = day ? `${day[3]}-${day[2]}-${day[1].padStart(2, '0')}` : month ? `${month[2]}-${String(MONTH_STEMS.indexOf(month[1]) + 1).padStart(2, '0')}-01` : undefined;
+  const of = day?.[3] ?? month?.[2] ?? year![1] ?? year![2] ?? year![3];
+  const real = date === undefined || (!Number.isNaN(Date.parse(date)) && new Date(`${date}T00:00:00Z`).toISOString().startsWith(date));
+  if (!real) return { words: without(found[0]), year: of, impossible: `${day![1]}.${day![2]}.${day![3]}` };
+  if (date ? date === today() : Number(of) >= new Date().getFullYear()) return undefined;
   return { words: figures.replace(found[0], ' ').replace(/\s+/g, ' ').trim(), year: of, ...(date ? { day: date, ...(/^(?:в )?ред/u.test(found[0]) && !/действ|\sна\s/u.test(found[0]) ? { amended: true as const } : {}) } : {}) };
+}
+
+const MONTH_STEMS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'];
+
+/** Editions read for the one in which an act changed an article: most parts of a law take effect within a year or two. */
+const EDITIONS_READ = 20;
+/** The number of the article the paragraph belongs to. */
+function articleOf(b: Bank, id: number, paragraph: unknown): string | undefined {
+  const paragraphs = b.paragraphs(id);
+  for (let at = typeof paragraph === 'number' ? paragraph : -1; at >= 0; at--) {
+    const number = /^\s*Статья\s+(\d+(?:[.-]\d+)*)/i.exec(paragraphs[at] ?? '')?.[1];
+    if (number) return number;
+  }
+  return undefined;
+}
+/** The first edition whose notes at the article name an act of that day. */
+function changedBy(b: Bank, chain: EditionChain, article: string, day: string): EditionChain['editions'][number] | undefined {
+  const date = `от ${day.split('-').reverse().join('.')} `;
+  const scope = parseScope(`ст. ${article}`);
+  return bySuccession(chain.editions)
+    .filter((e) => beginOf(e) >= day)
+    .slice(0, EDITIONS_READ)
+    .find((e) => [...narrow(actText(b.paragraphs(e.id), safeNotes(b, e.id)), scope).values()].some((u) => [...u.acts].some((a) => a.startsWith(date))));
 }
 
 /** Editions of one date named at most. */
@@ -364,26 +393,42 @@ function namedAct(base: Base, targets: Bank[], text: string): Record<string, unk
   if (!out || !past || out.acts) return out;
   const b = targets.find((t) => t.name === out.bank);
   let then: Record<string, unknown> | undefined;
+  const said = (note: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ ...out, ...more, note: [out.note, note].filter(Boolean).join('; ') });
+  if (past.impossible) return said(`there is no such day as ${past.impossible}: this is the edition in force today`);
+  const linked = (e: { id: number; from: string | null; to: string | null }): Record<string, unknown> => ({ id: e.id, link: brief(b!, e.id).link, ...(e.from ? { valid_from: e.from } : {}), ...(e.to ? { valid_to: e.to } : {}) });
   try {
-    const chain = past.day && b ? editions(b, Number(out.id), past.day) : undefined;
+    const chain = b ? editions(b, Number(out.id), past.day) : undefined;
+    if (chain && past.original) {
+      const first = bySuccession(chain.editions)[0];
+      return first.id === out.id ? said('this is its first edition') : said('this is the edition in force today: the first one is original_edition, read the text there', { original_edition: linked(first) });
+    }
+    const adopted = chain?.editions.map((e) => e.editionDate).filter((d): d is string => !!d).sort()[0];
+    if (chain && past.day && adopted && past.day < adopted) return said(`on ${past.day} this act did not exist: it was adopted on ${adopted}. This is the edition in force today; what was in force before is another act`);
+    const article = past.amended && chain && past.day && /(?<!\p{L})ст(?:ать|\.|\s)/iu.test(text) ? articleOf(b!, Number(out.id), out.paragraph) : undefined;
+    if (article) {
+      // The amendments of one law take effect one after another: the edition of its date may have the article unchanged.
+      const changed = changedBy(b!, chain!, article, past.day!);
+      const more = `parts of one law may take effect at different times: editions with article="${article}" lists every change`;
+      if (changed) return said(`${changed.id === out.id ? `this edition, in force today, is the first` : 'this is the edition in force today: edition_with_the_change is the first'} in which article ${article} names an act of ${past.day} among those that changed it${changed.id === out.id ? '' : ', read the article there'}; ${more}`, changed.id === out.id ? {} : { edition_with_the_change: linked(changed) });
+    }
     // "в редакции от 28.06.2014" is the name of the edition: the date of the act that made it, which took effect later.
-    const named = past.amended ? (chain?.editions ?? []).filter((e) => e.editionDate === past.day) : [];
+    const named = past.amended && past.day ? (chain?.editions ?? []).filter((e) => e.editionDate === past.day) : [];
     named.sort((x, y) => (x.from ?? '').localeCompare(y.from ?? ''));
     if (named.some((e) => e.id === out.id)) return out;
     if (named.length) {
       return {
         ...out,
         editions_of_that_date: named.slice(-EDITIONS_OF_A_DAY).map((e) => ({ id: e.id, ...(e === named.at(-1) ? { link: brief(b!, e.id).link } : {}), ...(e.from ? { valid_from: e.from } : {}), ...(e.to ? { valid_to: e.to } : {}) })),
-        note: [out.note, `this is the edition in force today: the one asked for, with the amendments of ${past.day}, is in editions_of_that_date${named.length > 1 ? ' (several, as its amendments took effect one after another: the last one has them all, valid_from and valid_to tell which one a day needs)' : ''}, read the article there; it was not in force on ${past.day} itself unless valid_from says so`].filter(Boolean).join('; '),
+        note: [out.note, `this is the edition in force today: the one asked for, with the amendments of ${past.day}, is in editions_of_that_date${named.length > 1 ? ' (several, as its amendments took effect one after another: an article may have changed in a later one only, valid_from and valid_to tell which one a day needs)' : ''}${article ? `; article ${article} names no act of that day in its notes: it may not have been changed by it` : ''}, read the article there; it was not in force on ${past.day} itself unless valid_from says so`].filter(Boolean).join('; '),
       };
     }
-    const id = chain?.inForceId;
-    if (id === out.id) return out;
+    const id = past.day ? chain?.inForceId : undefined;
+    if (id === out.id) return past.day! > today() ? said(`by what is adopted so far this edition is in force on ${past.day} too`) : out;
     if (id) then = brief(b!, id);
   } catch {
     // the chain cannot be read: the note says how to ask for it
   }
-  const note = then ? `${past.amended ? `no edition is dated ${past.day}; ` : ''}this is the edition in force today: on ${past.day} that of edition_on_the_date was, read the article there` : `this is the edition in force today: for ${past.day ?? past.year} take the id editions gives with on_date`;
+  const note = past.day && past.day > today() ? `this is the edition in force today: ${then ? `for ${past.day} amendments are adopted already, read edition_on_the_date` : `no known edition covers ${past.day}`}` : then ? `${past.amended ? `no edition is dated ${past.day}; ` : ''}this is the edition in force today: on ${past.day} that of edition_on_the_date was, read the article there` : `this is the edition in force today: for ${past.day ?? past.year} take the id editions gives with on_date`;
   return { ...out, ...(then ? { edition_on_the_date: { id: then.id, ...(then.link ? { link: then.link } : { title: then.title }) } } : {}), note: [out.note, note].filter(Boolean).join('; ') };
 }
 
@@ -634,33 +679,69 @@ function termsOfLaw(law: Bank, query: string): Record<string, unknown>[] {
 /** Conditions that name other papers than acts, or the banks themselves. */
 const OF_OTHER_PAPERS = ['party', 'judge', 'first_court', 'dispute', 'outcome', 'overturned', 'title', 'number', 'all_editions'];
 const BANKS_OF_ACTS = new Set(['LAW', 'BELAW', 'MLAW', 'MOB', 'SPB', 'EXP']);
-const ACTS_NOTE = 'None of the first acts is called by these words, nor has an article on them: the governing act may be missing here. One subject per legal_query, in the words of a title («правила …», «порядок …»), or the act by title';
+/** A paragraph with this share of the words is on the subject. */
+const CLOSE_TO_THE_RULE = 0.65;
+const ACTS_NOTE = 'In none of the first acts do most of these words stand together: see whether they are on the subject at all, the governing act may be missing here. One subject per legal_query, in the words of a title («правила …», «порядок …»), or the act by title';
 const LENINGRAD = /ленинградск\p{L}+ обл|областной закон|(?<!\p{L})ленобл/iu;
 /** Results of each of two wordings when no limit was asked for. */
 const EACH_WORDING = 8;
 /** Calendars, digests and lists of drafts in the bank of the acts; the tables of rates and sums are kept. */
 const NOT_AN_ACT = /^[<"]*(?:Правовой календарь|КонсультантПлюс:|Обзор(?!\p{L}* судебной)|Справочная информация:?\s*"?[^"]*Календар)/iu;
 /** The number of a case: "А41-74275/24", "305-ЭС23-2969". */
-const CASE_NUMBER = /(?<![\p{L}\d-])(?:\d\d[A-ZА-Я]{2}\d{4}-\d\d-\d{4}-\d{6}-\d\d|[АA]\d{1,3}-\d+\/\d{2,4}|[ФF](?:0\d|10)-\d+\/\d{2,4}|\d{1,3}-(?:ЭС|КГ|КГПР|АД|ИКГ|ПЭК|УД|КАД|ES|KG|AD|UD)\d\d-\d+(?:-[КАKA]\d+)?(?:\s?\(\d+\))?)(?!\d)/giu;
+const CASE_NUMBER = /(?<![\p{L}\d-])(?:\d\d[A-ZА-Я]{2}\d{4}-\d\d-\d{4}-\d{6}-\d\d|[АA]\d{1,3}-\d+\/\d{2,4}|[ФF](?:0\d|10)-\d+\/\d{2,4}|\d{1,3}-(?:ЭС|КГ|КГПР|АД|ИКГ|ПЭК|УД|КАД|ES|KG|AD|UD)\d\d-\d+(?:-[КАKA]\d+)?(?:\s?\(\d+\))?|\d{1,2}АП-\d+\/\d{2,4})(?![\d/])/giu;
+/** "33-1234/2022", "88-26577/2022", "2-15/2023": every region has such a number, and contracts are numbered so too. */
+const GENERAL_NUMBER = /(?<![\p{L}\d\/-])(?<!догово\p{L}+ (?:N |№ ?)?)(?:[1257]|1[0126]|22|33|55|66|77|88)[аaгук]?-\d{1,6}\/(?:19|20)\d\d(?:\s?\(\d+-\d+\/\d{4}\))?(?![\d\/])/giu;
+const SAME_NUMBERS = 'courts of every region number their cases so: see which court is meant, or name it in title';
+const ABOUT_A_CASE = /(?<!\p{L})(?:дел(?:о|а|у|е|ом)|определени|решени|постановлени|приговор|кассаци|апелляци|жалоб|суд|.{3,5}горсуд|.{3,5}облсуд)/iu;
+const caseNumbers = (text: string): string[] => [...new Set([...(text.match(CASE_NUMBER) ?? []), ...(ABOUT_A_CASE.test(text) ? text.match(GENERAL_NUMBER) ?? [] : [])])];
+/** Bills: "959244-8". */
+const BILL_NUMBER = /(?<![\p{L}\d-])\d{5,8}-[3-9](?![\d\/-])/u;
 /** Words that stand by the number of a case and tell nothing of its subject: they are in every decision. */
 const CASE_WORDS = /(?<!\p{L})(?:чем|(?:за)?кончил\p{L}*|решени\p{L}*|постановлени\p{L}*|определени\p{L}*|дел(?:о|а|у|е|ом)|уид|номер\p{L}*|от|по|n)(?!\p{L})|№|\(\s*\)/giu;
 /** With these left alone the case itself is asked for. */
-const COURT_WORDS = /(?<!\p{L})(?:суд\p{L}*|верховн\p{L}+|кассаци\p{L}+|апелляци\p{L}+|арбитражн\p{L}+|округа|акт\p{L}{0,2}|вс|рф|найди\p{L}*|покажи\p{L}*|что|как\p{L}{0,3}|итог\p{L}*|текст\p{L}*|в|о|и)(?!\p{L})/giu;
+const COURT_WORDS = /(?<!\p{L})(?:суд\p{L}*|верховн\p{L}+|кассаци\p{L}+|апелляци\p{L}+|арбитражн\p{L}+|округа|акт\p{L}{0,2}|вс|рф|найди\p{L}*|покажи\p{L}*|что|почему|отказал\p{L}*|решил\p{L}*|чём|как\p{L}{0,3}|итог\p{L}*|текст\p{L}*|в|о|и)(?!\p{L})/giu;
+const BILL_WORDS = /(?<!\p{L})(?:(?:законо)?проект\p{L}*|закон\p{L}*|федеральн\p{L}+|принят\p{L}*|приняли|отклон\p{L}+|ли|о|об|стади\p{L}+|судьба|что|с|на|какой|какая|номер|n)(?!\p{L})|№/giu;
+/** ГОСТ, СП and СНиП are in a bank of their own. */
+const ABOUT_BUILDING = /(?<!\p{L})(?:гост|снип|сп \d|свод\p{L}* правил|строительн\p{L}+ (?:норм|правил)|нормы проектирован|застройк|противопожарн\p{L}+ расстоян|ограждени\p{L}* (?:\p{L}+ )?участк|высот\p{L}+ (?:забор|ограждени|потолк)|эвакуационн\p{L}+ (?:выход|пут)|пожарн\p{L}+ лестниц|пандус)/iu;
 const CASES_SHOWN = 3;
-const besidesCase = (text: string): string => text.replace(CASE_NUMBER, ' ').replace(CASE_WORDS, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
+const besidesCase = (text: string): string => text.replace(CASE_NUMBER, ' ').replace(ABOUT_A_CASE.test(text) ? GENERAL_NUMBER : /$^/, ' ').replace(CASE_WORDS, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
 const CASE_SHOWN = 6;
+/** Other ways the cards may write the number of a case of the supreme court: with the suffix people leave out, or without it. */
+function otherSpellings(number: string): string[] {
+  const m = /^(\d{1,3}-\p{L}{2,4}\d\d-\d+)(-[КА]\d+)?$/u.exec(number);
+  if (!m) return [];
+  if (m[2]) return [m[1]];
+  const arb = lib.findBank('ARB')?.bank;
+  if (!arb || waitsForTables(arb)) return [];
+  const suffixes = [...Array.from({ length: 10 }, (_, i) => `-К${i + 1}`), ...Array.from({ length: 5 }, (_, i) => `-А${i + 1}`)];
+  return suffixes.map((s) => m[1] + s).filter((n) => indexOf(arb).numberIds(n).size);
+}
+
+/** Rulings of one case that are read for the one with the number in brackets. */
+const RULINGS_READ = 400;
+/** The ruling whose title has this very number, "(2)" included. */
+function rulingNumbered(number: string): Record<string, unknown> | undefined {
+  const arb = lib.findBank('ARB')?.bank;
+  if (!arb || waitsForTables(arb)) return undefined;
+  const { hidden } = indexOf(arb).requisites();
+  const ids = [...indexOf(arb).numberIds(number.replace(/\(\d+\)$/, ''))].filter((id) => !hidden.has(id)).slice(0, RULINGS_READ);
+  const id = ids.find((n) => arb.card(n).title.replace(/\s+(?=\()/g, '').includes(number));
+  return id === undefined ? undefined : brief(arb, id);
+}
+
 /** A question in two wordings, that of the user and that of the law: two lists, for one search for both finds what neither does. */
 async function searchBoth(a: Record<string, unknown>): Promise<Content> {
   const { legal_query, ...own } = a;
   const legal = typeof legal_query === 'string' ? legal_query.trim() : '';
   // The number of a case among the words finds the papers that mention it so written: the case itself is found by its number.
   const asked = `${own.query ?? ''} ${legal}`;
-  const numbers = own.number || own.title || /[|*]/.test(asked) ? [] : [...new Set(asked.match(CASE_NUMBER) ?? [])];
+  const numbers = own.number || own.title || /[|*]/.test(asked) ? [] : caseNumbers(asked);
   const { query: _, ...unworded } = own;
   const subject = besidesCase(`${own.query ?? ''} ${legal}`).replace(COURT_WORDS, ' ');
-  if (numbers.length === 1 && !/[\p{L}\d]/u.test(subject)) {
+  if (numbers.length === 1 && !/\(\d+\)$/.test(numbers[0]) && !/[\p{L}\d]/u.test(subject)) {
     const found = await runPart('search', { ...unworded, number: numbers[0] });
-    if (!found.isError && (JSON.parse(found.content[0].text) as { total?: number }).total) return found;
+    const answer = found.isError ? {} : (JSON.parse(found.content[0].text) as { total?: number });
+    if (answer.total) return answer.total > 1 && !numbers[0].match(CASE_NUMBER) ? reply({ number_note: SAME_NUMBERS, ...answer }) : found;
   }
   if (numbers.length && !Number(own.offset ?? 0)) {
     const cases: Record<string, unknown>[] = [];
@@ -672,11 +753,26 @@ async function searchBoth(a: Record<string, unknown>): Promise<Content> {
     for (const asWritten of numbers.slice(0, CASES_SHOWN)) {
       let number = asWritten;
       let answer = await lookUp(number);
-      // "5-КГ19-240-К2" is "5-КГ19-240" in the cards of the first years of the cassation courts.
-      const bare = /^(\d.*-\d+)-[КАKA]\d+/iu.exec(number)?.[1];
-      const shorter = answer && !answer.total && bare ? await lookUp(bare) : undefined;
-      if (shorter?.total) [number, answer] = [bare!, shorter];
-      if (answer?.total) cases.push({ number, total: answer.total, documents: answer.results.map(({ bank, id, date, link, title, outcome, not_in_force, status }) => ({ bank, id, date, ...(link ? { link } : { title }), outcome, not_in_force, status })) });
+      let remark: string | undefined;
+      // "5-КГ19-240-К2" is "5-КГ19-240" in the cards of the first years of the cassation courts, and people leave "-К2" out.
+      if (answer && !answer.total) {
+        for (const other of otherSpellings(asInCards(number))) {
+          const found = await lookUp(other);
+          if (!found?.total) continue;
+          remark = `no document has the number ${number}: this is ${other}, see whether it is the case meant`;
+          [number, answer] = [other, found];
+          break;
+        }
+      }
+      // "305-ЭС19-16942(2)": of the many rulings of the case this one goes first.
+      const which = /\(\d+\)$/.exec(asWritten)?.[0];
+      if (which && answer?.total) {
+        const own = rulingNumbered(`${asInCards(asWritten)}${which}`);
+        if (own) answer.results = [own, ...answer.results.filter((r) => r.id !== own.id)].slice(0, CASE_SHOWN);
+        else remark = `no ruling of this case with ${which} is in the database: these are its other rulings`;
+      }
+      if (answer && !remark && answer.total > CASE_SHOWN && !number.match(CASE_NUMBER)) remark = SAME_NUMBERS;
+      if (answer?.total) cases.push({ number, ...(remark ? { remark } : {}), total: answer.total, documents: answer.results.map(({ bank, id, date, link, title, outcome, not_in_force, status }) => ({ bank, id, date, ...(link ? { link } : { title }), outcome, not_in_force, status })) });
       else if (answer?.number_note) missing.push(answer.number_note);
     }
     const case_note = [...missing, ...(numbers.length > CASES_SHOWN ? [`only the first ${CASES_SHOWN} numbers were looked up`] : [])].join('; ') || undefined;
@@ -695,6 +791,21 @@ async function searchBoth(a: Record<string, unknown>): Promise<Content> {
     if (!others) return answer;
     return reply({ ...(cases.length ? { ...said, documents_note: 'case: the documents of the case itself, the newest first; results were searched by the other words' } : { case_note: `${case_note ? `${case_note}. ` : ''}What follows was found by the words alone` }), ...others });
   }
+  // "принят ли законопроект 818636-8": the card and the passport of the bill, with its fate.
+  const billNumber = own.number || own.title || Number(own.offset ?? 0) || !lib.findBank('PRJ') ? undefined : BILL_NUMBER.exec(asked)?.[0];
+  if (billNumber) {
+    const found = await runPart('search', { number: billNumber, banks: ['PRJ'], sort: 'date', limit: CASE_SHOWN });
+    const documents = found.isError ? [] : (JSON.parse(found.content[0].text) as { results: Record<string, unknown>[] }).results;
+    const without = (text: string): string => text.replace(billNumber, ' ').replace(BILL_WORDS, ' ').replace(/\s+/g, ' ').trim();
+    const [query, words] = [without(String(own.query ?? '')), without(legal)];
+    if (documents.length) {
+      const bill = { number: billNumber, documents, note: 'stage tells the fate of the bill, adopted_as the law it became' };
+      if (!/\p{L}{3,}/u.test(query + words)) return reply({ server_version: SERVER_VERSION, bill });
+      const { legal_query: __, query: ___, ...rest } = a;
+      const answer = await searchBoth({ ...rest, ...(query ? { query } : {}), ...(words ? { legal_query: words } : {}) });
+      return reply({ bill, ...(answer.isError ? { results_error: answer.content[0].text } : JSON.parse(answer.content[0].text)) });
+    }
+  }
   if (!legal || (own.query && Number(own.offset ?? 0) > 0)) return runPart('search', own);
   // The words of an act are looked for in the acts: among all banks the books that quote it stand before it. Conditions on cases or banks stay as they are.
   const acts = OF_OTHER_PAPERS.some((k) => own[k] !== undefined && own[k] !== false) ? undefined : /бел|рб/iu.test(String(own.database ?? '')) || !lib.findBank('LAW') ? 'BELAW' : 'LAW';
@@ -709,13 +820,15 @@ async function searchBoth(a: Record<string, unknown>): Promise<Content> {
   const inActs = !acts || !lib.findBank(acts) ? undefined
     : !chosen?.length ? { banks: [acts, ...(region ? [region.bank] : [])], in_force: true, norms: true }
       : chosen.every((name) => BANKS_OF_ACTS.has(name.toUpperCase())) ? { in_force: true, norms: true } : undefined;
+  if (inActs?.banks && acts === 'LAW' && lib.findBank('STR') && ABOUT_BUILDING.test(place)) inActs.banks.push('STR');
   const searched = !inActs
     ? own.query ? 'where query is' : 'everywhere'
-    : chosen?.length ? `acts in force only, in the banks asked for (${chosen.join(', ')})` : `acts in force only, ${acts === 'BELAW' ? 'of Belarus' : region ? `federal ones and those of the region (banks LAW, ${region.bank})` : `federal ones (bank LAW)${installed.length ? `: name the region in legal_query for the acts of Moscow, its region or Saint Petersburg (${installed.map((r) => r.bank).join(', ')}); acts of other regions are not in the database` : ''}`}`;
+    : chosen?.length ? `acts in force only, in the banks asked for (${chosen.join(', ')})` : `acts in force only, ${acts === 'BELAW' ? 'of Belarus' : region ? `federal ones and those of the region (banks LAW, ${region.bank})` : `federal ones (bank LAW)${inActs.banks?.includes('STR') ? ', with standards and building rules (bank STR)' : ''}${installed.length ? `: name the region in legal_query for the acts of Moscow, its region or Saint Petersburg (${installed.map((r) => r.bank).join(', ')}); acts of other regions are not in the database` : ''}`}`;
   if (!own.query) {
     const alone = await runPart('search', { ...own, ...inActs, query: legal });
     const answer = alone.isError ? undefined : (JSON.parse(alone.content[0].text) as Record<string, unknown>);
     if (!answer) return alone;
+    if (inActs && Array.isArray(answer.results)) answer.results = (answer.results as { title?: string; link?: string }[]).filter((r) => !NOT_AN_ACT.test(r.title ?? r.link?.slice(1) ?? ''));
     if (answer.total || answer.references || !inActs) return reply({ ...(answer.references ? {} : { searched }), ...answer });
     return runPart('search', { ...own, query: legal });
   }
@@ -890,11 +1003,14 @@ function actsByNumber(targets: Bank[], text: string): NamedAct[] {
   // "п. 148 постановления ... от 06.05.2011 N 354"
   const point = place ? undefined : /^\s*п(?:ункт\p{L}*)?\.?\s*(\d+(?:\.\d+)*(?:\(\d+\))?)\.?\s+(?=\p{L})/iu.exec(rest);
   const words = place ? rest.slice(place[0].length) : point ? rest.slice(point[0].length) : rest;
+  // "Федеральный закон ... N 353-ФЗ ст. 7 ч. 2"
+  const tail = place || point ? undefined : /(?<=\d.*)(?<!\p{L})((?:(?:подп?|пп|п|ч)\p{L}*\.?\s*[\d.]+[\s,]*)*)ст(?:ать\p{L}*|\.)?\s*(\d+(?:[.-]\d+)*)((?:[\s,.]*(?<!\p{L})(?:подп?|пп|п|ч)(?:ункт\p{L}*|аст\p{L}*)?\.?\s*\d+(?:\.\d+)*)*)/iu.exec(words);
   // "постановление ... N 922 п. 9", also with words after it.
-  const after = place || point ? undefined : /(?<=\d.*)(?<!\p{L})п(?:ункт\p{L}*)?\.?\s*(\d+(?:\.\d+)*(?:\(\d+\))?)(?![\p{L}\d])/iu.exec(words);
+  const after = place || point || tail ? undefined : /(?<=\d.*)(?<!\p{L})п(?:ункт\p{L}*)?\.?\s*(\d+(?:\.\d+)*(?:\(\d+\))?)(?![\p{L}\d])/iu.exec(words);
   const number = (/(?:(?<!\p{L})n|№)\s*(\d[^\s,;:"»)]*)/iu.exec(words) ?? /(?<![\p{L}\d.\/-])(\d+(?:[-\/]?\p{L}+[\p{L}\d\/-]*)?)(?![\d.])/u.exec(words))?.[1]?.replace(/\.$/, '');
-  if (!number || (!year && !/\p{L}/u.test(number))) return [];
-  const body = BODY.exec(text)?.[1].toLowerCase().replace(/(?<=.{4})(?:а|у|ом|е|ы|и)$/, '');
+  const bare = !year && !/\p{L}/u.test(number ?? '');
+  const body = (bare ? BODY.exec(text)?.[1] ?? /(?<!\p{L})правительств\p{L}*/iu.exec(text)?.[0] : BODY.exec(text)?.[1])?.toLowerCase().replace(/(?<=.{4})(?:а|у|ом|е|ы|и)$/, '');
+  if (!number || (bare && (!body || /^(?:19|20)\d\d$/.test(number)))) return [];
   if (!year && !body && !(/^\d+\p{L}{1,2}$/u.test(number) && /(?<!\p{L})приказ/iu.test(text))) return [];
   const wanted = year ? packDate(`${year}-${month}-${day}`) : 0;
   const out: NamedAct[] = [];
@@ -921,9 +1037,18 @@ function actsByNumber(targets: Bank[], text: string): NamedAct[] {
     }
     if (out.length) break;
   }
+  // Every year has its decree N 354: the words beside the number tell which one is meant.
+  if (bare && out.length) {
+    const about = [...new Set(rest.match(/\p{L}{5,}/gu) ?? [])].filter((w) => !kind.test(w) && !w.startsWith(body!) && !/^(?:постановлен|правительств|приказ|распоряжен|федерац|росси|указан|пункт|статья|редакц)/u.test(w)).map((w) => w.slice(0, Math.max(4, w.length - 3)));
+    const fits = out.map((o) => about.filter((w) => o.name.toLowerCase().includes(w)).length);
+    const most = Math.max(...fits);
+    const chosen = out.filter((o, i) => fits[i] === most && !/"\s*Об? (?:внесении|отмене|признании|изменени)/i.test(o.name));
+    if (!most || most * 2 < about.length) return [];
+    out.splice(0, out.length, ...chosen);
+  }
   if (out.length !== 1) return out.length > TO_CHOOSE ? [] : out;
-  const below = place?.[1] ? phraseOf(place[1]) : '';
-  return [{ ...out[0], ...(place ? { article: place[2] } : {}), ...(point || after ? { point: (point ?? after)![1] } : {}), ...(below ? { unmatched: below } : {}) }];
+  const below = phraseOf(place ? place[1] : tail ? `${tail[1]} ${tail[3]}` : '');
+  return [{ ...out[0], ...(place || tail ? { article: (place ?? tail)![2] } : {}), ...(point || after ? { point: (point ?? after)![1] } : {}), ...(below ? { unmatched: below } : {}) }];
 }
 
 /** The answer about a named act; `missing` when the article or chapter asked for is not in this document. */
@@ -1167,6 +1292,11 @@ const DRAFT_BANKS = new Set(['PNPA', 'PRJ']);
 function stageOf(title: string): string | undefined {
   const brackets = /(?:\s*\([^()]*\))+\s*$/.exec(title)?.[0].match(/[^()]+(?=\))/g) ?? [];
   return brackets.filter((s) => /подписан|отклонен|снят|возвращен|принят|рассмотрен|внесен|одобрен|прекращен/i.test(s)).join('; ') || undefined;
+}
+/** What the rubrics of a bill say of it: "Законопроекты > Государственная Дума ФС РФ > Отклонен ГД ФС РФ". */
+function fateOf(bank: Bank, id: number): string | undefined {
+  const own = cardTopics(bank, id).find((p) => /^Законопроекты\s*>/.test(p));
+  return own && ownName(own);
 }
 const ABOUT_PLANS = /(?<!\p{L})(?:запре[тщ]|отмен|поправк|инициатив|планиру|готов[ия]т|хотят|собираются|вводят|введут|введени|изменени|нов(?:ый|ые|ая|ое)(?!\p{L})|будет|ужесточ|повы[шс]|законодател)/iu;
 /** For a search of which only the number of documents is wanted. */
@@ -1626,12 +1756,13 @@ part(
       title: card.title,
       ...validity(b, id, card, placeInBook(b, id, page.from, (page.next ?? page.totalParagraphs) - 1)),
       paragraphs: `${page.from}..${(page.next ?? page.totalParagraphs) - 1} of ${page.totalParagraphs}`,
+      numbers: '[n] is the number of the paragraph, every tenth has it; it is not in the text',
       total_chars: page.totalChars,
       next_paragraph: page.next,
       url: urlOf(b, id, page.from),
     };
     const notes = safeNotes(b, id);
-    const lines = page.paragraphs.flatMap((p, k) => [...noteLine(notes, page.from + k), p]);
+    const lines = page.paragraphs.flatMap((p, k) => [...noteLine(notes, page.from + k), (page.from + k) % 10 === 0 && p.trim() ? `[${page.from + k}] ${p}` : p]);
     if (page.next === null) lines.push(...noteLine(notes, page.totalParagraphs));
     return `${JSON.stringify(header)}\n\n${lines.join('\n')}`;
   }),
@@ -1817,6 +1948,7 @@ part(
     const conditionsGiven = hasConditions(conditions);
     // The bank of Moscow holds the city court too: of the group only the commercial appeal courts are meant.
     if (!a.authority && a.banks?.length && a.banks.every(isCommercialAppeal)) conditions.authority = COMMERCIAL_APPEAL;
+    if (a.authority && !/арбитраж/iu.test(a.authority) && a.banks?.length && a.banks.every(isCommercialAppeal)) throw new CallError(`authority "${a.authority}" is no commercial appeal court: leave the group out or name another one`);
     if (!groups.length && !titles.length && !conditionsGiven) {
       throw new CallError('Give at least one of: query, title, number, party, judge, first_court, kind, authority, topic, dispute, outcome, date_from, date_to');
     }
@@ -1959,11 +2091,13 @@ part(
         if (judge && card.caseSummary?.judges.length) Object.assign(out, { judges: card.caseSummary.judges }, benchNote(card));
         if (firstCourt && card.caseSummary?.firstInstance?.court) out.first_court = card.caseSummary.firstInstance.court;
         const phrases = wordOrder ? altPhrases[h.alt ?? 0] : [];
-        const found = groups.length ? snippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments, undefined, phrases, a.norms) : [];
+        const found = groups.length ? a.norms && !phrases.length ? ruleSnippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments) : snippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments, undefined, phrases) : [];
+        if ((found[0]?.close ?? 0) >= CLOSE_TO_THE_RULE) h.devoted = true;
         const s = found[0];
         if (s) {
           out.paragraph = s.paragraph;
           out.snippet = s.text;
+          if (s.other) out.see_also_article = s.other;
         }
         if (found.length > 1) {
           out.more_fragments = found.slice(1).map((f) => ({ paragraph: f.paragraph, snippet: f.text, url: urlOf(bank, h.id, f.paragraph) }));
@@ -1971,7 +2105,7 @@ part(
         const decision = s || !isCourtBank(h.bank) ? undefined : (card.caseSummary?.sections[OWN_DECISION]?.join(' ') || DECIDED.exec(card.title)?.[0]);
         if (decision) out.decision = decision.length > DECISION_CHARS ? `${decision.slice(0, DECISION_CHARS)}…` : decision;
         // "(подписан Президентом РФ)", "(снят с рассмотрения)": the end of a long title is not in the link.
-        const stage = DRAFT_BANKS.has(h.bank) ? stageOf(card.title ?? '') : undefined;
+        const stage = DRAFT_BANKS.has(h.bank) ? [stageOf(card.title ?? ''), fateOf(bank, h.id)].filter(Boolean).join('; ') : undefined;
         if (stage) out.stage = stage;
         const url = urlOf(bank, h.id, s?.paragraph);
         if (url) out.link = markdownLink(card.title ?? `${h.bank} ${h.id}`, url);
@@ -2161,9 +2295,11 @@ part(
     // Court practice names the court in the title only.
     let authorityNote: string | undefined;
     if (!hits.length && a.authority) {
-      const known = new Set(targets.filter((b) => searchable(b) && !waitsForTables(b)).slice(0, AUTHORITY_BANKS).flatMap((b) => listValues(b, 'authority', '', 2000).map((v) => v.value.trim())));
+      const recorded = targets.some((b) => searchable(b) && !waitsForTables(b) && listValues(b, 'authority', a.authority!, 1).length);
+      if (recorded && a.kind && /письм/iu.test(a.kind) && targets.some((b) => b.name === 'QUEST')) authorityNote = 'Letters of ministries that answer questions are in the bank QUEST, not under the kind "письмо": leave kind out';
+      const known = new Set(recorded ? [] : targets.filter((b) => searchable(b) && !waitsForTables(b)).slice(0, AUTHORITY_BANKS).flatMap((b) => listValues(b, 'authority', '', 2000).map((v) => v.value.trim())));
       if (known.size && ![...known].some((v) => fold(v).includes(fold(a.authority!)))) {
-        const near = misspelt(known, a.authority).sort((x, y) => x.length - y.length).slice(0, NEAR_NAMES);
+        const near = misspelt(new Set([...known].filter((v) => !/\p{Lu}\.\s?\p{Lu}\./u.test(v))), a.authority).sort((x, y) => x.length - y.length).slice(0, NEAR_NAMES);
         if (near.length) authorityNote = `No document here has the authority "${a.authority}". Near: ${near.join('; ')}`;
       }
     }
@@ -2266,11 +2402,12 @@ part(
     }
     // A draft next to the act it became reads as "not adopted yet".
     const law = targets.find((b) => b.name === 'LAW' && searchable(b) && !waitsForTables(b));
-    for (const r of law ? results : []) {
-      if (!/^\W*Проект/.test(String(r.title ?? ''))) continue;
+    const lawOfAll = law ?? (results.some((r) => DRAFT_BANKS.has(String(r.bank))) ? lib.findBank('LAW')?.bank : undefined);
+    for (const r of lawOfAll && searchable(lawOfAll) && !waitsForTables(lawOfAll) ? results : []) {
+      if (!/^\W*Проект/.test(String(r.title ?? r.link ?? ''))) continue;
       const from = lib.findBank(String(r.bank))?.bank;
-      const act = from && adoptedAs(law!, from.card(Number(r.id)).title, packDate(from.card(Number(r.id)).date ?? '') ?? 0);
-      if (act) r.adopted_as = brief(law!, act).link ?? brief(law!, act).title;
+      const act = from && adoptedAs(lawOfAll!, from.card(Number(r.id)).title, packDate(from.card(Number(r.id)).date ?? '') ?? 0);
+      if (act) r.adopted_as = brief(lawOfAll!, act).link ?? brief(lawOfAll!, act).title;
     }
     // Drafts stand below the acts: a question about what is to come is told that there are some.
     const drafts = plain && ABOUT_PLANS.test(a.query!) && !results.some((r) => DRAFT_BANKS.has(String(r.bank))) ? [...DRAFT_BANKS].filter((b) => perBank[b]) : [];
@@ -2308,7 +2445,7 @@ part(
       too_many_words: longQuery ? `No document has all ${groups.length} words, nor all but one: search with the two to five that name the subject` : tooMany ? `${story ? 'So many words are not searched together' : `All ${groups.length} words had to stand in one document`}. Search with the two to five words that name the subject` : undefined,
       date_note: secondDates ? SECOND_DATES : undefined,
       rubrics: chosen.length
-        ? Object.fromEntries(chosen.map(({ facet, rubrics }) => [facet, { matched: rubrics.length, first: rubrics.slice(0, SHOWN_RUBRICS).map(rubricPath) }]))
+        ? Object.fromEntries(chosen.map(({ facet, rubrics }) => [facet, { matched: rubrics.length, first: rubrics.slice(0, SHOWN_RUBRICS).map(rubricPath), ...topRubricOnly(rubrics) }]))
         : undefined,
       word_forms: tooMany ? undefined : wordForms(shown, forms, hits.length ? 4 : 12, cutForms),
       database: a.banks?.length ? undefined : base.root,
@@ -2539,6 +2676,13 @@ const rubricPath = (r: Rubric): string => r.path.join(' > ');
 const rubricsOf = (b: Bank) => rubricatorOf(b.baseDir);
 
 /** The rubrics the topic, dispute and outcome of a search mean. */
+/** The words stand in the name of a rubric at the top: everything below it was taken. */
+function topRubricOnly(rubrics: Rubric[]): { note?: string } {
+  const top = rubrics.find((r) => r.path.length === 1 && rubrics.filter((x) => x.path[0] === r.path[0]).length >= 100)?.path[0];
+  if (!top) return {};
+  return { note: `the words are in the name of a whole section, "${top}": all its rubrics were taken, so do not state the count as that of the words. Name the contract or the claim, or the number of a rubric` };
+}
+
 function chosenRubrics(targets: Bank[], a: Partial<Record<Facet, string>>): { facet: Facet; rubrics: Rubric[]; condition: CodeCondition }[] {
   const out: { facet: Facet; rubrics: Rubric[]; condition: CodeCondition }[] = [];
   for (const facet of FACETS) {
@@ -3257,7 +3401,7 @@ part(
       // References to other places of the same act are no documents: of one paragraph they are named, else counted.
       const places = a.paragraph === undefined ? [] : [...inside.labels].map((label) => paragraphOfLabel(b, a.id, label)).filter((p): p is number => p !== null);
       const own = inside.links ? { within_the_act: { links: inside.links, ...(places.length ? { to_paragraphs: places.slice(0, 12) } : {}) } } : {};
-      return { ...head, total: all.length, showing: `${a.offset + 1}..${a.offset + taken}`, documents: page, ...own };
+      return { ...head, total: all.length, showing: a.offset && a.offset >= all.length ? `nothing: offset ${a.offset} is past the end, there are ${all.length}` : `${a.offset + 1}..${a.offset + taken}`, documents: page, ...own };
     }
 
     let labels: number[] | undefined;
@@ -3323,7 +3467,7 @@ part(
       ...(wholeArticle ? { counted: `links to the article as a whole (${toHeading}) and to its parts; give the paragraph of a part for that part alone` } : {}),
       ...(!wholeArticle && a.paragraph !== undefined && /^\s*(?:Глава|Раздел|§|\d+\.\s+\P{Ll}{5,}$)/u.test(b.paragraphs(a.id)[a.paragraph] ?? '') ? { counted: 'links to this heading only: those to the articles and points below it are counted at their own paragraphs' } : {}),
       ...(mostCited?.length ? { most_cited_paragraphs: mostCited } : {}),
-      showing: `${a.offset + 1}..${a.offset + taken}`,
+      showing: a.offset && !page.length ? `nothing: offset ${a.offset} is past the end` : `${a.offset + 1}..${a.offset + taken}`,
       ...(earlier.length ? { earlier_editions: earlier, earlier_note: 'Documents refer to the edition of their time: these editions have documents that total and documents here do not count. Their totals are of links to the very same place: those to its parts come on top. Ask for the links of such an edition with its id and paragraph' } : {}),
       documents: page,
     };
@@ -3651,6 +3795,7 @@ part(
     const left = chain.editions.length - listed.length;
     const over = chain.status !== 'in force' && chain.status !== 'not yet in force' && chain.status !== 'unknown';
     const currentNote = statusOf(b.card(chain.currentId ?? a.id)).validity_note;
+    const firstDay = chain.editions.map((e) => e.from ?? e.editionDate).filter((d): d is string => !!d).sort()[0];
     return {
       bank: b.name,
       title: b.card(a.id).title,
@@ -3660,10 +3805,12 @@ part(
       on_date: chain.onDate,
       in_force_id: chain.inForceId,
       ...(a.on_date && !over && chain.inForceId === null && a.on_date >= today() ? { in_force_note: `no known edition covers ${a.on_date}: the period of the last one ends before${currentNote ? '. validity_note tells how long the act itself is in force, its last day included when it says "включительно"' : ''}` } : {}),
+      ...(a.on_date && chain.inForceId === null && firstDay && a.on_date < firstDay ? { in_force_note: `on ${a.on_date} the act was not in force: its first edition is valid from ${firstDay}` } : {}),
       ...(chain.basis === 'edition date' ? { in_force_note: 'approximate: the cards carry no validity dates, taken from edition dates' } : {}),
       current_id: chain.currentId,
       current_as_of: asOfBank(b),
       ...(chain.complete ? {} : { note: 'only this document is listed: the bank has no index of editions' }),
+      ...(chain.complete && chain.editions.length === 1 ? { note: isCourtBank(b.name) ? 'a decision of a court has no editions: card tells whether it was overturned' : 'the act has this edition only: the database knows no amendments to it' } : {}),
       ...(over || a.on_date ? {} : toCome(b, chain.inForceId ?? chain.currentId ?? a.id, undefined)),
       total: chain.editions.length,
       ...(left ? { left_out: `${left} other editions are not listed: pass on_date for another time, or all=true` } : {}),
