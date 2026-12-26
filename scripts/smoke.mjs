@@ -415,6 +415,17 @@ await call('get_editions', { bank: 'LAW', id: 483052, on_date: '2011-10-01' }, (
 // A part that is new was no other part before.
 await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1728, limit: 1 }, (t) => (JSON.parse(t).earlier_editions ?? []).every((e) => ![474024, 419240].includes(e.id)));
 await call('get_editions', { bank: 'LAW', id: 41412, on_date: '2002-06-01' }, (t) => /"in_force_note": "not known: .*34765, of 2001-10-19/.test(t));
+await call('get_editions', { bank: 'LAW', id: 30941, on_date: '1990-01-01' }, (t) => /"in_force_note": "not known: the database has no edition for 1990-01-01.*signed on 1984-06-20/.test(t));
+await call('get_editions', { bank: 'LAW', id: 30941, on_date: '1980-01-01' }, (t) => /was not in force: it was signed on 1984-06-20/.test(t));
+await inLaw('постановление пленума верховного суда от 22.10.1969 N 50 на 01.01.1990', (a) => /no edition of this act for 1990-01-01: it was adopted on 1969-10-22/.test(a.note));
+await inLaw('ст. 230 НК РФ в редакции Федерального закона от 31.07.2023 N 389-ФЗ', (a) => a.edition_with_the_change.id === 466890);
+await inLaw('закон о федеральном бюджете на 2025 год', (a) => a.id === 518143 && !a.note);
+await inLaw('закон о федеральном бюджете на 2019 год', (a) => /на 2019 год/.test(a.link ?? a.title));
+await inLaw('закон о федеральном бюджете', (a) => a.id === 520057);
+await call('search', { query: 'определение 88-26577/2022 неустойка', limit: 1 }, (t) => /courts of every region/.test(JSON.parse(t).case.remark));
+await call('search', { query: 'определение 88-999999/2022 неустойка', legal_query: 'уменьшение неустойки судом', limit: 1 }, (t) => /No document/.test(JSON.parse(t).case_note) && !!JSON.parse(t).by_legal_query);
+await call('search', { title: 'Постатейный комментарий к Налоговому кодексу Российской Федерации', banks: ['PBI'] }, (t) => JSON.parse(t).results.some((r) => r.id === 239506 && r.older_editions?.[0].startsWith('PBI 216540')) && !JSON.parse(t).results.some((r) => /часть вторая/i.test(r.link) && String(r.older_editions).includes('216075')));
+await call('read_document', { bank: 'LAW', id: 58195, from_paragraph: 2127, max_chars: 500 }, (t) => /от {1,2}25 января 2002/.test(t) && !t.includes('рисунок'));
 await call('get_editions', { bank: 'LAW', id: 92946, on_date: '2008-02-01' }, (t) => t.includes('not in force yet: signed on 2007-10-17'));
 await call('search', { title: 'Корпоративное право учебный курс в 6 томах', banks: ['CMB'] }, (t) => JSON.parse(t).results.length === 2 && !t.includes('older_editions'));
 await call('read_article', { bank: 'LAW', id: 527116, number: 'ст. 99 ч. 6' }, (t) => t.includes('Статья 99. Сверхурочная работа'));

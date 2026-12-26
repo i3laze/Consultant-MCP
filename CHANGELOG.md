@@ -30,6 +30,7 @@ write only significant changes, as a chat using the server would notice them, no
   «В редакции от 28.06.2014» and «в редакции Федерального закона от …» name the text with those amendments: `edition_with_the_change` is the first one in which the article asked for was changed by that act, which may be months later
   (ст. 224 НК, 176-ФЗ of July 2024: from 1 January 2025), `editions_of_that_date` those that bear the date. When the law named did not change the article, the note says which one did that day, and gives `edition_with_another_change`; «в редакции закона N 90-ФЗ» needs no date.
   An article that was not in the act yet is said to be missing, with the law that added it. Also a month («в марте 2019», with `edition_at_the_end_of_the_month` when the article changed within it), a day to come («на 01.05.2027»), «в первоначальной редакции»; a day that does not exist or on which there was no act yet is said to be so.
+  An act issued for every year is named for the year asked: «закон о федеральном бюджете на 2025 год».
 - An article after the number of a law is found («ФЗ от 27.07.2006 N 152-ФЗ ст. 9 ч. 4»), and a decree without its date when the other words tell which one («постановление Правительства РФ 354 коммунальные услуги»).
 - «постановление Конституционного Суда 41-П» lists the rulings of all years with that number; with the year or the subject it finds the one.
 - `authority` understands the names people use: «Правительство Московской области» (the database writes «обл.»), «ЦБ РФ», «Мосгордума», «Соцфонд», «Минфин РФ»; a name nobody has always brings `authority_note` with those like it.
@@ -39,7 +40,7 @@ write only significant changes, as a chat using the server would notice them, no
 - «115-ФЗ ст. 13.3», «7-ФЗ ст. 15»: of the laws with this number those that have the article, and have it in force; «424-ФЗ» finds the law that is no mere amendment.
 - «Какая сейчас ключевая ставка», «ставка ЦБ на 15.03.2022»: the table of the rate, kept up to date, is in `acts_by_title`.
 - `authority_note` no longer offers names of persons for a ministry and sends to the bank QUEST for its letters; a `dispute` that is only the name of a whole section has a `note`.
-- `read what=text` has the number of every tenth paragraph; `editions` says when the act was not in force yet on the day and when it has one edition only.
+- `read what=text` has the number of every tenth paragraph; `editions` says when the act was not in force yet on the day, when the database lacks its editions of that time, and when it has one edition only.
 - Tables with a value for every year whose cells the database keeps away from their rows (rates of the transport tax of Moscow): a note `TABLE` before them has the rows put back together, or says that it cannot be told.
 - `drafts_note`: how many drafts have the words of a question about a ban or a change, or those of its `legal_query`. `stage` says when work on a draft was given up.
 - «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice;

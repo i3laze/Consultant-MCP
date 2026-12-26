@@ -5,7 +5,7 @@
 import type { Bank } from '../base/bank.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import { indexOf } from './bankindex.js';
-import { bookEdition } from './bookeditions.js';
+import { bookEdition, isNewerEdition } from './bookeditions.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
 import { packDate } from './requisites.js';
 
@@ -414,16 +414,33 @@ export function calledSo(law: Bank, text: string): number[] {
     });
 }
 
+/** "О федеральном бюджете на 2026 год и на плановый период ...": acts of one name, one for every year. */
+const NAME_AND_YEAR = /"(Об? [^"]*?) на ((?:19|20)\d\d) год/iu;
+export const yearInName = (title: string): string | undefined => NAME_AND_YEAR.exec(title)?.[2];
+/** The act of the same name for another year. */
+export function ofAnotherYear(bank: Bank, title: string, year: string): number | undefined {
+  const name = NAME_AND_YEAR.exec(title)?.[1].toLowerCase();
+  if (!name) return undefined;
+  const words = [...new Set(name.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{4,}/g) ?? [])];
+  const kind = /^[^\p{L}]*(\p{L}+)/u.exec(title)?.[1];
+  return titledWith(bank, words).find((id) => {
+    const other = bank.card(id).title ?? '';
+    const m = NAME_AND_YEAR.exec(other);
+    return m?.[2] === year && m[1].toLowerCase() === name && /^[^\p{L}]*(\p{L}+)/u.exec(other)?.[1] === kind;
+  });
+}
+
 /** The newest edition of a book, when it is newer than this one. */
 export function newerEdition(bank: Bank, id: number, title: string): number | undefined {
   const own = bookEdition(title);
   if (!own) return undefined;
   // The authors too: "Отпуска" alone stands in hundreds of titles.
   const words = [...new Set(own.book.toUpperCase().match(/[А-Я]{4,}/g) ?? [])].slice(0, 8);
-  let best = { id, edition: own.edition };
+  let best = { id, edition: own.edition, date: bank.card(id).date ?? undefined };
   for (const other of titledWith(bank, words).slice(0, NAMES_COMPARED)) {
     const e = other === id ? undefined : bookEdition(bank.card(other).title ?? '');
-    if (e && e.book === own.book && e.edition > best.edition) best = { id: other, edition: e.edition };
+    const found = e && e.book === own.book ? { id: other, edition: e.edition, date: bank.card(other).date ?? undefined } : undefined;
+    if (found && isNewerEdition(found, best)) best = found;
   }
   return best.id === id ? undefined : best.id;
 }
