@@ -11,6 +11,9 @@ test('a past day is told in many ways', () => {
   assert.equal(dayOf('пдд на май 2020 года'), '2020-05-01');
   assert.equal(dayOf('ст. 81 ТК РФ в марте 2019'), '2019-03-01');
   assert.equal(pastTime('налог в 2015 году')?.year, '2015');
+  assert.equal(pastTime('закон о занятости населения 1991 года')?.year, '1991');
+  assert.equal(pastTime('закон о занятости населения 1991 года ст. 25')?.words, 'закон о занятости населения ст. 25');
+  assert.equal(pastTime('отпуск за 2020 календарный ст. 25'), undefined);
   assert.equal(pastTime('пдд на 31.02.2020')?.impossible, '31.02.2020');
   assert.equal(pastTime('пдд в первоначальной редакции')?.original, true);
 });

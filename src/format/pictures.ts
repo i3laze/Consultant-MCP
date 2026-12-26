@@ -37,3 +37,43 @@ export function markPictures(p: string, technical = false): string {
   // Other double spaces: the paragraph is typed so.
   return (p.match(DOUBLE)?.length ?? 0) > gaps ? p : marked;
 }
+
+/** "... определяется по формуле:", "... положительное решение уравнения:" */
+const FORMULA_NEXT = /(?:формул|уравнен|равенств|выражени|неравенств|соотношени)\p{L}*[^.;]{0,60}:\s*$/iu;
+/** "где ДПк - сумма ...": what the letters of a formula mean. */
+const LETTERS = /^\s*где(?!\p{L})/iu;
+/** ",", ", (14)": what is left of a line with a formula. */
+const LEFT_OF_A_LINE = /^\s*(?:[,;.]\s*(?:\(\d[\d.]*\)\s*[,;.]?)?|\(\d[\d.]*\)\s*[,;.]?)\s*$/;
+/** " - объем газа": the letter before the dash is a picture; in a list the dash stands first. */
+const NO_LETTER = /^ {1,3}[-–] \p{Ll}/u;
+/** Empty lines a formula leaves, and lines back to "где" that are looked through. */
+const [EMPTY_LINES, LINES_BACK] = [2, 40];
+
+/** The paragraph with marks where pictures stand, by itself and by those around it. */
+export function markedAt(all: readonly string[], i: number, technical = false): string {
+  const p = all[i];
+  const empty = !p.trim();
+  if (empty && i > 0 && FORMULA_NEXT.test(all[i - 1])) {
+    // Nothing at all between "по формуле:" and "где": the formula was there.
+    let next = i;
+    while (next < all.length && !all[next].trim()) next++;
+    return next - i >= EMPTY_LINES && LETTERS.test(all[next] ?? '') ? PICTURE : p;
+  }
+  if (empty) return p;
+  if (LEFT_OF_A_LINE.test(p)) {
+    let back = i - 1;
+    while (back >= 0 && !all[back].trim()) back--;
+    let next = i + 1;
+    while (next < all.length && !all[next].trim()) next++;
+    const told = FORMULA_NEXT.test(all[back] ?? '') || LETTERS.test(all[next] ?? '') || LEFT_OF_A_LINE.test(all[back] ?? '');
+    return i - back > 1 && (told || technical) ? `${PICTURE}${/^[,;.]/.test(p.trim()) ? '' : ' '}${p.trim()}` : p;
+  }
+  const marked = markPictures(p, technical);
+  if (NO_LETTER.test(p)) {
+    for (let k = i - 1; k >= 0 && k > i - LINES_BACK; k--) {
+      if (LETTERS.test(all[k])) return `${PICTURE}${marked}`;
+      if (/^\s*(?:\d+\.|Статья\s)/.test(all[k])) break;
+    }
+  }
+  return marked;
+}

@@ -18,7 +18,7 @@ export function pastTime(text: string): { words: string; year: string; day?: str
   const numbered = BY_A_NUMBER.exec(figures);
   if (numbered) return { words: without(numbered[0]), year: '', amended: true, law: `${numbered[1]}-ФЗ` };
   const day = /(?<!\p{L})(?:(?:в )?ред(?:акци\p{L}*|\.)?(?:,? действ\p{L}+)?(?: на| от)?|(?:по состоянию )?на(?: дату)?|действ\p{L}+(?: на)?)\s+(\d\d?)[. ](\d\d)[. ]((?:19|20)\d\d)(?!\d)(?:\s*г(?:\.|од\p{L}*))?/u.exec(figures);
-  const year = day ? undefined : /(?<!\p{L})(?:(?:в|за|на)\s+((?:19|20)\d\d)\s*(?:г\.|год\p{L}*)|(?:в )?ред(?:акци\p{L}*|\.)(?: на| за| от)?\s+((?:19|20)\d\d)(?![\d.])(?:\s*(?:г\.|год\p{L}*))?)|(?<=\p{L}\p{L}\s)((?:19|20)\d\d)(?:\s*(?:г\.|год\p{L}*))?\s*$/u.exec(figures);
+  const year = day ? undefined : /(?<!\p{L})(?:(?:в|за|на)\s+((?:19|20)\d\d)\s*(?:г\.|год\p{L}*)|(?:в )?ред(?:акци\p{L}*|\.)(?: на| за| от)?\s+((?:19|20)\d\d)(?![\d.])(?:\s*(?:г\.|год\p{L}*))?)|(?<=\p{L}\p{L}\s)((?:19|20)\d\d)(?:\s*(?:г\.|год\p{L}*))?(?:\s*$|(?<=г\.|года)(?=,?\s+(?:ст(?!\p{L})|стать|п(?!\p{L})|пункт|ч(?!\p{L})|част)))/u.exec(figures);
   // "в марте 2019": its first day.
   const month = day ? undefined : /(?<!\p{L})(?:в|на|за)\s+(январ|феврал|март|апрел|ма(?=[йея]\s)|июн|июл|август|сентябр|октябр|ноябр|декабр)\p{L}{0,2}\s+((?:19|20)\d\d)(?!\d)(?:\s*г(?:\.|од\p{L}*))?/u.exec(figures);
   const found = day ?? month ?? year;

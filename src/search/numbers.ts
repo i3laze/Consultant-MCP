@@ -139,6 +139,9 @@ export function wanted(text: string, exact = false): Wanted {
   return { asked, test: (low) => one.test(low), forms: (low) => [...new Set([...low.matchAll(all)].map((m) => m[0]))] };
 }
 
+/** Any of several substrings. */
+export const anyOf = (ways: Wanted[]): Wanted => (ways.length === 1 ? ways[0] : { asked: ways.map((w) => w.asked).join('|'), test: (low) => ways.some((w) => w.test(low)), forms: (low) => ways.flatMap((w) => w.forms(low)).filter((f) => !ways.some((w) => w.asked === f)) });
+
 /** A regular expression for a text with numbers, nothing for one without. */
 function patternOf(asked: string): string | undefined {
   const fraction = FRACTION.exec(asked);

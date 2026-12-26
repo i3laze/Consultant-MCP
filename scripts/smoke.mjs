@@ -412,6 +412,26 @@ await inLaw('7-ФЗ ст. 15', (a) => a.acts.some((x) => x.id === 510610) && /lo
 await call('search', { query: 'командировка | аванс', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 5000);
 await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1569, from_banks: ['кассация общей юрисдикции'] }, (t) => /"earlier_editions"/.test(t) && t.includes('519026'));
 await call('get_editions', { bank: 'LAW', id: 483052, on_date: '2011-10-01' }, (t) => /not in force yet: signed on 2011-07-18.*2012-01-01/.test(t) && t.includes('116964'));
+// A formula that is a picture leaves a mark, in every way to read it.
+await call('read_article', { bank: 'LAW', id: 538710, number: '6' }, (t) => /\] \{рисунок\},/.test(t) && t.includes('"pictures"'));
+await call('read_document', { bank: 'LAW', id: 522272, from_paragraph: 1908, max_chars: 1500 }, (t) => t.includes('{рисунок}'));
+await call('find_in_document', { bank: 'LAW', id: 522272, contains: ['по формуле 3:'], context: 2 }, (t) => t.includes('{рисунок}'));
+// A year before the act: the one of the same name that was there.
+await inLaw('закон о занятости населения 1991 года', (a) => a.id === 464355 && a.act_of_today.id === 520110);
+await inLaw('закон о занятости населения 1991 года ст. 25', (a) => a.id === 464355);
+await inLaw('закон о рекламе 1995 года', (a) => a.id !== 0 && !/на 1995|for 1995 take/.test(a.note));
+await inLaw('закон о рекламе 2006 года', (a) => /N 38-ФЗ/.test(a.link));
+// Parts of an act that took effect later than its first day.
+await inLaw('ПДД на 1 марта 1994 года', (a) => a.edition_on_the_date.id === 2709 && /1994-07-01/.test(a.note));
+await call('get_editions', { bank: 'LAW', id: 536617, on_date: '1994-12-15' }, (t) => /MIND: 1994-12-05 .*1995-01-01.*главы 4/.test(JSON.parse(t).in_force_note));
+await call('get_editions', { bank: 'LAW', id: 536617, on_date: '1995-03-15' }, (t) => !/MIND/.test(t));
+await call('search', { query: 'законопроект N 620-9', limit: 2 }, (t) => JSON.parse(t).bill.documents.some((d) => d.id === 278978));
+await call('search', { query: 'законопроект 9999-9', limit: 2 }, (t) => /No bill N 9999-9/.test(JSON.parse(t).bill_note));
+await call('search', { query: 'на каком расстоянии от дома должны стоять мусорные баки', legal_query: 'расстояние от контейнерных площадок до многоквартирных жилых домов', limit: 3 }, (t) => !JSON.parse(t).law_hint);
+await call('search', { query: 'выгул собак без намордника Санкт-Петербург', title: 'внесении изменений административных правонарушениях', banks: ['SPB'], limit: 3 }, (t) => JSON.parse(t).results.some((r) => r.amends_other_acts));
+await call('search', { query: 'до скольки можно делать ремонт в квартире в выходные Московская область', legal_query: 'тишина и покой граждан ремонтные работы выходные дни Московская область', limit: 3 }, (t) => !(JSON.parse(t).acts_cited?.acts ?? []).some((c) => c.bank === 'MLAW'));
+await call('find_in_document', { bank: 'LAW', id: 530174, contains: ['моральный вред|"морального вреда"'] }, (t) => JSON.parse(t).found >= 3 && !!JSON.parse(t).syntax_note);
+await call('find_in_document', { bank: 'PBI', id: 372165, contains: ['15 млн', '2027'] }, (t) => JSON.parse(t).norms_changed_since.some((n) => n.startsWith('[Статья 145,')));
 // A part that is new was no other part before.
 await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1728, limit: 1 }, (t) => (JSON.parse(t).earlier_editions ?? []).every((e) => ![474024, 419240].includes(e.id)));
 await call('get_editions', { bank: 'LAW', id: 41412, on_date: '2002-06-01' }, (t) => /"in_force_note": "not known: .*34765, of 2001-10-19/.test(t));

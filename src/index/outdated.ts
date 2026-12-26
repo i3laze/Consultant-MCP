@@ -86,6 +86,8 @@ export class NormChecker {
   looked = 0;
   /** Whether the time was over before all links of the last consultation were looked at. */
   ranOut = false;
+  /** Whether links of the last consultation were left out, for want of time or as too many. */
+  partly = false;
 
   constructor(
     private readonly base: Base,
@@ -98,6 +100,7 @@ export class NormChecker {
   /** `within`: of a book only the norms these paragraphs refer to. The norms of a consultation that changed since; only a changed paragraph itself or an article referred to as a whole. */
   changedSince(bank: Bank, id: number, within?: [number, number]): ChangedNorm[] {
     this.ranOut = false;
+    this.partly = false;
     const law = this.law;
     const day = bank.card(id).date;
     if (!law || law.problem() || !day) return [];
@@ -107,8 +110,12 @@ export class NormChecker {
     const middle = within ? (within[0] + within[1]) / 2 : 0;
     const seen = new Set<string>();
     for (const link of outgoingLinks(this.base, bank, id, { resolve: true })) {
-      if (seen.size >= MOST_LINKS) break;
+      if (seen.size >= MOST_LINKS) {
+        this.partly = true;
+        break;
+      }
       if (performance.now() > this.deadline) {
+        this.partly = true;
         this.ranOut = true;
         break;
       }
