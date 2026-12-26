@@ -49,6 +49,9 @@ export const holdsNoRule = (title: string): boolean => NO_RULE.test(title) || CH
 const CONSTITUTIONAL = /^Постановление Конституционного/iu;
 /** Binds one agency, one company or one trade. */
 const NARROW = /(?<!\p{L})(?:(?:Отраслев|Межотраслев|Региональн)\p{L}+ (?:тарифн\p{L}+ )?соглашени\p{L}+|Банк\p{L}* России|Вооруженн\p{L}+ Сил|РЖД|Госкорпораци\p{L}*|Росатом|Роскосмос|(?:в|при) (?:систем|орган|центральн\p{L}+ аппарат|учреждени|организаци|министерств|федеральн\p{L}+ (?:служб|агентств|казначейств|орган)|федеральном медико|управлени|следственн|войск|сельск)\p{L}*|подведомственн\p{L}+|ГОСТ|Арктическ\p{L}+|Министра обороны|(?<=^Приказ (?:Росгвардии|МВД|ФСИН|ФСБ|ФСО|МЧС|СВР|Минобороны)[^"]*)(?:Росс|N)|(?<=^Приказ )(?:Росгвардии|МВД|ФСИН|ФСБ|ФСО|МЧС|СВР)|образующихся в (?:процессе )?деятельности(?! государственных органов)|Административн\p{L}+ регламент\p{L}*|(?:Совет\p{L}* депутатов|администраци\p{L}*|глав\p{L}) [^"]*?(?:городск|муниципальн|сельск|район)\p{L}*[^"]*|федеральн\p{L}+ государственн\p{L}+ (?:гражданск\p{L}+ )?служащ\p{L}+)/iu;
+/** What is taught at schools and universities: every subject of life is named there, none is ruled. */
+const CURRICULUM = /(?:федеральн|примерн|типов|образовательн|рабоч)\p{L}+ (?:[\p{L}]+ ){0,3}(?:образовательн\p{L}+ |рабоч\p{L}+ |учебн\p{L}+ )?(?:программ|план)\p{L}* [^"]{0,60}(?:образовани|учебн|предмет)|образовательн\p{L}+ (?:программ|стандарт)|учебн\p{L}+ предмет/iu;
+const ASKS_FOR_TEACHING = /^(?:ШКОЛ|УЧЕБ|УЧЕНИ|УРОК|УЧИТЕЛ|ПЕДАГОГ|ОБУЧ|ОБРАЗОВА|СТУДЕНТ|ВУЗ|ЭКЗАМЕН|ФГОС|ПРОГРАММ|СТАНДАРТ|ПРЕПОДАВА)/;
 /** Rules for everybody beside the laws: decrees of the Government, sanitary rules, the fire codes. */
 const FOR_ALL = /^Постановление (?:Правительства|Пленума)|^Постановление Главного государственного санитарного врача[^"]*"Об? утверждении (?:санитарн|СанПиН|СП)|^Приказ МЧС России[^"]*"Об утверждении свода правил/iu;
 /** Words of titles that tell nothing of the subject; those of the second list tell little. */
@@ -95,6 +98,10 @@ export function titleScore(title: string, forms: string[][]): { score: number; d
     devoted = false;
   }
   if (CHANGES_A_STANDARD.test(title) || (PRICES.test(title) && !forms.some((f) => f.some((w) => /^(?:СМЕТ|РАСЦЕНК|РЕСУРС|КЛАССИФИКАТОР)/.test(w))))) {
+    score -= 8;
+    devoted = false;
+  }
+  if (CURRICULUM.test(title) && !forms.some((f) => f.some((w) => ASKS_FOR_TEACHING.test(w)))) {
     score -= 8;
     devoted = false;
   }

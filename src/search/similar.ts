@@ -2,10 +2,12 @@
  * Questions and guides whose titles are close to a question in everyday words. A text search wants every word in one
  * document, and only thick books have them all; here most of the rare words in a title are enough.
  */
+import { unpackDate } from '../format/dates.js';
+import { titleBegins } from '../index/oldcodes.js';
 import type { Bank } from '../base/bank.js';
 import { decodeKey, encodeKey, isWordKey } from '../index/keys.js';
 import { indexOf } from './bankindex.js';
-import { bookEdition, isNewerEdition } from './bookeditions.js';
+import { bookName, isSameBook, isNewerEdition } from './bookeditions.js';
 import { alternateForm, alternateStems, sameLexeme, stems } from './morph.js';
 import { packDate } from './requisites.js';
 
@@ -385,7 +387,7 @@ function digests(banks: Bank[], text: string, years: string[], thisYear: number)
 
 /** Titles of one bank that have all the words, read to compare the names. */
 const NAMES_COMPARED = 200;
-function titledWith(bank: Bank, words: string[]): number[] {
+export function titledWith(bank: Bank, words: string[]): number[] {
   if (!words.length || !indexOf(bank).searchable) return [];
   const { hidden, nonCurrent } = indexOf(bank).requisites();
   let ids: number[] | undefined;
@@ -397,14 +399,23 @@ function titledWith(bank: Bank, words: string[]): number[] {
   return ids!.sort((x, y) => y - x);
 }
 
-/** Laws and codes with this very name, in force or not: «закон о милиции», «кодекс законов о труде». */
-export function calledSo(law: Bank, text: string): number[] {
+/** A code of the РСФСР by the beginning of its title, its last edition. */
+export function oldCode(law: Bank, name: string): number | undefined {
+  const words = [...new Set(name.toUpperCase().match(/[А-Я]{4,}/g) ?? [])].filter((w) => !/^(?:ФЕДЕРАЦИИ|РОССИЙСКОЙ)$/.test(w));
+  return titledWith(law, words).find((id) => titleBegins(law.card(id).title ?? '', name));
+}
+
+/** Laws and codes with this very name, in force or not: «закон о милиции», «кодекс законов о труде»; `by`: those adopted by that day. */
+export function calledSo(law: Bank, text: string, by?: string): number[] {
   const wordsOf = (s: string): string[] => [...new Set(s.toUpperCase().replace(/Ё/g, 'Е').match(/[А-Я]{4,}/g) ?? [])].filter((w) => !COMMON.test(w) && !OF_ANY_NAME.test(w) && !/^(?:ФЕДЕРАЛЬН[А-Я]*|СТАРЫЙ|ПРЕЖНИЙ|СТАРОГО|РСФСР|СССР)$/.test(w));
   const isCode = /^\s*кодекс/iu.test(text);
   const words = wordsOf(isCode ? text : text.replace(/^\s*(?:федеральн\p{L}+ )?закон\p{L}*/iu, ' '));
   if (!words.length) return [];
   const known = words.map(matcher);
+  const { dates } = indexOf(law).requisites();
   return titledWith(law, words)
+    // Without it the acts of later years with the same words would fill the list.
+    .filter((id) => !by || (unpackDate(dates[id]) ?? '9') <= by)
     .slice(0, NAMES_COMPARED * 5)
     .filter((id) => {
       const title = law.card(id).title ?? '';
@@ -430,16 +441,19 @@ export function ofAnotherYear(bank: Bank, title: string, year: string): number |
   });
 }
 
+/** Books and commentaries by the chapter or whole. */
+const BOOK_BANKS = new Set(['CMB', 'PBI']);
 /** The newest edition of a book, when it is newer than this one. */
 export function newerEdition(bank: Bank, id: number, title: string): number | undefined {
-  const own = bookEdition(title);
+  if (!BOOK_BANKS.has(bank.name)) return undefined;
+  const own = bookName(title);
   if (!own) return undefined;
   // The authors too: "Отпуска" alone stands in hundreds of titles.
-  const words = [...new Set(own.book.toUpperCase().match(/[А-Я]{4,}/g) ?? [])].slice(0, 8);
+  const words = [...new Set(own.name.toUpperCase().match(/[А-Я]{4,}/g) ?? [])].slice(0, 8);
   let best = { id, edition: own.edition, date: bank.card(id).date ?? undefined };
   for (const other of titledWith(bank, words).slice(0, NAMES_COMPARED)) {
-    const e = other === id ? undefined : bookEdition(bank.card(other).title ?? '');
-    const found = e && e.book === own.book ? { id: other, edition: e.edition, date: bank.card(other).date ?? undefined } : undefined;
+    const e = other === id ? undefined : bookName(bank.card(other).title ?? '');
+    const found = e && isSameBook(e, own) ? { id: other, edition: e.edition, date: bank.card(other).date ?? undefined } : undefined;
     if (found && isNewerEdition(found, best)) best = found;
   }
   return best.id === id ? undefined : best.id;

@@ -75,23 +75,46 @@ export function findTerms(bank: Bank, text: string): { exact: Term[]; others: Te
  * "майнинг" in «Майнинг цифровых валют», are `longer`.
  */
 export function termsNamed(bank: Bank, words: string[]): { word: string; term: Term; longer?: boolean }[] {
-  const matchers = words.map((word) => ({ word, fits: wordMatcher(word.toUpperCase().replace(/Ё/g, 'Е')) }));
+  const matchers = words.map((word) => ({ word, letter: word[0]?.toUpperCase().replace('Ё', 'Е'), fits: wordMatcher(word.toUpperCase().replace(/Ё/g, 'Е')) }));
   const found = new Map<string, { word: string; term: Term; longer?: boolean }>();
+  const short = shortTerms(bank);
+  for (const letter of new Set(matchers.map((m) => m.letter))) {
+    for (const line of (short.get(letter) ?? '').split('\n')) {
+      const [first, longer, ids, value] = line.split('\t');
+      const word = value && matchers.find((m) => m.fits(first))?.word;
+      if (!word) continue;
+      const known = found.get(value);
+      const all = ids.split(',').map(Number);
+      if (known) known.term.ids.push(...all.filter((id) => !known.term.ids.includes(id)));
+      else found.set(value, { word, term: { name: value, ids: all }, ...(longer ? { longer: true } : {}) });
+    }
+  }
+  return [...found.values()];
+}
+
+const shortKept = new WeakMap<Bank, { version: string; terms: Map<string, string> }>();
+/** The terms of up to three words by their first letter, a line for each: read once, a few MB instead of the whole dictionary at every search. */
+function shortTerms(bank: Bank): Map<string, string> {
+  const kept = shortKept.get(bank);
+  if (kept?.version === bank.version) return kept.terms;
+  const lines = new Map<string, string[]>();
   const file = new DataFile(bank.file('NX1'));
   try {
     for (const { value, ids } of stringEntries(file, F_TERM)) {
       const own = wordsOf(FIELD_OF_TERM.exec(value.trim())?.[1] ?? value);
-      const word = own.length && matchers.find((m) => m.fits(own[0]))?.word;
       const longer = own.length > 1;
-      if (!word || (longer && (own.length > 3 || !/^[\p{L}]+\s/u.test(value.trim())))) continue;
-      const known = found.get(value);
-      if (known) known.term.ids.push(...ids.filter((id) => !known.term.ids.includes(id)));
-      else found.set(value, { word, term: { name: value, ids: [...ids] }, ...(longer ? { longer } : {}) });
+      if (!own.length || /[\t\n]/.test(value) || (longer && (own.length > 3 || !/^[\p{L}]+\s/u.test(value.trim())))) continue;
+      const line = `${own[0]}\t${longer ? 1 : ''}\t${[...ids].join(',')}\t${value}`;
+      const same = lines.get(own[0][0]);
+      if (same) same.push(line);
+      else lines.set(own[0][0], [line]);
     }
   } finally {
     file.close();
   }
-  return [...found.values()];
+  const terms = new Map([...lines].map(([letter, all]) => [letter, all.join('\n')]));
+  shortKept.set(bank, { version: bank.version, terms });
+  return terms;
 }
 
 /** Codes and laws first: a definition in an order is of that order. */

@@ -24,7 +24,7 @@ import { BY_A_LAW, pastTime } from './index/pasttime.js';
 import { NormChecker } from './index/outdated.js';
 import { besidesCase, CASE_NUMBER, caseNumbers, SAME_NUMBERS } from './search/casenumbers.js';
 import { bookEdition, isNewerEdition } from './search/bookeditions.js';
-import { ANSWER_BANKS, asksForForm, adoptedAs, calledSo, newerEdition, ofAnotherYear, yearInName, unknownToTitles, asTitlesSay, formsFor, namedByTitle, similarTitles } from './search/similar.js';
+import { ANSWER_BANKS, asksForForm, adoptedAs, calledSo, oldCode, titledWith, newerEdition, ofAnotherYear, yearInName, unknownToTitles, asTitlesSay, formsFor, namedByTitle, similarTitles } from './search/similar.js';
 import { fold, indexOf, type RequisiteField } from './search/bankindex.js';
 import { isParty, parseParty, ROLES } from './search/parties.js';
 import { asksOneMagistrate, type CodeCondition, courtTest, hasConditions, judgeNames, judgeTests, listValues, packDate, type RequisiteQuery } from './search/requisites.js';
@@ -50,6 +50,9 @@ import { outline, unitRange, type Unit } from './outline.js';
 import { contentsOf, notesOf } from './index/annotations.js';
 import { attachmentsOf, type Attachment } from './index/attachments.js';
 import { markedAt, markPictures, PICTURE } from './format/pictures.js';
+import { formulasOf } from './index/formulas.js';
+import { oldCodeNamed } from './index/oldcodes.js';
+import { yearlyAsked } from './index/yearly.js';
 import { fileText, unreadKind } from './format/filetext.js';
 import { checkDigitsAgree, mayBe, misspelt } from './search/near.js';
 import { NAMED_BANKS, namedByEditors } from './index/editornames.js';
@@ -438,8 +441,11 @@ function namedAct(base: Base, targets: Bank[], text: string): Record<string, unk
     const name = /"([^"]+)"/.exec(b?.card(Number(out.id)).title ?? '')?.[1];
     if (!b || !name || !LAW_BANKS.has(b.name)) return undefined;
     const dateOf = (id: number): string => b.card(id).date ?? '';
-    const [id] = calledSo(b, `закон ${name}`).filter((n) => dateOf(n) && dateOf(n) < adoptedOn && dateOf(n) <= by).sort((x, y) => dateOf(y).localeCompare(dateOf(x)));
-    return id === undefined ? undefined : placeOfAct(targets, text, { bank: b.name, id, label: 0, name: b.card(id).title ?? '' })?.answer;
+    const own = past.words.replace(/(?<!\p{L})(?:ст|п|ч)(?:ать\p{L}*|ункт\p{L}*|аст\p{L}*)?\.?\s*\d[\d.-]*/giu, ' ').replace(/^\s*(?:федеральн\p{L}+\s+)?закон\p{L}*\s*/iu, '').trim();
+    const called = [...new Set([...calledSo(b, `закон ${name}`, by), ...(own ? calledSo(b, `закон ${own}`, by) : [])])];
+    const article = /(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:[.-]\d+)*)/iu.exec(past.words)?.[1];
+    const [id] = called.filter((n) => dateOf(n) && dateOf(n) < adoptedOn && dateOf(n) <= by).sort((x, y) => dateOf(y).localeCompare(dateOf(x)));
+    return id === undefined ? undefined : placeOfAct(targets, text, { bank: b.name, id, label: 0, name: b.card(id).title ?? '', ...(article ? { article } : {}) })?.answer;
   };
   if (b && !past.day && past.year && adoptedOn && adoptedOn.slice(0, 4) > past.year) {
     const earlier = namesake(`${past.year}-12-31`);
@@ -671,6 +677,53 @@ function byNumberAlone(targets: Bank[], text: string): Record<string, unknown> |
   return acts.length && acts.length <= TO_CHOOSE ? answerOf(targets, text, acts)?.answer : undefined;
 }
 
+/** «бюджет Московской области на 2026 год», «прожиточный минимум в Москве»: the act of that year, or of the year of the database. */
+function yearlyAct(targets: Bank[], text: string): Record<string, unknown> | undefined {
+  const asked = yearlyAsked(text);
+  const b = asked && targets.find((t) => t.name === asked.act.bank);
+  if (!asked || !b || waitsForTables(b)) return undefined;
+  const now = b.snapshotDate()?.slice(0, 4);
+  const year = asked.year ?? now;
+  if (!year) return undefined;
+  const titled = titledWith(b, asked.act.words).map((id) => ({ id, title: (b.card(id).title ?? '').replace(/\s+/g, ' ') }));
+  const ofYear = (y: string): number | undefined => titled.find(({ title }) => asked.act.title(y).test(title))?.id;
+  const answerOf = (id: number): Record<string, unknown> | undefined => placeOfAct([b], text, { bank: b.name, id, label: 0, name: b.card(id).title ?? '' })?.answer;
+  const id = ofYear(year);
+  if (id !== undefined) {
+    const answer = answerOf(id);
+    return answer && !asked.year ? { ...answer, note: [answer.note, `no year was named: this is the act for ${year}`].filter(Boolean).join('; ') } : answer;
+  }
+  const last = [Number(year) + 1, Number(year) - 1, Number(year) - 2].map(String).find((y) => ofYear(y) !== undefined);
+  const answer = last && answerOf(ofYear(last)!);
+  return answer ? { ...answer, note: [answer.note, `no act for ${year} is in the database: this one is for ${last}`].filter(Boolean).join('; ') } : undefined;
+}
+
+/** Years between two editions known by their dates alone after which one between them may be missing. */
+const EDITIONS_APART = 1.5;
+/** «УК РСФСР на 1 января 1995 года», «КЗоТ ст 33»: the code in the edition of that day, its last one when none is named. */
+function codeOfRSFSR(targets: Bank[], b: Bank, name: string, article: string | undefined, past: ReturnType<typeof pastTime>): Record<string, unknown> | undefined {
+  const last = oldCode(b, name);
+  if (last === undefined) return undefined;
+  const chain = editions(b, last, past?.day);
+  const of = past?.day ? chain.inForceId : undefined;
+  const id = of ?? last;
+  const title = b.card(id).title ?? '';
+  const answer = placeOfAct([b], name, { bank: b.name, id, label: 0, name: title, ...(article ? { article } : {}) }, true)?.answer;
+  if (!answer) return undefined;
+  const notes: string[] = [];
+  const dates = chain.editions.map((e) => e.editionDate).filter((d): d is string => !!d).sort();
+  if (past?.day && of) {
+    notes.push(`the edition of ${past.day}`);
+    const own = chain.editions.find((e) => e.id === of);
+    const next = dates.find((d) => own?.editionDate && d > own.editionDate);
+    if (chain.basis === 'edition date' && own?.editionDate && next && Date.parse(next) - Date.parse(own.editionDate) > EDITIONS_APART * 365 * 86_400_000)
+      notes.push(`chosen by the dates of the editions: this one is of ${own.editionDate} and the next in the database of ${next}, an amendment between them may be missing here`);
+  } else if (past?.day) notes.push(`the database has no edition for ${past.day}: the earliest one here is of ${dates[0]}, this is the last one`);
+  else if (past?.year && !b.card(id).date?.startsWith(past.year)) notes.push(`this is its last edition: for the text of ${past.year} call editions with on_date, or name a day`);
+  else notes.push('this is its last edition: name a day for the text of that time');
+  return { ...answer, ...howItEnded(targets, b, last), note: [answer.note, ...notes].filter(Boolean).join('; ') };
+}
+
 /** Statuses of an act that is over, and of one that is yet to come or was changed in part. */
 const LOST_FORCE = new Set([1, 33, 61]);
 const GOES_ON = new Set([3, 37]);
@@ -680,7 +733,10 @@ function noLongerInForce(targets: Bank[], text: string): Record<string, unknown>
   const b = targets.find((t) => t.name === 'LAW');
   if (!b || waitsForTables(b)) return undefined;
   const { dates, hidden, nonCurrent, notInForce } = indexOf(b).requisites();
-  const article = /(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:[.-]\d+)*)/iu.exec(text)?.[1];
+  const past = pastTime(text);
+  const article = /(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:[.-]\d+)*)/iu.exec(past?.words ?? text)?.[1];
+  const code = oldCodeNamed(past?.words ?? text);
+  if (code) return codeOfRSFSR(targets, b, code, article, past);
   const point = article ? undefined : /(?<!\p{L})п(?:ункт\p{L}*)?\.?\s*(\d+(?:\.\d+)*(?:\(\d+\))?)/iu.exec(text)?.[1];
   const rules = /(?<!\p{L})(СП|СанПиН|СНиП|ГН|ГОСТ(?: Р)?)\s*(?:N|№)?\s*(\d[\d.\/-]*\d)/iu.exec(text);
   // An act that waits for its day has a status too, and one changed in part goes on.
@@ -701,11 +757,15 @@ function noLongerInForce(targets: Bank[], text: string): Record<string, unknown>
   const answer = placeOfAct(targets, text, { bank: b.name, id, label: 0, name: b.card(id).title ?? '', ...(article ? { article } : {}), ...(point ? { point } : {}) })?.answer;
   if (!answer) return undefined;
   // Its status says that it is yet to come.
-  if (!over(id)) return answer;
+  return over(id) ? { ...answer, ...howItEnded(targets, b, id) } : answer;
+}
+
+/** Why the act is over, and the act that took its place. */
+function howItEnded(targets: Bank[], b: Bank, id: number): { lost_force: string; ended_by?: unknown } {
   const card = b.card(id);
   const reason = [card.statusReason, ...(card.notes ?? '').split('\n')].find((l) => /утрат\p{L}+ силу.*(?:N|№)\s*\d/iu.test(l ?? '')) ?? '';
   const by = byNumberAlone(targets, /от \d\d\.\d\d\.\d{4} N \S+/.exec(reason)?.[0].replace(/[).,;]+$/, '') ?? '');
-  return { ...answer, lost_force: (reason || card.statusReason || STATUS_WORDS[card.statusCode ?? 0] || STATUS_WORDS[1]).trim().slice(0, 300), ...(by?.link ?? by?.title ? { ended_by: by!.link ?? by!.title } : {}) };
+  return { lost_force: (reason || card.statusReason || STATUS_WORDS[card.statusCode ?? 0] || STATUS_WORDS[1]).trim().slice(0, 300), ...(by?.link ?? by?.title ? { ended_by: by!.link ?? by!.title } : {}) };
 }
 
 /** An act that only changes, repeals or ratifies others. */
@@ -909,6 +969,21 @@ function rulingNumbered(number: string): Record<string, unknown> | undefined {
 const STANDARDS = 2;
 /** Of the first ones found. */
 const STANDARDS_READ = 12;
+/** «СНиП 30-02-97*», «СП 30-102-99», «ВСН 57-88(р)»: building rules numbered before 2010, the year in two figures. */
+const OLD_RULES = /^[^\p{L}\d]*(СНиП|СП|СН|ВСН|МДС|РСН)\s+([\d.IVX]+(?:-[\d.]+)*-(\d\d))(?!\d)/u;
+/** Old rules in the database as in force: the newer ones made of them, when a title names them. */
+function oldRules(bank: Bank, id: number, title: string): { newer_rules?: string; old_rules?: string } {
+  const [, kind, number, yy] = OLD_RULES.exec(title) ?? [];
+  if (!number) return {};
+  const year = Number(yy) > 30 ? 1900 + Number(yy) : 2000 + Number(yy);
+  const { hidden, nonCurrent, notInForce } = indexOf(bank).requisites();
+  const newer = [...indexOf(bank).numberIds(number)]
+    .filter((n) => n !== id && !hidden.has(n) && !nonCurrent.has(n) && !notInForce.has(n))
+    .filter((n) => ((t) => /^[^\p{L}\d]*СП \d+\.13330/u.test(t) && t.includes(`${kind} ${number}`))(bank.card(n).title ?? ''))
+    .sort((x, y) => y - x)[0];
+  if (newer !== undefined) return { newer_rules: `${brief(bank, newer).link}: made of these rules, take the requirements from there` };
+  return { old_rules: `rules of ${year}, no title in the database names newer ones made of them: look for a СП on the same subject before relying on them` };
+}
 const IS_A_STANDARD = /^[^\p{L}\d]*(?:(?:СП|СНиП|СН|ВСН|ТСН|НПБ|ППБ|СанПиН|РСН)(?!\p{L})|Свод правил)|"(?:СП|СНиП) \d|свода правил/u;
 const STANDARDS_NOTE = 'building rules and standards with these words (bank STR): for sizes, distances, structures and materials the rule is there; otherwise leave them out';
 const ONE_WORD = 'legal_query is one or two words: many acts merely mention them. Name the subject and what is asked of it, in the words of a title or of an article';
@@ -1421,13 +1496,14 @@ function actsByNumber(targets: Bank[], text: string): NamedAct[] {
 }
 
 /** The answer about a named act; `missing` when the article or chapter asked for is not in this document. */
-function placeOfAct(targets: Bank[], text: string, act: NamedAct): { answer: Record<string, unknown>; missing: boolean } | undefined {
+/** `exact`: in the edition `act` names, not in the one in force. */
+function placeOfAct(targets: Bank[], text: string, act: NamedAct, exact = false): { answer: Record<string, unknown>; missing: boolean } | undefined {
   const b = targets.find((t) => t.name === act.bank);
   if (!b) return undefined;
   let missing = false;
   try {
     const chain = editions(b, act.id);
-    const id = chain.inForceId ?? chain.currentId ?? act.id;
+    const id = exact ? act.id : (chain.inForceId ?? chain.currentId ?? act.id);
     if (ON_A_COMPANY.test(b.card(id).title) && !AN_ACT_IS_MEANT.test(text)) return undefined;
     if (!act.label && !act.article && !act.annex && isGoneAnnex(b.paragraphs(id), phraseOf(text))) return undefined;
     let paragraph = act.label ? paragraphOfLabel(b, id, act.label) : null;
@@ -2146,6 +2222,25 @@ part(
 );
 
 const PICTURES_NOTE = `${PICTURE} = a number, sign or formula that is a picture in the database and cannot be read here: do not guess it, the link opens the place`;
+const FORMULAS_NOTE = 'formulas are drawn in the database and written out here in one line: _ below, ^ above, a/b a fraction, ∑_{from}^{to}';
+/** A paragraph with the formulas that are pictures in the database; where none is kept a mark for what seems to be missing. */
+function shownAt(b: Bank, id: number, i: number): string {
+  const all = b.paragraphs(id);
+  const formulas = formulasOf(b, id);
+  return formulas ? formulas.into(i, all[i]) : markedAt(all, i, b.name === 'STR');
+}
+/** An excerpt of a paragraph the same way. */
+function excerptAt(b: Bank, id: number, i: number, text: string): string {
+  const formulas = formulasOf(b, id);
+  return (formulas && formulas.intoExcerpt(i, b.paragraphs(id)[i] ?? '', text)) ?? markPictures(text, b.name === 'STR');
+}
+/** What a reader must know of the formulas in the lines shown. */
+function aboutPictures(b: Bank, id: number, lines: string[]): { formulas?: string; pictures?: string } {
+  return {
+    ...(lines.some((l) => /[_^][{\p{L}\d]|[∑∏√∫]/u.test(l)) && formulasOf(b, id) ? { formulas: FORMULAS_NOTE } : {}),
+    ...(lines.some((l) => l.includes(PICTURE)) ? { pictures: PICTURES_NOTE } : {}),
+  };
+}
 
 part(
   'read_document',
@@ -2175,10 +2270,9 @@ part(
       url: urlOf(b, id, page.from),
     };
     const notes = safeNotes(b, id);
-    const all = b.paragraphs(id);
-    const lines = page.paragraphs.flatMap((p, k) => [...noteLine(notes, page.from + k), `${(page.from + k) % 10 === 0 && p.trim() ? `[${page.from + k}] ` : ''}${markedAt(all, page.from + k, b.name === 'STR')}`]);
+    const lines = page.paragraphs.flatMap((p, k) => [...noteLine(notes, page.from + k), `${(page.from + k) % 10 === 0 && p.trim() ? `[${page.from + k}] ` : ''}${shownAt(b, id, page.from + k)}`]);
     if (page.next === null) lines.push(...noteLine(notes, page.totalParagraphs));
-    if (lines.some((l) => l.includes(PICTURE))) Object.assign(header, { pictures: PICTURES_NOTE });
+    Object.assign(header, aboutPictures(b, id, lines));
     return `${JSON.stringify(header)}\n\n${lines.join('\n')}`;
   }),
 );
@@ -2245,7 +2339,7 @@ part(
     };
     // Empty cells of a table take no room of the context.
     const filled: number[] = [];
-    if (context) all.forEach((p, i) => p.trim() && filled.push(i));
+    if (context) all.forEach((p, i) => (p.trim() || formulasOf(b, id)?.has(i)) && filled.push(i));
     const placeOf = (index: number): number => filled.indexOf(index);
     // With context the matches near each other make one passage, or the same paragraphs would come several times.
     const around = (): Record<string, unknown>[] =>
@@ -2253,11 +2347,11 @@ part(
         const [from, to, matches] = [filled[p.from], filled[p.to - 1] + 1, p.matches.map((k) => filled[k])];
         const lines: string[] = [];
         for (let i = from; i < to; i++) {
-          const cut = all[i].trim() ? aroundMatches(all[i], places) : undefined;
-          const text = cut === undefined ? markedAt(all, i, b.name === 'STR') : markPictures(cut, b.name === 'STR');
+          const whole = shownAt(b, id, i);
+          const text = aroundMatches(whole, places) ?? whole;
           if (text.trim()) lines.push(...noteLine(notes, i), `[${i}] ${text}`);
         }
-        return { matches: matches.map((index) => ({ index, ...articleOf(index), url: urlOf(b, id, index) })), ...(lines.some((l) => l.includes(PICTURE)) ? { pictures: PICTURES_NOTE } : {}), text: lines.join('\n') };
+        return { matches: matches.map((index) => ({ index, ...articleOf(index), url: urlOf(b, id, index) })), ...aboutPictures(b, id, lines), text: lines.join('\n') };
       });
     return {
       bank: b.name,
@@ -2274,9 +2368,10 @@ part(
       ...(context ? { passages: around() } : {}),
       paragraphs: context ? undefined : hits.map((h) => {
         const note = notes.get(h.index);
-        const cut = aroundMatches(h.text, places);
+        const whole = h.through === undefined ? shownAt(b, id, h.index) : `${shownAt(b, id, h.index)}\n${shownAt(b, id, h.through)}`;
+        const cut = aroundMatches(whole, places);
         const { index, ...rest } = h;
-        return { index, ...articleOf(index), ...rest, text: cut || h.through !== undefined ? markPictures(cut ?? h.text, b.name === 'STR') : markedAt(all, h.index, b.name === 'STR'), ...(cut ? { whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
+        return { index, ...articleOf(index), ...rest, text: cut ?? whole, ...(cut ? { whole_paragraph_chars: h.text.length } : {}), ...(note ? { note } : {}), url: urlOf(b, id, h.index) };
       }),
       ...(inNotes.length ? { ...(noted.length > inNotes.length ? { editors_notes_found: `${noted.length}, the first ${inNotes.length} are shown: a larger limit or from_paragraph gives the rest` } : {}), in_editors_notes: inNotes } : {}),
     };
@@ -2514,6 +2609,7 @@ part(
         Object.assign(out, endedEdition(bank, h.id, card), nextEdition(bank, h.id, card));
         if (BANKS_OF_ACTS.has(h.bank) && ONLY_AMENDS.test(card.title ?? '')) out.amends_other_acts = 'its words are those of its day, the act it changes may read otherwise now: take amounts and rules from that act in force';
         const rubrics = cardRubrics(bank, h.id);
+        if (h.bank === 'STR' && !h.notInForce) Object.assign(out, oldRules(bank, h.id, card.title ?? ''));
         if (rubrics.outcome.length) out.outcome = rubrics.outcome.map(ownName);
         if (REFUSED_REVIEW.test(card.title)) out.review_refused = 'the Supreme Court did not take the case up: outcome is of the courts below; reviewed_only=true leaves such rulings out';
         // Of the categories only those that were asked for: the title names the claims, the card has them all.
@@ -2525,18 +2621,21 @@ part(
         }
         if (judge && card.caseSummary?.judges.length) Object.assign(out, { judges: card.caseSummary.judges }, benchNote(card));
         if (firstCourt && card.caseSummary?.firstInstance?.court) out.first_court = card.caseSummary.firstInstance.court;
-        const phrases = wordOrder ? altPhrases[h.alt ?? 0] : [];
+        const quoted = (wordOrder && altPhrases[h.alt ?? 0]) || [];
+        const words = formSets[h.alt ?? 0]?.length ?? 0;
+        // mode=phrase: the whole query is the phrase.
+        const phrases: [number, number][] = wordOrder && !quoted.length && a.mode === 'phrase' && words > 1 ? [[0, words - 1]] : quoted;
         const found = groups.length ? a.norms && !phrases.length ? ruleSnippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments) : snippets(bank.paragraphStream(h.id), formSets[h.alt ?? 0], a.fragments, undefined, phrases) : [];
         if ((found[0]?.close ?? 0) >= CLOSE_TO_THE_RULE && !holdsNoRule(card.title ?? '')) h.devoted = true;
         if (a.norms && h.devoted) out.devoted = true;
         const s = found[0];
         if (s) {
           out.paragraph = s.paragraph;
-          out.snippet = markPictures(s.text, bank.name === 'STR');
+          out.snippet = excerptAt(bank, h.id, s.paragraph, s.text);
           if (s.other && results.length < SEE_ALSO_IN) out.see_also_article = s.other;
         }
         if (found.length > 1) {
-          out.more_fragments = found.slice(1).map((f) => ({ paragraph: f.paragraph, snippet: markPictures(f.text, bank.name === 'STR'), url: urlOf(bank, h.id, f.paragraph) }));
+          out.more_fragments = found.slice(1).map((f) => ({ paragraph: f.paragraph, snippet: excerptAt(bank, h.id, f.paragraph, f.text), url: urlOf(bank, h.id, f.paragraph) }));
         }
         const decision = s || !isCourtBank(h.bank) ? undefined : (card.caseSummary?.sections[OWN_DECISION]?.join(' ') || DECIDED.exec(card.title)?.[0]);
         if (decision) out.decision = decision.length > DECISION_CHARS ? `${decision.slice(0, DECISION_CHARS)}…` : decision;
@@ -2819,7 +2918,7 @@ part(
     // "изменения 2027" next to the name of an act does not hide the act; "44-ФЗ" as the only condition names one.
     const words = (a.query || a.title || '').replace(/(?<!\p{L})(?:последние |основные |новые )?(?:изменени\p{L}*|поправк\p{L}*|что нового)(?: в(?=\s))?(?!\p{L})/giu, ' ').replace(/(?<![\p{L}\d.])в? ?20\d\d(?: год\p{L}*| г\.)?\s*$/iu, ' ').trim();
     const aNumber = !a.offset && !a.query && !a.title && /^\s*\d+-\p{L}+\s*$/u.test(a.number ?? '') && !hasConditions({ ...conditions, number: undefined });
-    const named = withRepealedRules(targets, a.query || a.title || '', onlyWords ? namedAct(base, targets, (a.query || a.title)!) ?? (words.length > 3 && words !== (a.query || a.title) && /изменени|поправк|что нового/iu.test((a.query || a.title)!) ? namedAct(base, targets, words) : undefined) ?? noLongerInForce(targets, (a.query || a.title)!) : aNumber ? namedAct(base, targets, a.number!) : undefined);
+    const named = withRepealedRules(targets, a.query || a.title || '', onlyWords ? yearlyAct(targets, (a.query || a.title)!) ?? namedAct(base, targets, (a.query || a.title)!) ?? (words.length > 3 && words !== (a.query || a.title) && /изменени|поправк|что нового/iu.test((a.query || a.title)!) ? namedAct(base, targets, words) : undefined) ?? noLongerInForce(targets, (a.query || a.title)!) : aNumber ? namedAct(base, targets, a.number!) : undefined);
     // The act itself was asked for: a few documents that mention it are enough beside it.
     const cut = noLimit && !!named?.id && (!named.note || !!named.edition_on_the_date) && !named.lost_force && results.length > BESIDE_AN_ACT;
     if (cut) {
@@ -3634,7 +3733,7 @@ part(
         lines.push(note);
         used += note.length;
       }
-      const marked = markedAt(paragraphs, i, b.name === 'STR');
+      const marked = shownAt(b, a.id, i);
       if (!marked.trim()) continue;
       lines.push(`[${i}] ${marked}`);
       used += p.length + 8;
@@ -3645,7 +3744,7 @@ part(
       title: b.card(a.id).title,
       ...validity(b, a.id),
       heading: range.heading.text,
-      ...(lines.some((l) => l.includes(PICTURE)) ? { pictures: PICTURES_NOTE } : {}),
+      ...aboutPictures(b, a.id, lines),
       paragraphs: `${range.from}..${range.to - 1}`,
       ...(i < range.to ? { truncated: true, next_paragraph: i } : {}),
       ...(range.matches > 1 ? { matches: range.matches, note: 'the number occurs several times; pass occurrence for the others' } : {}),
@@ -3700,19 +3799,18 @@ part(
         // The paragraph the limit cut, or the first one it left out.
         let cutAt: number | undefined;
         for (let i = from; i < to; i++) {
-          const p = paragraphs[i];
           if (used < per) {
             for (const note of noteLine(notes, i)) {
               lines.push(note);
               used += note.length;
             }
           }
-          const marked = markedAt(paragraphs, i, b.name === 'STR');
+          const marked = shownAt(b, it.id, i);
           if (!marked.trim()) continue;
           const room = per - used;
-          if (p.length > room) cutAt = i;
+          if (marked.length > room) cutAt = i;
           if (room <= 0) break;
-          const text = p.length > room ? markPictures(p.slice(0, room) + ' …', b.name === 'STR') : marked;
+          const text = marked.length > room ? marked.slice(0, room) + ' …' : marked;
           lines.push(`[${i}] ${text}`);
           if (cutAt !== undefined) break;
           used += text.length + 8;
@@ -3720,7 +3818,7 @@ part(
         const card = b.card(it.id);
         const title = card.title;
         const url = urlOf(b, it.id, it.paragraph);
-        return { bank: b.name, id: it.id, title, ...validity(b, it.id, card, placeInBook(b, it.id, it.paragraph)), ...(url ? { link: markdownLink(title, url) } : {}), ...(cutAt === undefined ? {} : { truncated: true, next_paragraph: cutAt }), ...(lines.some((l) => l.includes(PICTURE)) ? { pictures: PICTURES_NOTE } : {}), text: lines.join('\n') };
+        return { bank: b.name, id: it.id, title, ...validity(b, it.id, card, placeInBook(b, it.id, it.paragraph)), ...(url ? { link: markdownLink(title, url) } : {}), ...(cutAt === undefined ? {} : { truncated: true, next_paragraph: cutAt }), ...aboutPictures(b, it.id, lines), text: lines.join('\n') };
       } catch (e) {
         return { bank: it.bank, id: it.id, paragraph: it.paragraph, error: (e as Error).message };
       }

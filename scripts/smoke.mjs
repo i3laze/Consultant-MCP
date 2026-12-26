@@ -283,7 +283,7 @@ for (const query of ['ключевая ставка Банка России на
 await call('search', { legal_query: 'толщина стяжки пола' }, (t) => JSON.parse(t).standards.results.some((r) => /СП 29\.13330/.test(r.link ?? r.title)) && !t.includes('"devoted"'));
 await call('search', { legal_query: 'тишина и покой граждан Московская область ночное время' }, (t) => { const a = JSON.parse(t); return !!a.acts_note && a.with_fewer_words.results[0].id === 337312; });
 await call('search', { query: 'лимит доходов УСН НДС', legal_query: 'упрощенная система налогообложения снижение порога доходов НДС', banks: ['LAW'], limit: 3 }, (t) => /no norm/.test(JSON.parse(t).by_legal_query.reference_note));
-await call('read', { bank: 'STR', id: 34820, what: 'text', from_paragraph: 270, max_chars: 900 }, (t) => t.includes('марша пандуса до {рисунок} при длине') && t.includes('"pictures"'));
+await call('read', { bank: 'STR', id: 34820, what: 'text', from_paragraph: 270, max_chars: 900 }, (t) => t.includes('марша пандуса до 100‰ при длине') && t.includes('более 80‰ (1:12,5)'));
 await call('search', { query: 'сколько дней отпуск в Беларуси', banks: ['LAW'], limit: 1 }, (t) => { const a = JSON.parse(t); return a.database !== undefined || /Belarus is not here/.test(a.scope_note ?? ''); });
 await inLaw('ст. 105 УК РФ в первоначальной редакции', (a) => a.original_edition.id === 10699);
 await inLaw('ст. 105 УК на 01.06.1995', (a) => /did not exist/.test(a.note));
@@ -412,10 +412,17 @@ await inLaw('7-ФЗ ст. 15', (a) => a.acts.some((x) => x.id === 510610) && /lo
 await call('search', { query: 'командировка | аванс', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 5000);
 await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1569, from_banks: ['кассация общей юрисдикции'] }, (t) => /"earlier_editions"/.test(t) && t.includes('519026'));
 await call('get_editions', { bank: 'LAW', id: 483052, on_date: '2011-10-01' }, (t) => /not in force yet: signed on 2011-07-18.*2012-01-01/.test(t) && t.includes('116964'));
-// A formula that is a picture leaves a mark, in every way to read it.
-await call('read_article', { bank: 'LAW', id: 538710, number: '6' }, (t) => /\] \{рисунок\},/.test(t) && t.includes('"pictures"'));
-await call('read_document', { bank: 'LAW', id: 522272, from_paragraph: 1908, max_chars: 1500 }, (t) => t.includes('{рисунок}'));
-await call('find_in_document', { bank: 'LAW', id: 522272, contains: ['по формуле 3:'], context: 2 }, (t) => t.includes('{рисунок}'));
+// A formula that is a picture is written out, in every way to read it.
+await call('read_article', { bank: 'LAW', id: 538710, number: '6' }, (t) => t.includes('∑_{k=1}^m ДП_k/((1 + e_{k}i)(1 + i)^{q_k}) = 0,') && t.includes('"formulas"'));
+await call('read_document', { bank: 'LAW', id: 522272, from_paragraph: 1908, max_chars: 1500 }, (t) => t.includes('P_i = (V_i + ') && !t.includes('{рисунок}'));
+await call('find_in_document', { bank: 'LAW', id: 522272, contains: ['по формуле 3:'], context: 2 }, (t) => t.includes('P_i = (V_i + '));
+await inLaw('УК РСФСР на 1 января 1995 года', (a) => a.id === 4199 && /64-ФЗ/.test(a.ended_by));
+await inLaw('КЗоТ на 01.09.1995', (a) => a.id === 1035 && /may be missing/.test(a.note));
+await inLaw('закон об образовании 1992 года ст. 55', (a) => a.id === 137707 && /^Статья 55/.test(a.place) && a.act_of_today.id === 527217);
+await call('search', { query: 'прожиточный минимум в Москве на 2026 год', limit: 1 }, (t) => JSON.parse(t).named_act.id === 438049);
+await call('search', { query: 'бюджет ТФОМС Московской области на 2026 год', limit: 1 }, (t) => JSON.parse(t).named_act.id === 457062);
+await call('search', { query: 'возмещение убытков', mode: 'phrase', banks: ['LAW'], limit: 3 }, (t) => JSON.parse(t).results.every((r) => /возмещени\S* убытков/i.test(r.snippet)));
+await call('search', { query: 'СП 30-102-99', banks: ['STR'], limit: 3 }, (t) => /rules of 1999/.test(JSON.parse(t).results.find((r) => r.id === 361).old_rules));
 // A year before the act: the one of the same name that was there.
 await inLaw('закон о занятости населения 1991 года', (a) => a.id === 464355 && a.act_of_today.id === 520110);
 await inLaw('закон о занятости населения 1991 года ст. 25', (a) => a.id === 464355);

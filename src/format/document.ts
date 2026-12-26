@@ -61,6 +61,22 @@ export function textStreams(block: Buffer): Buffer[] {
   return textPieces(block).map((p) => inflate(p));
 }
 
+/** The pictures kept with a text, each to be unpacked when it is wanted. */
+export function picturesOf(block: Buffer): (() => Buffer)[] {
+  const out: (() => Buffer)[] = [];
+  for (const part of records(block, HEADER)) {
+    if (part.tag !== 241 || part.body.length < HEADER || part.body.readUInt16LE(0) !== 381) continue;
+    for (const piece of records(part.body)) {
+      if (piece.tag !== 381) continue;
+      out.push(() => {
+        for (const r of records(piece.body)) if (r.tag === 0x180) return r.body[0] === ZLIB_MAGIC ? inflate(r.body) : r.body;
+        return Buffer.alloc(0);
+      });
+    }
+  }
+  return out;
+}
+
 /** The still compressed streams of a text block, in order: inflate them one by one to read a document lazily. */
 export function textPieces(block: Buffer): Buffer[] {
   const out: Buffer[] = [];

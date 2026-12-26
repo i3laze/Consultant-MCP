@@ -36,7 +36,11 @@ write only significant changes, as a chat using the server would notice them, no
 - «постановление Конституционного Суда 41-П» lists the rulings of all years with that number; with the year or the subject it finds the one.
 - `authority` understands the names people use: «Правительство Московской области» (the database writes «обл.»), «ЦБ РФ», «Мосгордума», «Соцфонд», «Минфин РФ»; a name nobody has always brings `authority_note` with those like it.
   `vocabulary` without `bank` looks for authorities and kinds in the bank of the acts.
-- `{рисунок}` in a text marks a number or a formula that is a picture in the database («уклон не более {рисунок}»), also a formula in a line of its own and the letters explained after «где»: before, they were missing without a trace.
+- Formulas and signs that are pictures in the database are written out where they stand («P_i = (V_i + (S_i × (V^д - ∑ V_i))/S^{об}) × T^Т»), with a note `formulas` on how to read them: before, they were missing without a trace.
+  `{рисунок}` marks a picture that cannot be read as text, as a rule a scan or a drawing.
+- «УК РСФСР на 1 января 1995 года», «ГПК РСФСР ст. 50», «КЗоТ на 01.09.1995»: `named_act` has the code in the edition of that day, and says when an amendment before it may be missing in the database. «Закон об образовании 1992 года» is the act of that year.
+- «бюджет Московской области на 2026 год», «бюджет ФОМС», «прожиточный минимум в Москве»: `named_act` is the act of that year, for the federal funds and for Moscow, Saint Petersburg and their regions.
+- Building rules numbered before 2010 (СНиП 30-02-97*, СП 30-102-99) have `newer_rules`, the СП made of them, or `old_rules`, a remark to look for one.
 - A question about Belarus with the database of Russia only, or one in English, is told so (`scope_note`).
 - `amends_other_acts` marks an act that only amends others: its amounts are those of its day.
 - `read what=find` understands «a|b», quotes and *; before, they silently gave nothing.
@@ -50,7 +54,7 @@ write only significant changes, as a chat using the server would notice them, no
   «арбитражная апелляция» no longer brings those of the Moscow city and regional courts.
 - `links`: `earlier_editions` also names editions that have documents of their own, not only those with more documents, and finds a part that has been worded anew since (`found_by_wording`).
 - Of several editions of one book the results show the newest, with the others in `older_editions`: before, the editions of three tax books took 11 places of 15.
-  `newer_edition` names a newer one that is not among the results.
+  `newer_edition` names a newer one that is not among the results, also when its title is written otherwise («под ред.» / «отв. ред.», a first edition without a number).
 - When the query is the name of an act or its article («ст 81 ТК РФ»), 5 documents that mention it come beside it unless `limit` asks for more: the answer is half as long.
 - «Самокат» no longer finds «самки».
 - Laws on budgets and on their fulfilment no longer stand first in a search about something else, and drafts stand below the acts with the same words unless the query asks for a draft or `banks` is given.

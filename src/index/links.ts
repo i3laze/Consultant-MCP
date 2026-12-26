@@ -456,6 +456,36 @@ export function outgoingLinks(base: Base, bank: Bank, id: number, opts: Outgoing
   return out;
 }
 
+/** Flags of a record that is no link but the place of a picture in the text. */
+const PICTURE_FLAGS = 0x50;
+/** Places of the pictures by paragraph: the character each stands before, and its number. */
+export function picturePlaces(bank: Bank, id: number): Map<number, { at: number; picture: number }[]> {
+  const out = new Map<number, { at: number; picture: number }[]>();
+  const table = findField(bank, 'DT4', id, F_LINKS);
+  const labels = table && paragraphLabels(bank, id);
+  if (!table || !labels) return out;
+  const v = table.value;
+  const found: { label: number; at: number; picture: number }[] = [];
+  for (let p = 0; p + LINK_RECORD <= v.length; p += LINK_RECORD) {
+    const q = table.wide ? p + 1 : p;
+    if (v.readUInt16LE(q + 9) !== 0 || v[q + 11] !== PICTURE_FLAGS || (table.wide ? v.readUInt16LE(p) : v[p]) !== 18) continue;
+    found.push({ label: v.readUInt32LE(q + 1), at: v.readUInt16LE(q + 5), picture: v.readUInt32LE(table.wide ? p + 21 : p + 19) });
+  }
+  if (!found.length) return out;
+  const position = new Map<number, number>();
+  labels.forEach((label, raw) => position.set(label, raw));
+  const skipped = bank.leadingSkipped(id);
+  for (const { label, at, picture } of found) {
+    const raw = position.get(label);
+    if (raw === undefined || raw < skipped) continue;
+    const here = out.get(raw - skipped);
+    if (here) here.push({ at, picture });
+    else out.set(raw - skipped, [{ at, picture }]);
+  }
+  for (const here of out.values()) here.sort((x, y) => x.at - y.at || x.picture - y.picture);
+  return out;
+}
+
 export interface OutgoingTarget {
   bank: string | null;
   targetCode: number;

@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { DataFile } from '../format/file.js';
 import { Directory } from '../format/directory.js';
-import { DOC_BLOCK, inflate, parseCardFields, textPieces, textStreams } from '../format/document.js';
+import { DOC_BLOCK, inflate, parseCardFields, picturesOf, textPieces, textStreams } from '../format/document.js';
 import { dateField, datesField, unpackDate } from '../format/dates.js';
 
 const cp866 = new TextDecoder('ibm866');
@@ -332,6 +332,11 @@ export class Bank {
       this.texts.set(key, hit);
     }
     return hit;
+  }
+
+  /** Pictures that stand in the text, most of them formulas (src/index/formulas.ts). */
+  pictures(id: number): (() => Buffer)[] {
+    return picturesOf(this.block(this.dt2, this.state().texts, id));
   }
 
   /** Whole document as paragraphs (empty separator lines preserved as ''). */

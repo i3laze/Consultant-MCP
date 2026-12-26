@@ -10,15 +10,10 @@ Open items. Feedback reports that are declined get a line under "Not doing, and 
 - A PDF whose table has no ruling lines may have its rows torn (PNPA 4279), and some lines with spaced letters stay so (PNPA 100682, file 2) - 642a.
 
 - Left by the test agents of 1.6.0, for the next version:
-  - budgets of regions and funds and the subsistence minimum of a region are not found by plain wording;
-  - the codes of the РСФСР (УК, ГПК, ГК, КЗоТ) with a date give no `named_act`; for the КЗоТ on 1995-09-01 it is not said that editions between are missing; «закон об образовании 1992 года»
-    is not led to the act of that year, its name differs from that of today;
-  - exponents stand in the line («Sn = S x (1 - 0,01 x k)n», НК art. 257): find out whether the files mark them;
-  - newer editions of books whose title changed its form (CMB 18210 / 18642, 16254, 150 / 6534) are not named;
-  - old building rules (СП 30-102-99, СНиП 30-02-97*) come beside the new ones without a remark;
-  - mode=phrase may show another paragraph than the one with the phrase; `without_only` may name the wrong filter;
-  - `results` of everyday queries are mostly off the subject, school curricula crowd `by_legal_query`, side blocks are off the subject when `legal_query` is weak;
-  - `termsNamed` goes through the whole dictionary, about 0.4 s a search.
+  - formulas: of the vector pictures 1 in 10 in LAW and 1 in 25 in STR are not read (no MathType data in them, a ruler, rare letters), nor are PNG and JPEG (a quarter of all);
+  - exponents typed as text stand in the line («Sn = S x (1 - 0,01 x k)n», НК art. 257): find out whether the files mark them;
+  - `without_only` may name the wrong filter;
+  - `results` of everyday queries are mostly off the subject, school curricula crowd `by_legal_query`, side blocks are off the subject when `legal_query` is weak.
 
 - The act is right and the paragraph shown is of another article in about a quarter of new questions put in the words of the law (115-ФЗ, days of a stay without a visa: 7.1 for art. 5;
   400-ФЗ, age of a pension: art. 33 for art. 8). `see_also_article` helps in a few. The words of the rule itself are often others than those of the question.
