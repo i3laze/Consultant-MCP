@@ -44,7 +44,7 @@ write only significant changes, as a chat using the server would notice them, no
 - `drafts_note`: how many drafts have the words of a question about a ban or a change, or those of its `legal_query`. `stage` says when work on a draft was given up.
 - «апелляция общей юрисдикции» and «суды общей юрисдикции» no longer bring commercial cases of Moscow and Sverdlovsk region, nor the same decision twice;
   «арбитражная апелляция» no longer brings those of the Moscow city and regional courts.
-- `links`: `earlier_editions` also names editions that have documents of their own, not only those with more documents, and finds a part that has been worded anew since.
+- `links`: `earlier_editions` also names editions that have documents of their own, not only those with more documents, and finds a part that has been worded anew since (`found_by_wording`).
 - Of several editions of one book the results show the newest, with the others in `older_editions`: before, the editions of three tax books took 11 places of 15.
   `newer_edition` names a newer one that is not among the results.
 - When the query is the name of an act or its article («ст 81 ТК РФ»), 5 documents that mention it come beside it unless `limit` asks for more: the answer is half as long.

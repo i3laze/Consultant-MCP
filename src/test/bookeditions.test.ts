@@ -11,6 +11,9 @@ test('editions of one book are told from other books', () => {
   assert.equal(bookEdition('"Торговля: "Опт" и розница" (3-е издание) (Осинова Т.Л.)')?.edition, 3);
   assert.equal(bookEdition('"Зарплата в 2018 году" (21-е издание)')?.book, bookEdition('"Зарплата" (24-е издание)')?.book);
   assert.equal(bookEdition('"Комментарий к кодексу" (постатейный) (8-е издание, исправленное) (под ред. Т.Л. Осиновой)')?.edition, 8);
+  const volume = (n: number) => bookEdition(`"Учебный курс: в 6 томах" (том ${n}) (3-е издание, исправленное) (отв. ред. Т.Л. Осинова)`)?.book;
+  assert.ok(volume(1) && volume(1) !== volume(2));
+  assert.equal(bookEdition('Вопрос: О втором издании "книги" (2-е издание)'), undefined);
   assert.equal(bookEdition('"Торговля" (Осинова Т.Л.) ("Издательство", 2019)'), undefined);
   assert.equal(bookEdition('Вопрос: О втором издании книги (2-е издание)'), undefined);
 });

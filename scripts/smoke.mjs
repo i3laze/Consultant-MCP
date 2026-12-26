@@ -406,11 +406,17 @@ await inLaw('СП 2.4.3648-20', (a) => a.id === 522968 && /2\.4\.2\.4283-26/.tes
 await inLaw('закон о милиции', (a) => a.id === 102036 && /3-ФЗ/.test(a.ended_by));
 await inLaw('КЗоТ ст 33', (a) => a.id === 32447 && /^Статья 33\./.test(a.place) && /197-ФЗ/.test(a.ended_by));
 await inLaw('закон о полиции', (a) => !a.lost_force);
+await inLaw('закон об аттракционах', (a) => a.id === 548066 && !a.lost_force && /not yet in force/.test(a.status));
 // The article lost its force in the best known law of this number.
 await inLaw('7-ФЗ ст. 15', (a) => a.acts.some((x) => x.id === 510610) && /lost its force/.test(a.note));
 await call('search', { query: 'командировка | аванс', banks: ['QUEST'], limit: 1 }, (t) => total(t) > 5000);
 await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1569, from_banks: ['кассация общей юрисдикции'] }, (t) => /"earlier_editions"/.test(t) && t.includes('519026'));
 await call('get_editions', { bank: 'LAW', id: 483052, on_date: '2011-10-01' }, (t) => /not in force yet: signed on 2011-07-18.*2012-01-01/.test(t) && t.includes('116964'));
+// A part that is new was no other part before.
+await call('get_links', { bank: 'LAW', id: 527116, direction: 'incoming', paragraph: 1728, limit: 1 }, (t) => (JSON.parse(t).earlier_editions ?? []).every((e) => ![474024, 419240].includes(e.id)));
+await call('get_editions', { bank: 'LAW', id: 41412, on_date: '2002-06-01' }, (t) => /"in_force_note": "not known: .*34765, of 2001-10-19/.test(t));
+await call('get_editions', { bank: 'LAW', id: 92946, on_date: '2008-02-01' }, (t) => t.includes('not in force yet: signed on 2007-10-17'));
+await call('search', { title: 'Корпоративное право учебный курс в 6 томах', banks: ['CMB'] }, (t) => JSON.parse(t).results.length === 2 && !t.includes('older_editions'));
 await call('read_article', { bank: 'LAW', id: 527116, number: 'ст. 99 ч. 6' }, (t) => t.includes('Статья 99. Сверхурочная работа'));
 
 // Links between documents and editions.

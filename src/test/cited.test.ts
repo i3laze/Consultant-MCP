@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Base } from '../base/base.js';
-import { actsCited, fitOf, subjectOf } from '../index/cited.js';
+import { actsCited, fitOf, isArticleHeading, subjectOf } from '../index/cited.js';
 import { editions } from '../index/editions.js';
 
 const ROOT = process.env.CONSULTANT_TEST_RUSSIA ?? 'D:\\Consultant';
@@ -22,7 +22,17 @@ test('an article is weighed by the words of the question it holds', () => {
   const about = [subjectOf('можно ли уволиться на испытательном сроке')];
   assert.ok(!about[0].some((w) => 'можно'.startsWith(w)));
   const own = fitOf(about, 'Статья 71. Результат испытания при приеме на работу', 'срок предупреждения');
+  assert.deepEqual(subjectOf('передача имущества должника последствия'), ['перед', 'имущес', 'должн', 'послед']);
+  assert.deepEqual(subjectOf('должен ли я делать это после'), []);
+  assert.deepEqual(subjectOf('НДС ставка'), ['добавл', 'став']);
+  assert.deepEqual(subjectOf('справка из ПФР'), ['спра', 'пфр']);
+  assert.equal(fitOf([['став', 'труд']], 'Представитель сотрудника', ''), 0);
   assert.ok(own > fitOf(about, 'Статья 99. Сверхурочная работа', 'не более 120 часов в год'));
+});
+
+test('a line of a form is no heading of an article', () => {
+  for (const s of ['Статья 312 УК РФ мне разъяснена и понятна.', 'Статья 5 Федерального закона о рекламе', 'По статье 5']) assert.ok(!isArticleHeading(s), s);
+  for (const s of ['Статья 312. Незаконные действия', 'Статья 2', 'Статья 14.', '  Статья 7.30.1. Нарушение', 'Статья 5 Права граждан']) assert.ok(isArticleHeading(s), s);
 });
 
 test('a chain read once answers for every day', { skip: !base?.bank('LAW') }, () => {

@@ -46,19 +46,33 @@ const IN_TEXT = 0.6;
 const LOOKED_THROUGH = 120;
 
 /** Words of questions that tell nothing of the subject. */
-const EMPTY_WORD = /^(?:можно|сколько|долж|нужн|надо|если|чтобы|как(?:ой|ая|ое|ие|ую|ого|им)|через|после|перед|могу|может|могут|меня|тебя|себя|него|будет|будут|теперь|есть|этого|того|закон|российск|федерац|статьи?|порядок|прав[аоу]?$|дела(?:ть|ю)|кто-?|где|куда|когда|почему|такое|такой|только|очень|ещ[её]|уже|либо|котор)/u;
+const EMPTY_WORD = /^(?:(?:можно|сколько|долж(?:ен|на|но|ны)|надо|если|чтобы|как(?:ой|ая|ое|ие|ую|ого|им|их)|через|после|перед|могу|может|могут|меня|тебя|себя|него|будет|будут|теперь|есть|этого|того|стать[яиюе]|порядок|прав[аоу]?|дела(?:ть|ю|ет)|куда|когда|почему|такое|такой|только|очень|либо|нуж(?:ен|на|но|ны)|закон(?:а|у|ом|е|ы)?)$|российск|федерац|котор)/u;
+/** Abbreviations of questions as the acts write them out. */
+const WRITTEN_OUT: Record<string, string> = {
+  НДС: 'добавленную', НДФЛ: 'доходы физических', УСН: 'упрощенная', ПСН: 'патентная', НПД: 'профессиональный', ДТП: 'дорожно транспортное', МРОТ: 'минимальный размер оплаты', ОМС: 'обязательное медицинское страхование', СНТ: 'садоводческое',
+};
+/** "Статья 312 УК РФ мне разъяснена и понятна": a line that begins like the heading of an article and is none. */
+export const isArticleHeading = (line: string): boolean => /^\s*Статья\s+\d/iu.test(line) && !/^\s*Статья\s+\d+(?:[.-]\d+)*\s+(?:(?:[А-Я]{2,3}|КоАП)\s+(?:РФ|Росс)|(?:Федеральн|Закон|Конституц)\p{L}*\s)/u.test(line);
 /** «испытательный» and «испытания»: letters that forms and near words have in common. */
 const STEM = 6;
 /** The beginnings of the words that tell the subject of a question. */
 export function subjectOf(text: string): string[] {
-  const words = text.toLowerCase().replace(/ё/g, 'е').match(/\p{L}{4,}|\p{Lu}{3}/gu) ?? [];
-  return [...new Set(words.filter((w) => !EMPTY_WORD.test(w)).map((w) => w.slice(0, Math.min(STEM, Math.max(4, w.length - 3)))))];
+  // An abbreviation is told by its capitals; a text all in capitals has none.
+  const capitals = /\p{Ll}/u.test(text);
+  const written = text.replace(/(?<!\p{L})\p{Lu}{3,4}(?!\p{L})/gu, (w) => WRITTEN_OUT[w] ?? w);
+  const words = (written.match(/(?<!\p{L})\p{Lu}{3}(?!\p{L})|\p{L}{4,}/gu) ?? []).filter((w) => w.length > 3 || capitals).map((w) => w.toLowerCase().replace(/ё/g, 'е'));
+  return [...new Set(words.filter((w) => !EMPTY_WORD.test(w)).map((w) => w.slice(0, Math.min(STEM, Math.max(w.length < 4 ? 3 : 4, w.length - 3)))))];
 }
 /** The share of the subject a heading and the text below it have. */
 export function fitOf(subjects: string[][], heading: string, text: string): number {
   const low = (s: string): string => s.toLowerCase().replace(/ё/g, 'е');
   const [head, body] = [low(heading), low(text)];
-  return Math.max(0, ...subjects.map((stems) => stems.reduce((n, s) => n + (head.includes(s) ? 1 : body.includes(s) ? IN_TEXT : 0), 0) / stems.length));
+  // At the start of a word: «став» is not in «представитель».
+  const holds = (where: string, stem: string): boolean => {
+    for (let at = where.indexOf(stem); at >= 0; at = where.indexOf(stem, at + 1)) if (!at || !/\p{L}/u.test(where[at - 1])) return true;
+    return false;
+  };
+  return Math.max(0, ...subjects.map((stems) => stems.reduce((n, s) => n + (holds(head, s) ? 1 : holds(body, s) ? IN_TEXT : 0), 0) / stems.length));
 }
 
 /** The first consultation is the closest to the question. */
@@ -127,8 +141,10 @@ export function actsCited(base: Base, from: { bank: Bank; id: number }[], about:
     .sort((x, y) => y.score - x.score)
     .slice(0, COMPARED)
     .map((a) => {
-      const own = performance.now() > until ? [] : placesOf(a.bank, a.id, a.labels, subjects);
-      const fit = Math.max(0, ...own.map((p) => p.fit));
+      const late = performance.now() > until;
+      const own = late ? [] : placesOf(a.bank, a.id, a.labels, subjects);
+      // Not compared for want of time: neither praised nor dropped, when several consultations name it.
+      const fit = late ? (a.by.size > 1 ? FIT_OF_SEVERAL : 0) : Math.max(0, ...own.map((p) => p.fit));
       return { ...a, places: own, fit, score: a.score * (subjects.length ? UNFIT + fit : 1) };
     })
     .filter((a) => !subjects.length || a.fit >= (a.by.size > 1 ? FIT_OF_SEVERAL : FIT_ALONE))

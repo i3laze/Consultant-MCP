@@ -19,7 +19,7 @@ import { actKey, higherCourts } from './index/highercourts.js';
 import { COMMERCIAL_APPEAL, isCommercialAppeal, isCourtBank, mixesCommercial } from './bankgroups.js';
 import { rowText, shuffledYearTables } from './format/yeartable.js';
 import { actNamed, actNamesOf, datesInFigures, type NamedAct, otherParts, partIn, phraseOf, toRoman } from './index/actnames.js';
-import { actsCited, fitOf, subjectOf } from './index/cited.js';
+import { actsCited, fitOf, isArticleHeading, subjectOf } from './index/cited.js';
 import { NormChecker } from './index/outdated.js';
 import { bookEdition } from './search/bookeditions.js';
 import { ANSWER_BANKS, asksForForm, adoptedAs, calledSo, newerEdition, unknownToTitles, asTitlesSay, formsFor, namedByTitle, similarTitles } from './search/similar.js';
@@ -642,6 +642,9 @@ function byNumberAlone(targets: Bank[], text: string): Record<string, unknown> |
   return acts.length && acts.length <= TO_CHOOSE ? answerOf(targets, text, acts)?.answer : undefined;
 }
 
+/** Statuses of an act that is over, and of one that is yet to come or was changed in part. */
+const LOST_FORCE = new Set([1, 33, 61]);
+const GOES_ON = new Set([3, 37]);
 /** «СП 2.4.3648-20», «закон о милиции», «КЗоТ ст 33»: known by the name, no longer in force; with the act that took its place. */
 function noLongerInForce(targets: Bank[], text: string): Record<string, unknown> | undefined {
   if (/[*|]/.test(text)) return undefined;
@@ -651,7 +654,12 @@ function noLongerInForce(targets: Bank[], text: string): Record<string, unknown>
   const article = /(?<!\p{L})ст(?:ать\p{L}*|\.)?\s*(\d+(?:[.-]\d+)*)/iu.exec(text)?.[1];
   const point = article ? undefined : /(?<!\p{L})п(?:ункт\p{L}*)?\.?\s*(\d+(?:\.\d+)*(?:\(\d+\))?)/iu.exec(text)?.[1];
   const rules = /(?<!\p{L})(СП|СанПиН|СНиП|ГН|ГОСТ(?: Р)?)\s*(?:N|№)?\s*(\d[\d.\/-]*\d)/iu.exec(text);
-  const over = (id: number): boolean => !hidden.has(id) && !nonCurrent.has(id) && (notInForce.has(id) || !!statusOf(b.card(id)).status);
+  // An act that waits for its day has a status too, and one changed in part goes on.
+  const over = (id: number): boolean => {
+    const code = b.card(id).statusCode ?? 0;
+    return LOST_FORCE.has(code) || (notInForce.has(id) && !GOES_ON.has(code));
+  };
+  const waits = (id: number): boolean => b.card(id).statusCode === 3;
   let ids: number[] = [];
   if (rules) ids = [...new Set([rules[2], `${rules[1]} ${rules[2]}`].flatMap((n) => [...indexOf(b).numberIds(n)]))].filter((id) => !hidden.has(id) && !nonCurrent.has(id) && !/^\W*Изменени/iu.test(b.card(id).title ?? '') && !ABOUT_OTHERS.test(b.card(id).title ?? ''));
   else {
@@ -659,14 +667,16 @@ function noLongerInForce(targets: Bank[], text: string): Record<string, unknown>
     if (/^(?:федеральн\p{L}+ )?(?:закон|кодекс)\p{L}* /iu.test(name) && !/\d/.test(name)) ids = calledSo(b, name);
   }
   // One in force of the same name or number is the answer, and it was not recognised: nothing is said of the old one.
-  if (!ids.length || !ids.every(over)) return undefined;
+  if (!ids.length || !ids.every((id) => over(id) || waits(id))) return undefined;
   const id = ids.sort((x, y) => (dates[y] ?? 0) - (dates[x] ?? 0))[0];
   const answer = placeOfAct(targets, text, { bank: b.name, id, label: 0, name: b.card(id).title ?? '', ...(article ? { article } : {}), ...(point ? { point } : {}) })?.answer;
   if (!answer) return undefined;
+  // Its status says that it is yet to come.
+  if (!over(id)) return answer;
   const card = b.card(id);
   const reason = [card.statusReason, ...(card.notes ?? '').split('\n')].find((l) => /утрат\p{L}+ силу.*(?:N|№)\s*\d/iu.test(l ?? '')) ?? '';
   const by = byNumberAlone(targets, /от \d\d\.\d\d\.\d{4} N \S+/.exec(reason)?.[0].replace(/[).,;]+$/, '') ?? '');
-  return { ...answer, lost_force: reason.trim().slice(0, 300) || 'this act is no longer in force', ...(by?.link ?? by?.title ? { ended_by: by!.link ?? by!.title } : {}) };
+  return { ...answer, lost_force: (reason || card.statusReason || STATUS_WORDS[card.statusCode ?? 0] || STATUS_WORDS[1]).trim().slice(0, 300), ...(by?.link ?? by?.title ? { ended_by: by!.link ?? by!.title } : {}) };
 }
 
 /** An act that only changes, repeals or ratifies others. */
@@ -945,10 +955,10 @@ const ARTICLE_LINES = 120;
 function articleAround(b: Bank, id: number, paragraph: number): string[] | undefined {
   const all = b.paragraphs(id);
   let from = paragraph;
-  while (from >= 0 && !/^\s*Статья\s+\d/iu.test(all[from] ?? '')) from--;
+  while (from >= 0 && !isArticleHeading(all[from] ?? '')) from--;
   if (from < 0) return undefined;
   let to = from + 1;
-  while (to < all.length && to - from < ARTICLE_LINES && !/^\s*(?:Статья\s+\d|Глава\s|Раздел\s)/iu.test(all[to])) to++;
+  while (to < all.length && to - from < ARTICLE_LINES && !isArticleHeading(all[to]) && !/^\s*(?:Глава|Раздел)\s/iu.test(all[to])) to++;
   return all.slice(from, to);
 }
 /** Which article each paragraph shown is of: the right act with a wrong article is seen at once. */
@@ -3910,7 +3920,7 @@ part(
       ...(!wholeArticle && a.paragraph !== undefined && /^\s*(?:Глава|Раздел|§|\d+\.\s+\P{Ll}{5,}$)/u.test(b.paragraphs(a.id)[a.paragraph] ?? '') ? { counted: 'links to this heading only: those to the articles and points below it are counted at their own paragraphs' } : {}),
       ...(mostCited?.length ? { most_cited_paragraphs: mostCited } : {}),
       showing: a.offset && !page.length ? `nothing: offset ${a.offset} is past the end` : `${a.offset + 1}..${a.offset + taken}`,
-      ...(earlier.length ? { earlier_editions: earlier, earlier_note: 'Documents refer to the edition of their time: these editions have documents that total and documents here do not count. Their totals are of links to the very same place: those to its parts come on top. Ask for the links of such an edition with its id and paragraph' } : {}),
+      ...(earlier.length ? { earlier_editions: earlier, earlier_note: 'Documents refer to the edition of their time: these editions have documents that total and documents here do not count. Their totals are of links to the very same place: those to its parts come on top. Ask for the links of such an edition with its id and paragraph' + (earlier.some((e) => e.found_by_wording) ? '. found_by_wording: the part was worded anew since, and this paragraph of the same article is the closest to it: compare the two texts' : '') } : {}),
       documents: page,
     };
   }),
@@ -3971,12 +3981,15 @@ function sameWording(paragraphs: string[], at: number, others: string[]): number
   const from = heading === undefined ? -1 : others.findIndex((p) => HEADING_START.exec(p)?.[1] === heading);
   const own = wordsOf(paragraphs[at]);
   if (from < 0 || own.size < 5) return -1;
+  const alike = (x: Set<string>, y: Set<string>): number => (2 * [...x].filter((w) => y.has(w)).length) / (x.size + y.size || 1);
+  // A part that stands beside this one today, as it was or nearly so, is not what this one came from.
+  const beside: Set<string>[] = [];
+  for (let i = h + 1; i < paragraphs.length && !HEADING_START.test(paragraphs[i]); i++) if (i !== at) beside.push(wordsOf(paragraphs[i]));
   let best = { at: -1, share: SAME_WORDING };
   for (let i = from + 1; i < others.length && !HEADING_START.test(others[i]); i++) {
     const words = wordsOf(others[i]);
-    const both = [...own].filter((w) => words.has(w)).length;
-    const share = (2 * both) / (own.size + words.size);
-    if (share >= best.share) best = { at: i, share };
+    const share = alike(own, words);
+    if (share >= best.share && !beside.some((x) => alike(x, words) >= share)) best = { at: i, share };
   }
   return best.at;
 }
@@ -4010,6 +4023,7 @@ function earlierLinks(base: Base, b: Bank, id: number, label: number | undefined
       if (k === EARLIER_LOOKED_AT) begun = performance.now();
       if (k > EARLIER_LOOKED_AT && performance.now() - begun > EARLIER_TIME) break;
       let own = label;
+      let guessed = false;
       let paragraph = label === undefined ? undefined : paragraphOfLabel(b, e.id, label);
       if (paragraph === null && (heading || point)) {
         const at = point ? samePlace(b.paragraphs(e.id), point) : b.paragraphs(e.id).findIndex((p) => HEADING_START.exec(p)?.[1] === heading);
@@ -4020,14 +4034,14 @@ function earlierLinks(base: Base, b: Bank, id: number, label: number | undefined
       if (paragraph === null && asked >= 0) {
         const at = sameWording(b.paragraphs(id), asked, b.paragraphs(e.id));
         own = (at >= 0 && labelOfParagraph(b, e.id, at)) || undefined;
-        if (own !== undefined) paragraph = at;
+        if (own !== undefined) [paragraph, guessed] = [at, true];
       }
       if (paragraph === null) continue;
       const labels = own === undefined ? undefined : [own, ...[...formerLabels(b, e.id)].filter(([, now]) => now === own).map(([old]) => old)];
       const links = incomingLinks(base, b, e.id, { from, labels });
       const total = links.reduce((n, f) => n + f.ids.length, 0);
       const further = links.reduce((n, f) => n + f.ids.filter((id) => !have.has(`${f.bank}/${id}`)).length, 0);
-      if (total > (known < FEW_LINKS ? known : known * MANY_TIMES) || (further && further >= known * FURTHER)) out.push({ id: e.id, ...(e.from ? { valid_from: e.from } : { edition_date: e.editionDate }), ...(paragraph === undefined ? {} : { paragraph }), total });
+      if (total > (known < FEW_LINKS ? known : known * MANY_TIMES) || (further && further >= known * FURTHER)) out.push({ id: e.id, ...(e.from ? { valid_from: e.from } : { edition_date: e.editionDate }), ...(paragraph === undefined ? {} : { paragraph }), ...(guessed ? { found_by_wording: true } : {}), total });
     }
   } catch {
     // no index of editions: the links of this one are all there is to say
@@ -4258,12 +4272,16 @@ part(
     // Those around the date, the current one, the changes to come and the one asked about.
     const at = chain.editions.findIndex((e) => e.id === chain.inForceId);
     const firstDay = chain.editions.map((e) => e.from).filter((d): d is string => !!d).sort()[0] ?? chain.editions.map((e) => e.editionDate).filter((d): d is string => !!d).sort()[0];
-    const early = !!a.on_date && chain.inForceId === null && !!firstDay && a.on_date < firstDay;
+    const before = !!a.on_date && chain.inForceId === null && !!firstDay && a.on_date < firstDay;
+    // Of an edition that never applied the notes say so; without that nothing is known of its days.
+    const undated = before ? chain.editions.filter((e) => !e.from && !!e.editionDate && e.editionDate <= a.on_date! && !/Начало действия редакции - не действовала/i.test(b.card(e.id).notes ?? '')) : [];
+    const latest = undated.sort((x, y) => (y.editionDate ?? '').localeCompare(x.editionDate ?? ''))[0];
+    const early = before && !latest;
     const firstOnes = chain.editions.map((e) => e.from ?? e.editionDate ?? '').filter(Boolean).sort().slice(0, NEAR_EDITIONS);
     const listed =
       a.all || chain.editions.length <= SHORT_CHAIN
         ? chain.editions
-        : chain.editions.filter((e, i) => (at >= 0 ? Math.abs(i - at) <= NEAR_EDITIONS : early ? (e.from ?? e.editionDate ?? '') <= (firstOnes.at(-1) ?? '') : i >= chain.editions.length - NEAR_EDITIONS) || e.current || e.place === 'future' || e.id === a.id);
+        : chain.editions.filter((e, i) => (at >= 0 ? Math.abs(i - at) <= NEAR_EDITIONS : early ? (e.from ?? e.editionDate ?? '') <= (firstOnes.at(-1) ?? '') : before ? e.id === latest?.id || (e.from ?? e.editionDate ?? '') <= (firstOnes.at(-1) ?? '') : i >= chain.editions.length - NEAR_EDITIONS) || e.current || e.place === 'future' || e.id === a.id);
     const left = chain.editions.length - listed.length;
     const over = chain.status !== 'in force' && chain.status !== 'not yet in force' && chain.status !== 'unknown';
     const currentNote = statusOf(b.card(chain.currentId ?? a.id)).validity_note;
@@ -4278,6 +4296,7 @@ part(
       in_force_id: chain.inForceId,
       ...(a.on_date && !over && chain.inForceId === null && a.on_date >= today() ? { in_force_note: `no known edition covers ${a.on_date}: the period of the last one ends before${currentNote ? '. validity_note tells how long the act itself is in force, its last day included when it says "включительно"' : ''}` } : {}),
       ...(early ? { in_force_note: `on ${a.on_date} the act was not in force${signed && signed <= a.on_date! ? ` yet: signed on ${signed}, its first edition is` : ': its first edition is'} valid from ${firstDay}` } : {}),
+      ...(latest ? { in_force_note: `not known: the cards of the editions before ${firstDay} have no days of validity. The latest one dated by ${a.on_date} is ${latest.id}, of ${latest.editionDate}` } : {}),
       ...(chain.basis === 'edition date' ? { in_force_note: 'approximate: the cards carry no validity dates, taken from edition dates' } : {}),
       current_id: chain.currentId,
       current_as_of: asOfBank(b),
@@ -4316,7 +4335,7 @@ function countryRule(): string {
 
 /** The parameters of search with the second wording next to the first. */
 function searchShape(): Shape {
-  const { query, limit: _, norms: __, ...rest } = parts.get('search')!.schema.shape as Shape;
+  const { query, limit: _, norms: __, only: ___, about: ____, ...rest } = parts.get('search')!.schema.shape as Shape;
   return {
     query,
     legal_query: z

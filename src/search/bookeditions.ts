@@ -10,7 +10,9 @@ export interface BookEdition {
  * the book of that name and author. A first edition says nothing of its number: such a title is not taken for a book.
  */
 export function bookEdition(title: string): BookEdition | undefined {
-  const m = /^\W*"(.+?)"\s*(?:\((?!\d+-е изд)[^()"]*\)\s*)*\((\d+)-е изд(?:ание|\.)[^)]*\)\s*(\([^()"]+\))?/iu.exec(title);
+  const m = /^[^\p{L}"]*"(.+?)"\s*(?:\((?!\d+-е изд)[^()"]*\)\s*)*\((\d+)-е изд(?:ание|\.)[^)]*\)\s*(\([^()"]+\))?/iu.exec(title);
   if (!m) return undefined;
-  return { book: `${m[1].replace(/ в (?:19|20)\d\d году/iu, '')} ${m[3] ?? ''}`.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d]+/gu, ' ').trim(), edition: Number(m[2]) };
+  // The volumes of one edition are books of their own.
+  const volume = /\(((?:том|книга|часть|выпуск|т\.|кн\.|ч\.|вып\.)\s*[\dIVXLC]+[^()]*)\)/iu.exec(title)?.[1] ?? '';
+  return { book: `${m[1].replace(/ в (?:19|20)\d\d году/iu, '')} ${volume} ${m[3] ?? ''}`.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d]+/gu, ' ').trim(), edition: Number(m[2]) };
 }
