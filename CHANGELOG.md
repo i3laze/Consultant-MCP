@@ -5,7 +5,7 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
-## 1.6.0 (2026-12-24)
+## 1.6.0 (2026-12-26)
 
 - `legal_query` in `search`: the same question in the words an act would use («правила полетов дронов» → «беспилотное воздушное судно разрешение использование воздушного пространства»).
   Both wordings are searched in one call: the words of the user everywhere, those of the law in the acts in force, whose results come apart in `by_legal_query`: the act or article called by these words first, with that very article as the paragraph;
