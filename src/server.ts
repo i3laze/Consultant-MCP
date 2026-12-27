@@ -4761,8 +4761,12 @@ function toolNames(): string[] {
  * database. Meanwhile the banks that are ready are searched, and the answer
  * says that the others were not. With the tables in place there is nothing to warm up.
  */
-const PREPARE_EVERY_MS = 30_000;
+const LOOK_EVERY_MS = Number(process.env.CONSULTANT_MCP_LOOK_MS) || 5 * 60_000;
+/** While an update is going on its end is looked for this often. */
+const LOOK_AGAIN_MS = Math.min(30_000, LOOK_EVERY_MS);
 const preparedAt = new Map<Base, number>();
+/** Base.updateMark() of the files the tables were built from. */
+const preparedMarks = new Map<Base, string>();
 let preparing = false;
 /** Banks whose tables are being built now, by the file of their index. */
 let indexing: { waiting: Set<string>; total: number } | undefined;
@@ -4795,8 +4799,13 @@ async function prepareTables(): Promise<void> {
   if (preparing || process.env.CONSULTANT_MCP_NO_WARM === '1') return;
   preparing = true;
   try {
+    // Read before the rest: what is written from now on is seen the next time.
+    const marks = new Map(lib.bases.map((b) => [b, b.updateMark()]));
     for (const [base, last] of lib.lastWrites()) {
-      if (preparedAt.get(base) === last || lib.updating(base)) continue;
+      if (lib.updating(base)) continue;
+      const mark = marks.get(base);
+      if (mark !== undefined) preparedMarks.set(base, mark);
+      if (preparedAt.get(base) === last) continue;
       const stamp = `${SERVER_VERSION}:${last}`;
       if (!isPrepared(base.baseDir, stamp)) {
         const banks = base.installedBanks().filter((b) => !b.problem() && indexOf(b).searchable);
@@ -4815,6 +4824,21 @@ async function prepareTables(): Promise<void> {
   }
 }
 
+/** Between the searches only the marks are looked at; a search looks at all the files by itself. */
+async function lookForUpdates(): Promise<void> {
+  let again = LOOK_EVERY_MS;
+  try {
+    const changed = (): boolean => lib.bases.some((b) => preparedMarks.get(b) !== b.updateMark());
+    if (changed()) {
+      await prepareTables();
+      if (changed()) again = LOOK_AGAIN_MS;
+    }
+  } catch {
+    // a database taken away while looking: the next look sees it
+  }
+  setTimeout(() => void lookForUpdates(), again).unref();
+}
+
 startLinkServer(
   (name) => lib.findBank(name)?.base.root,
   (name, id, number) => {
@@ -4824,6 +4848,5 @@ startLinkServer(
   },
 );
 await server.connect(new StdioServerTransport());
-setTimeout(() => void prepareTables(), 2000).unref();
-setInterval(() => void prepareTables(), PREPARE_EVERY_MS).unref();
+if (process.env.CONSULTANT_MCP_NO_WARM !== '1') setTimeout(() => void lookForUpdates(), 2000).unref();
 process.stderr.write(`consultant-mcp: ready, ${lib.bases.length} database(s): ${lib.bases.map((b) => b.root).join(', ') || 'none'}\n`);

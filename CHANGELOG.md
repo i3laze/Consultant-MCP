@@ -5,6 +5,10 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.6.1 (2026-12-28)
+
+- An idle server hardly touches the disk: an update of the database is looked for every 5 minutes by one file of each bank (54 system calls a minute instead of 9,400). A search still looks at all the files, so nothing changes right after an update.
+
 ## 1.6.0 (2026-12-26)
 
 - `legal_query` in `search`: the same question in the words an act would use («правила полетов дронов» → «беспилотное воздушное судно разрешение использование воздушного пространства»).

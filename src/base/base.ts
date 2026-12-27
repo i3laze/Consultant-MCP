@@ -62,6 +62,22 @@ export class Base {
     return this.listed;
   }
 
+  /**
+   * Changes when banks are updated, added or removed: the dates of the HDT files alone, one for each bank, which every
+   * update writes anew. Library.lastWrites() looks at all the files, two thousand of them.
+   */
+  updateMark(): string {
+    let banks = 0;
+    let newest = 0;
+    for (const name of this.listedBanks()) {
+      const m = fs.statSync(path.join(this.baseDir, name, `${name}.HDT`), { throwIfNoEntry: false })?.mtimeMs;
+      if (m === undefined) continue;
+      banks++;
+      if (m > newest) newest = m;
+    }
+    return `${banks}:${newest}`;
+  }
+
   /** Banks that are listed and have a folder on disk. */
   installedBanks(): Bank[] {
     this.refresh();
