@@ -18,6 +18,7 @@ const env = {
   CONSULTANT_MCP_CONFIG: path.join(feedbackTmp, 'settings.json'),
   CONSULTANT_MCP_FEEDBACK: feedbackTmp,
   CONSULTANT_MCP_LINK_PORT: '47816',
+  CONSULTANT_MCP_UPDATE_CHECK: '0',
 };
 
 // Without any database configured the server asks for the folder instead of guessing one.

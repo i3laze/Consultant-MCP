@@ -26,6 +26,8 @@ export interface Settings {
   feedback?: 'local' | 'github';
   /** Folder for local feedback reports. */
   feedback_dir?: string;
+  /** false = do not ask GitHub once a week whether a newer release is out. */
+  update_check?: boolean;
 }
 
 /** The settings file of this installation; CONSULTANT_MCP_CONFIG names another one (tests). */
@@ -49,6 +51,7 @@ function clean(raw: Record<string, unknown>): Settings {
   if (typeof raw.link_port === 'number' && Number.isInteger(raw.link_port) && raw.link_port >= 0 && raw.link_port < 65536) out.link_port = raw.link_port;
   if (raw.feedback === 'local' || raw.feedback === 'github') out.feedback = raw.feedback;
   if (typeof raw.feedback_dir === 'string' && raw.feedback_dir) out.feedback_dir = raw.feedback_dir;
+  if (typeof raw.update_check === 'boolean') out.update_check = raw.update_check;
   return out;
 }
 

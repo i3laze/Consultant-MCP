@@ -24,5 +24,7 @@ The request may be as short as "add MCP https://github.com/i3laze/Consultant-MCP
    Then tell the user to restart the client and, in a new chat, ask it to call `databases`.
 
 Update: `git pull`, `npm install`, `npm run build`, restart the client; the client registration stays.
+Once a week the server asks GitHub for the number of the latest release and, when it is newer, an answer asks you to
+offer the update; do it only after the user's yes. Off: `node dist/cli.js setup --update-check off`.
 
 Details: README.md (Russian), NODE.md.

@@ -6,7 +6,7 @@
  *   node dist/cli.js read BELAW 242278 [fromParagraph] [maxChars]
  *   node dist/cli.js grep BELAW 242278 "слово" ["ещё слово"...]
  *   node dist/cli.js integrity
- *   node dist/cli.js setup --base <folder> [--base <folder>...] [--port <n> | --new-port] [--feedback local|github] [--feedback-dir <folder>]
+ *   node dist/cli.js setup --base <folder> [--base <folder>...] [--port <n> | --new-port] [--feedback local|github] [--feedback-dir <folder>] [--update-check on|off]
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -42,6 +42,11 @@ async function setup(argv: string[]): Promise<number> {
       if (v !== 'local' && v !== 'github') throw new Error('--feedback is local or github');
       patch.feedback = v;
     } else if (a === '--feedback-dir') patch.feedback_dir = path.resolve(value());
+    else if (a === '--update-check') {
+      const v = value();
+      if (v !== 'on' && v !== 'off') throw new Error('--update-check is on or off');
+      patch.update_check = v === 'on';
+    }
     else throw new Error(`unknown option ${a}`);
   }
 
@@ -81,6 +86,7 @@ async function setup(argv: string[]): Promise<number> {
   console.log(`  databases: ${saved.bases!.join(', ')}`);
   console.log(`  link port: ${linkPort} (${portNote})`);
   console.log(`  feedback:  ${saved.feedback ?? (saved.feedback_dir ? 'local' : 'github')}${saved.feedback_dir ? ` -> ${saved.feedback_dir}` : ''}`);
+  console.log(`  updates:   ${saved.update_check === false ? 'not checked' : 'GitHub is asked once a week for the latest version'}`);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const server = path.join(root, 'dist', 'server.js');
   // The node that runs setup, by full path: the client then starts the server without node on PATH.

@@ -35,7 +35,7 @@ await client.connect(
     command: process.execPath,
     args: [path.join(here, '..', option('dist', 'dist'), 'server.js')],
     stderr: 'ignore',
-    env: { ...process.env, CONSULTANT_BASE: root, CONSULTANT_MCP_NO_WARM: '1', CONSULTANT_MCP_LINK_PORT: String(47900 + part) },
+    env: { ...process.env, CONSULTANT_BASE: root, CONSULTANT_MCP_NO_WARM: '1', CONSULTANT_MCP_UPDATE_CHECK: '0', CONSULTANT_MCP_LINK_PORT: String(47900 + part) },
   }),
 );
 

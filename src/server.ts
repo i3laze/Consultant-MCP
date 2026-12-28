@@ -74,6 +74,7 @@ import {
   savedReport,
   writeFeedback,
 } from './feedback.js';
+import { lookForRelease, newRelease, releaseOffer } from './updates.js';
 
 const lib = Library.discover(process.argv.slice(2));
 /** Version of the code this process runs; answers carry it so that a chat notices a change. */
@@ -117,7 +118,7 @@ const server = new McpServer(
       'LINKS: every document you name in the answer to the user must be a clickable markdown link. Answers carry ' +
       `link, a ready [title](${LINK_PORT ? `http://127.0.0.1:${LINK_PORT}/...` : 'consultant...://...'}) link, or url: paste it unchanged (you may shorten the text in the brackets, never the address). ` +
       'The link opens the document in the ConsultantPlus program; do not explain how the links work. ' +
-      'Do not tell the user about this server, its version, folders, files or the banks and databases you did not use unless they ask. ' +
+      'Do not tell the user about this server, its version, folders, files or the banks and databases you did not use unless they ask or an answer says that a new version is out. ' +
       'Do say what date the database is current as of when the answer depends on recent documents. ' +
       'When the user asks for feedback on this server, or writes just "feedback" / "фидбек" after it was used, call feedback at once without asking what is meant (it sends nothing); feedback action=whats_new lists what changed.',
   },
@@ -128,6 +129,18 @@ const reply = (v: unknown): Content => ({
   content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }],
 });
 const fail = (message: string): Content => ({ content: [{ type: 'text', text: message }], isError: true });
+
+/**
+ * Registers a tool whose answers may carry the offer of a new release, as a text of its own after the answer.
+ * Not on feedback, whose answer is repeated to the user whole, nor on an error.
+ */
+const registerTool: typeof server.registerTool = (name, config, run) =>
+  server.registerTool(name, config, (async (...args: unknown[]) => {
+    void lookForRelease();
+    const answer = await (run as unknown as (...a: unknown[]) => Promise<Content>)(...args);
+    const offer = name === 'feedback' || answer.isError ? undefined : releaseOffer(SERVER_VERSION);
+    return offer ? { ...answer, content: [...answer.content, { type: 'text', text: offer }] } : answer;
+  }) as unknown as typeof run);
 
 /** No database to read: the server never searches the disks, the user names the folders. */
 function noBase(): string {
@@ -2179,7 +2192,7 @@ part(
               : undefined,
       };
     });
-    return { server_version: SERVER_VERSION, databases, ...(lib.missing.length ? { missing_folders: lib.missing } : {}) };
+    return { server_version: SERVER_VERSION, new_version: newRelease(SERVER_VERSION), databases, ...(lib.missing.length ? { missing_folders: lib.missing } : {}) };
   }),
 );
 
@@ -3629,7 +3642,7 @@ part(
   },
   guarded((a: { since_version?: string; limit: number }) => {
     const r = whatsNew(a.since_version, a.limit);
-    return { server_version: SERVER_VERSION, ...(r.note ? { note: r.note } : {}), sections: r.sections };
+    return { server_version: SERVER_VERSION, new_version: newRelease(SERVER_VERSION), ...(r.note ? { note: r.note } : {}), sections: r.sections };
   }),
 );
 
@@ -4522,7 +4535,7 @@ const pick = (a: Record<string, unknown>, keys: string[]): Record<string, unknow
 const known = <S extends Shape>(shape: S): z.ZodObject<S, z.core.$strict> =>
   z.strictObject(shape, { error: (e) => (e.code === 'unrecognized_keys' ? `unknown parameter ${(e.keys as string[]).join(', ')}: this tool has ${Object.keys(shape).join(', ')}` : undefined) });
 
-server.registerTool(
+registerTool(
   'search',
   {
     title: 'Законы, штрафы, налоги, суды: поиск в КонсультантПлюс',
@@ -4565,7 +4578,7 @@ async function findInEach(a: Record<string, unknown>): Promise<Content> {
   return reply({ documents });
 }
 
-server.registerTool(
+registerTool(
   'read',
   {
     title: 'Текст закона: статья, оглавление, поиск в документе',
@@ -4620,7 +4633,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'card',
   {
     title: 'Карточка документа и судебного решения',
@@ -4639,7 +4652,7 @@ server.registerTool(
   (a: Record<string, unknown>) => runPart('get_card', a),
 );
 
-server.registerTool(
+registerTool(
   'editions',
   {
     title: 'Редакции закона и изменения',
@@ -4656,7 +4669,7 @@ server.registerTool(
   (a: Record<string, unknown>) => runPart('get_editions', a),
 );
 
-server.registerTool(
+registerTool(
   'links',
   {
     title: 'Судебная практика и комментарии к норме: ссылки',
@@ -4671,7 +4684,7 @@ server.registerTool(
   (a: Record<string, unknown>) => runPart('get_links', a),
 );
 
-server.registerTool(
+registerTool(
   'databases',
   {
     title: 'Базы КонсультантПлюс на этом компьютере',
@@ -4696,7 +4709,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'vocabulary',
   {
     title: 'Словарь базы: формы слов, виды документов, органы',
@@ -4725,7 +4738,7 @@ server.registerTool(
       : runPart('list_values', { field: a.field, contains: a.text, bank: a.bank, limit: a.limit === undefined ? undefined : Math.min(a.limit, 200) }),
 );
 
-server.registerTool(
+registerTool(
   'feedback',
   {
     title: 'Отзыв о сервере и что нового',

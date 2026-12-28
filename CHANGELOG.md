@@ -5,6 +5,10 @@ write only significant changes, as a chat using the server would notice them, no
 
 ---
 
+## 1.7.0 (2026-12-28)
+
+- **A new version is offered in the chat.** Once a week, in the background of a call, the server asks GitHub for the number of the latest release. When it is newer, one answer a week asks the chat to offer the update after answering the question; nothing is downloaded, and the update is made only after the user's yes. `databases` and `feedback action=whats_new` show `new_version` at any time. No question, database or installed version is sent. Off: `node dist/cli.js setup --update-check off`.
+
 ## 1.6.1 (2026-12-28)
 
 - An idle server hardly touches the disk: an update of the database is looked for every 5 minutes by one file of each bank (54 system calls a minute instead of 9,400). A search still looks at all the files, so nothing changes right after an update.
